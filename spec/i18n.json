@@ -1,0 +1,10 @@
+{
+  "schema":"blasto.i18n.v5",
+  "version":5,
+  "locales":["en-US","es-ES"],
+  "defaultLocale":"en-US",
+  "register":{"es-ES":"usted"},
+  "keyParity":true,
+  "placeholderParity":true,
+  "catalogs":["shared/locales","mobile/lib/l10n"]
+}

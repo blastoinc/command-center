@@ -1,0 +1,96 @@
+import {useEffect,useRef,useState} from 'react'
+import {createRoot} from 'react-dom/client'
+import en from '../../shared/locales/en.json'
+import es from '../../shared/locales/es.json'
+import '../../desktop/src/renderer/panels.js'
+import '../../desktop/src/renderer/styles.css'
+
+type Item={id:string,title:string,reason:string,target_id?:string}
+type Home={
+  me:{role:string,store_ids:string[],team_ids:string[],permissions:string[]},
+  modules:{chief:boolean,bots:boolean,standards:string[]},bots:{status:string}[],
+  summary:Record<string,{hard_drift:number,compliant:number|null}>,
+  activated:string[],warnings:number[],attention:Item[]
+}
+type Panels={
+  run:(path:string,body:unknown)=>Promise<void>,voice:(lang:string)=>void,
+  item:(i:Item)=>void,standards:(product:string)=>void,roster:()=>void,history:()=>void,close:()=>void
+}
+type Factory=(element:HTMLElement,call:typeof request,refresh:()=>Promise<void>,home:()=>Home|null,
+  translate:(key:string)=>string)=>Panels
+const factory=(globalThis as unknown as {createPanels:Factory}).createPanels
+const language=()=>localStorage.getItem('language')==='es'?'es':'en'
+async function request(method:string,path:string,body?:unknown){
+  const result=await fetch('/api'+path,{method,headers:{'Content-Type':'application/json','Accept-Language':language()},
+    body:method==='GET'?undefined:JSON.stringify(body)})
+  if(!result.ok) throw Error()
+  return result.json()
+}
+function App(){
+  const [home,setHome]=useState<Home|null>(null)
+  const [failed,setFailed]=useState(false)
+  const [prompt,setPrompt]=useState('')
+  const current=useRef<Home|null>(null)
+  const drawer=useRef<HTMLElement>(null)
+  const panels=useRef<Panels|null>(null)
+  const sequence=useRef(0)
+  const lang=language()
+  const t=(k:string)=>(lang==='es'?es:en)[k as keyof typeof en]??k
+  async function refresh(){
+    const id=++sequence.current
+    try{
+      const h=await request('GET','/home') as Home
+      if(id!==sequence.current)return
+      if(JSON.stringify(current.current?.me)!==JSON.stringify(h.me)||
+        JSON.stringify(current.current?.modules)!==JSON.stringify(h.modules)) panels.current?.close()
+      current.current=h
+      setHome(h);setFailed(false)
+    }catch{
+      if(id===sequence.current){panels.current?.close();current.current=null;setHome(null);setFailed(true)}
+    }
+  }
+  useEffect(()=>{
+    document.documentElement.lang=lang
+    panels.current=factory(drawer.current!,request,refresh,()=>current.current,t)
+    void refresh()
+    const stream=new EventSource('/api/sync/stream')
+    stream.onmessage=refresh
+    const timer=setInterval(refresh,30000)
+    return ()=>{stream.close();clearInterval(timer)}
+  },[])
+  const count=(status:string)=>home?.bots.filter(b=>b.status===status).length
+  return <><main>
+    <header><strong>Command Center Web</strong>
+      {home&&<small>{[t(home.me.role),...home.me.store_ids,...home.me.team_ids].join(' · ')}</small>}
+      <button onClick={()=>{localStorage.setItem('language',lang==='es'?'en':'es');location.reload()}}>
+        {lang==='es'?'English':'Español'}</button></header>
+    {failed&&<button onClick={refresh}>{t('invalid')} · {t('retry')}</button>}
+    {home&&<>
+      {home.modules.chief&&<form onSubmit={e=>{
+        e.preventDefault()
+        if(prompt.trim())void panels.current?.run('/chief-of-staff/turn',{prompt})
+        setPrompt('')
+      }}>
+        <input aria-label={t('chief')} placeholder={t('ask')} value={prompt} onChange={e=>setPrompt(e.target.value)}/>
+        <button type="button" title={t('voice')} aria-label={t('voice')} onClick={()=>panels.current?.voice(lang)}>◉</button>
+        <button type="submit">{t('send')}</button>
+        <button type="button" onClick={()=>panels.current?.history()}>{t('history')}</button>
+      </form>}
+      {home.activated.length>0&&<p>{t('activated')} · {home.activated.map(t).join(', ')} <button
+        onClick={()=>panels.current?.run('/entitlements/dismiss',{})}>{t('dismiss')}</button></p>}
+      {home.warnings.length>0&&<p>{t('usage')} · {home.warnings.at(-1)}%</p>}
+      <nav>
+        {home.modules.bots&&<button onClick={()=>panels.current?.roster()}>{t('bots')} · {count('active')} {t('active')} · {count('blocked')} {t('blocked')}</button>}
+        {home.modules.standards.map(x=><button key={x} onClick={()=>panels.current?.standards(x)}>
+          {t(x)} · {home.summary[x].compliant??'—'}% · {home.summary[x].hard_drift} {t('drift')}</button>)}
+      </nav>
+      {home.me.permissions.includes('attention:read')&&<section aria-live="polite">
+        <h2>{t('attention')}</h2>
+        {!home.attention.length&&<p className="clear">✓　{t('clear')}</p>}
+        {home.attention.map(i=><button className="row" key={i.id} onClick={()=>panels.current?.item(i)}>
+          <strong>{i.title} {i.target_id}</strong><small>{t(i.reason)}　→</small></button>)}
+      </section>}
+    </>}
+  </main><aside ref={drawer} hidden/></>
+}
+createRoot(document.getElementById('root')!).render(<App/>)
