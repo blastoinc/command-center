@@ -5,12 +5,14 @@ import es from '../../shared/locales/es.json'
 import helpEn from '../docs/en.md?raw'
 import helpEs from '../docs/es.md?raw'
 import {preferredLanguage} from './locale'
+import {Guardrails,discoverTrust,type Flags,type Screen} from './trust'
 import './panels.js'
 import './styles.css'
 
 type Item={id:string,title:string,reason:string,target_id?:string}
 type Home={
-  me:{role:string,store_ids:string[],team_ids:string[],permissions:string[]},
+  me:{tenant_id:string,user_id:string,role:string,store_ids:string[],team_ids:string[],permissions:string[]},
+  trust?:Flags,
   modules:{chief:boolean,bots:boolean,standards:string[]},bots:{status:string}[],
   summary:Record<string,{hard_drift:number,compliant:number|null}>,
   activated:string[],warnings:number[],attention:Item[]
@@ -21,41 +23,56 @@ type Panels={
   item:(i:Item)=>void,standards:(product:string)=>void,roster:()=>void,history:()=>void,close:()=>void
 }
 type Factory=(element:HTMLElement,call:typeof request,refresh:()=>Promise<void>,home:()=>Home|null,
-  translate:(key:string)=>string)=>Panels
+  translate:(key:string)=>string,open:(screen:Screen|null)=>void)=>Panels
 const factory=(globalThis as unknown as {createPanels:Factory}).createPanels
 const language=()=>preferredLanguage(localStorage.getItem('language'),navigator.language)
 async function request(method:string,path:string,body?:unknown){
   const result=await fetch('/api'+path,{method,headers:{'Content-Type':'application/json','Accept-Language':language()},
     body:method==='GET'?undefined:JSON.stringify(body)})
-  if(!result.ok) throw Error()
+  if(!result.ok) throw await result.json().catch(()=>({}))
+  if(result.headers.get('content-type')?.startsWith('text/csv')) return result.blob()
   return result.json()
 }
 function App(){
   const [home,setHome]=useState<Home|null>(null)
   const [failed,setFailed]=useState(false)
   const [prompt,setPrompt]=useState('')
+  const [screen,setScreen]=useState<Screen|null>(null)
   const current=useRef<Home|null>(null)
   const drawer=useRef<HTMLElement>(null)
   const panels=useRef<Panels|null>(null)
   const sequence=useRef(0)
   const lang=language()
-  const t=(k:string)=>(lang==='es'?es:en)[k as keyof typeof en]??k
+  const t=(k:string)=>Object.hasOwn(en,k)?(lang==='es'?es:en)[k as keyof typeof en]:k
+  function open(screen:Screen|null){
+    if(screen) panels.current?.close()
+    setScreen(screen)
+  }
   async function refresh(){
     const id=++sequence.current
     try{
       const h=await request('GET','/home') as Home
       if(id!==sequence.current)return
       if(JSON.stringify(current.current?.me)!==JSON.stringify(h.me)||
-        JSON.stringify(current.current?.modules)!==JSON.stringify(h.modules)) panels.current?.close()
+        JSON.stringify(current.current?.modules)!==JSON.stringify(h.modules)) {
+        panels.current?.close()
+        setScreen(null)
+      } else h.trust=current.current?.trust
       current.current=h
       setHome(h);setFailed(false)
+      void request('GET','/capabilities').then(discoverTrust).catch(()=>undefined).then(trust=>{
+        if(id!==sequence.current||JSON.stringify(trust)===JSON.stringify(h.trust))return
+        setScreen(null)
+        current.current={...h,trust}
+        setHome(current.current)
+      })
     }catch{
-      if(id===sequence.current){panels.current?.close();current.current=null;setHome(null);setFailed(true)}
+      if(id===sequence.current){panels.current?.close();setScreen(null);current.current=null;setHome(null);setFailed(true)}
     }
   }
   useEffect(()=>{
     document.documentElement.lang=lang
-    panels.current=factory(drawer.current!,request,refresh,()=>current.current,t)
+    panels.current=factory(drawer.current!,request,refresh,()=>current.current,t,open)
     void refresh()
     const stream=new EventSource('/api/sync/stream')
     stream.onmessage=refresh
@@ -85,6 +102,8 @@ function App(){
         onClick={()=>panels.current?.run('/entitlements/dismiss',{})}>{t('dismiss')}</button></p>}
       {home.warnings.length>0&&<p>{t('usage')} · {home.warnings.at(-1)}%</p>}
       <nav>
+        {home.trust&&<button onClick={()=>open({})}>{t('trust')}</button>}
+        {home.trust?.kill_switch&&<button className="stop" onClick={()=>open({tab:'kill_switch'})}>{t('emergency')}</button>}
         {home.modules.bots&&<button onClick={()=>panels.current?.roster()}>{t('bots')} · {count('active')} {t('active')} · {count('blocked')} {t('blocked')}</button>}
         {home.modules.standards.map(x=><button key={x} onClick={()=>panels.current?.standards(x)}>
           {t(x)} · {home.summary[x].compliant===null?'-':home.summary[x].compliant+'%'} · {home.summary[x].hard_drift} {t('drift')}</button>)}
@@ -96,6 +115,9 @@ function App(){
           <strong>{i.title} {i.target_id}</strong><small>{t(i.reason)}　→</small></button>)}
       </section>}
     </>}
-  </main><aside ref={drawer} hidden/></>
+  </main><aside ref={drawer} hidden/>
+    {home?.trust&&<Guardrails key={JSON.stringify(home.me)} flags={home.trust} owner={home.me.role==='owner'}
+      lang={lang} t={t} request={request} screen={screen} open={open} />}
+  </>
 }
 createRoot(document.getElementById('root')!).render(<App/>)

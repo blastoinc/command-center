@@ -6,5 +6,10 @@
   "register":{"es-ES":"usted"},
   "keyParity":true,
   "placeholderParity":true,
-  "catalogs":["shared/locales"]
+  "catalogs":["shared/locales"],
+  "trust_guardrails":{
+    "catalog":"shared/locales",
+    "errors":"Translate Core v1 codes locally, including declined dry runs.",
+    "format":"Use the selected locale for instants, numbers and USD. Keep UTC window labels and opaque identifiers intact."
+  }
 }
