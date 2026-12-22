@@ -1,5 +1,5 @@
-import en from '../../shared/locales/en.json'
-import es from '../../shared/locales/es.json'
+import en from '../../shared/locales/en.json' with { type: 'json' }
+import es from '../../shared/locales/es.json' with { type: 'json' }
 
 export function Billing({url,lang}:{url:string,lang:string}){
   const t=lang==='es'?es:en
