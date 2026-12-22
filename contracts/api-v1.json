@@ -21,6 +21,7 @@
     }
   },
   "errors": {
+    "402": {"$ref":"#/$defs/LicenseSuspended"},
     "400": {"$ref": "#/$defs/RequestFailed", "description": "Invalid JSON or invalid request."},
     "401": {"$ref": "#/$defs/Empty", "description": "Session rejected."},
     "403": {"oneOf": [{"$ref": "#/$defs/Empty"}, {"$ref": "#/$defs/RequestFailed"}, {"$ref": "#/$defs/SurfaceRequired"}], "description": "Missing session surface or failed origin, media type, identity, scope, permission or consent check."},
@@ -158,6 +159,14 @@
     }
   ],
   "$defs": {
+    "LicenseSuspended": {
+      "type":"object", "required":["error","code","renewUrl"],
+      "properties":{
+        "error":{"const":"suspended_unpaid"},
+        "code":{"const":"LICENSE_SUSPENDED"},
+        "renewUrl":{"type":"string","format":"uri","pattern":"^https://"}
+      }
+    },
     "Empty": {"type": "object", "maxProperties": 0},
     "RequestFailed": {"type": "object", "required": ["error"], "properties": {"error": {"const": "request_failed"}}},
     "SurfaceRequired": {"type": "object", "required": ["error"], "properties": {"error": {"const": "surface_required"}}},

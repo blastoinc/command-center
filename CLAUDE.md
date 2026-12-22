@@ -3,3 +3,5 @@
 This repository contains Command Center Web, the Cloudflare Worker API, the shared control plane and engine, and the client contracts. Command Center lives in `blastoinc/command-center-desktop`. Command Center Mobile and its CarPlay integration live in `blastoinc/command-center-mobile`.
 
 Follow AGENTS.md, README.md, the v5 specs in spec/ and the API contract in contracts/api-v1.json. Keep deterministic work independent of Astra. Treat the three official app names as literals in all locales.
+
+Keep the Worker and native server on the same Tenant handler. Keep Node imports out of the Worker bundle. Require Ed25519 licensing on all deployments, including local HTTP and alarm dispatch. Preserve snapshots, audit and pending work on suspension. Keep the v1 billing envelope, shared/license.js, spec/service.json, both catalogs and docs/self-hosting.md aligned. Use generated test keys. Never publish source maps or raw application source in runtime images.

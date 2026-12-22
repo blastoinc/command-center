@@ -1,3 +1,5 @@
+import {check,type LicenseEnv} from './license'
+import {local,cookie} from './local'
 import core from '../../shared/control-plane.js'
 import ai from '../../shared/ai-gateway.js'
 import sync from '../../shared/sync-hub.js'
@@ -6,7 +8,10 @@ import {verifyBearer,type SsoConfig} from './sso.ts'
 
 type Data = Record<string, any>
 type Binding = {fetch(request: Request): Promise<Response>}
-type Env = SsoConfig & {
+export type Env = SsoConfig & LicenseEnv & {
+  OBJECTS?:import("./adapters/bindings").Objects
+  SEND?:import("./adapters/bindings").Sender
+  BLASTO_LOCAL_MODE?:string
   ASTRA_MODEL_ID: string
   IDENTITY?: Binding
   ASTRA?: Binding
@@ -17,7 +22,7 @@ type Env = SsoConfig & {
   ADAPTERS_TOKEN?: string
   TENANTS: { idFromName(name:string):unknown, get(id:unknown):Binding }
 }
-type StorageContext = {
+export type StorageContext = {
   storage: {
     sql: {exec(sql:string,...values:unknown[]):Iterable<Data>}
     transactionSync(fn:()=>void):void
@@ -50,7 +55,7 @@ function service(env:Env,name:'ASTRA'|'ADAPTERS',data:unknown,signal?:AbortSigna
   if(secret) request.headers.set('Authorization','Bearer '+secret)
   return fetch(request)
 }
-async function authenticate(request:Request,env:Env):Promise<Data|null> {
+async function authenticate(request:Request,env:Env,cookies:string[]):Promise<Data|null> {
   const authorization=request.headers.get('authorization')||''
   try {
     if(/^Bearer\b/i.test(authorization) && (env.SSO_CLIENT_ID!==undefined||env.SSO_ISSUER_URL!==undefined))
@@ -59,6 +64,7 @@ async function authenticate(request:Request,env:Env):Promise<Data|null> {
     const response=await env.IDENTITY.fetch(new Request('https://identity/session',{headers:{
       authorization,cookie:request.headers.get('cookie')||''
     }}))
+    if(response.ok) cookies.push(...(response.headers.getSetCookie?.()??[]))
     return response.ok?await response.json() as Data:null
   } catch {
     return null
@@ -66,29 +72,49 @@ async function authenticate(request:Request,env:Env):Promise<Data|null> {
 }
 export default {
   async fetch(request:Request,env:Env) {
-    try {
-      ai.assertModel(env.ASTRA_MODEL_ID)
-      const url=new URL(request.url)
-      if(!url.pathname.startsWith('/api/')) return json({},404)
-      const health=request.method==='GET'&&url.pathname==='/api/health'
-      if(health&&!request.headers.has('authorization')&&!request.headers.has('cookie'))
-        return json({ok:true,model_id:ai.MODEL})
-      if(request.method!=='GET' && (!request.headers.get('content-type')?.startsWith('application/json')
-        || (request.headers.has('origin')&&request.headers.get('origin')!==url.origin))) return json({},403)
-      const session=await authenticate(request,env)
-      if(!session) return json({},401)
-      const error=surfaceError(session)
-      if(error) return error
-      if(health) return json({ok:true,model_id:ai.MODEL})
-      const tenant=session.identity?.tenant_id
-      if(!access.validId(tenant)||tenant!==session.manifest?.tenant_id) return json({},403)
-      const raw=request.method==='GET'?'':await request.text()
-      if(raw.length>65536) return json({},413)
-      const packet={session,method:request.method,path:url.pathname.slice(4),
-        locale:request.headers.get('accept-language')?.startsWith('es')?'es':'en',
-        body:raw?JSON.parse(raw):{}}
-      return await env.TENANTS.get(env.TENANTS.idFromName(tenant)).fetch(post('https://tenant/dispatch',packet))
-    } catch(e){return failure(e)}
+    const url=new URL(request.url)
+    const origin=request.headers.get('origin')
+    const mode=env.BLASTO_LOCAL_MODE
+    const cors=origin&&local(url,mode)&&URL.canParse(origin)&&local(new URL(origin),mode)
+    const cookies:string[]=[]
+    const response=cors&&request.method==='OPTIONS'?new Response(null,{status:204}):await handle()
+    if(cors||cookies.length){
+      const out=new Response(response.body,response)
+      if(cors){
+        out.headers.set('Access-Control-Allow-Origin',origin!)
+        out.headers.set('Access-Control-Allow-Credentials','true')
+        out.headers.set('Access-Control-Allow-Headers','Authorization,Content-Type,Accept-Language')
+        out.headers.set('Access-Control-Allow-Methods','GET,POST,PUT,PATCH,DELETE')
+        out.headers.append('Vary','Origin')
+      }
+      for(const value of cookies) out.headers.append('Set-Cookie',cookie(value,url,mode))
+      return out
+    }
+    return response
+    async function handle(){
+      try {
+        ai.assertModel(env.ASTRA_MODEL_ID)
+        if(!url.pathname.startsWith('/api/')) return json({},404)
+        const health=request.method==='GET'&&url.pathname==='/api/health'
+        if(health&&!request.headers.has('authorization')&&!request.headers.has('cookie'))
+          return json({ok:true,model_id:ai.MODEL})
+        if(request.method!=='GET' && (!request.headers.get('content-type')?.startsWith('application/json')
+          || (!cors&&request.headers.has('origin')&&request.headers.get('origin')!==url.origin))) return json({},403)
+        const session=await authenticate(request,env,cookies)
+        if(!session) return json({},401)
+        const error=surfaceError(session)
+        if(error) return error
+        if(health) return json({ok:true,model_id:ai.MODEL})
+        const tenant=session.identity?.tenant_id
+        if(!access.validId(tenant)||tenant!==session.manifest?.tenant_id) return json({},403)
+        const raw=request.method==='GET'?'':await request.text()
+        if(raw.length>65536) return json({},413)
+        const packet={session,method:request.method,path:url.pathname.slice(4),
+          locale:request.headers.get('accept-language')?.startsWith('es')?'es':'en',
+          body:raw?JSON.parse(raw):{}}
+        return await env.TENANTS.get(env.TENANTS.idFromName(tenant)).fetch(post('https://tenant/dispatch',packet))
+      } catch(e){return failure(e)}
+    }
   }
 }
 
@@ -137,9 +163,20 @@ export class Tenant {
     })
     this.auditOffset+=appended.length
   }
+  private checking=Promise.resolve()
+  private license(id:string,force=true){
+    const result=this.checking.then(()=>check(this.env,this.db,id,force))
+    this.checking=result.then(()=>{},()=>{})
+    return result
+  }
   async alarm() {
+    if(!this.plane?.hasWork()||!(this.env.ADAPTERS||this.env.ADAPTERS_URL)) return
+    if(await this.license(this.plane.manifest().tenant_id)){
+      await this.db.setAlarm(Date.now()+60000)
+      return
+    }
     const dispatch=this.plane.nextDispatch()
-    if(!dispatch||!(this.env.ADAPTERS||this.env.ADAPTERS_URL)) return
+    if(!dispatch) return
     const {entry,record}=dispatch
     const res=await service(this.env,'ADAPTERS',{entry,record})
     if(res.ok) {
@@ -149,7 +186,7 @@ export class Tenant {
     await this.db.setAlarm(Date.now()+(res.ok?100:30000))
   }
   async fetch(request:Request) {
-    let dirty=!this.plane
+    let dirty=false
     try {
       ai.assertModel(this.env.ASTRA_MODEL_ID)
       const {session,method,path,locale,body}=await request.json() as Data
@@ -157,6 +194,9 @@ export class Tenant {
       if(error) return error
       const {identity,custom,manifest,adapter,surface}=session
       const principal=access.principal(identity,custom)
+      const locked=await this.license(identity.tenant_id,method!=='GET'||!this.plane||manifest.revision>this.plane.manifest().revision)
+      if(locked) return locked
+      dirty=!this.plane
       if(!this.plane) this.init({manifest})
       const old=this.plane.manifest()
       if(old.tenant_id!==identity.tenant_id||manifest.tenant_id!==old.tenant_id) return json({},403)

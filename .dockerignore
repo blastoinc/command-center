@@ -1,0 +1,15 @@
+**
+!web/
+!web/**
+!shared/
+!shared/**
+**/.env*
+**/node_modules
+**/test
+**/dist
+**/*.map
+**/data
+**/objects
+**/*.sqlite*
+**/*.pem
+**/.dev.vars*

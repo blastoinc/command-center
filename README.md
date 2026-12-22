@@ -71,3 +71,7 @@ Both authentication paths require a verified manifest with tenant_id, increasing
 3. ADAPTERS receives /dispatch with the outbox entry and corresponding audit record. Deduplicate on entry.id and acknowledge only after durable receipt. Report telemetry at /api/bots/telemetry and /api/standards/:id/evaluate with an authenticated adapter session. Evaluation takes target_id, observed_at, reachable and data. A scoped target ID must belong to the standard. The adapters own downstream execution, product-specific validation and telemetry cadence.
 
 The documented sub-1.5-second home load, sub-three-second propagation and CarPlay speech latency are targets for connected device and load testing. Snapshot storage and audit growth should be measured against real tenant sizes before rollout.
+
+## Self-hosting and licensing
+
+See [Self-hosting](docs/self-hosting.md) for the native Node 22 server, Docker Compose, storage, SMTP, and local HTTP configuration. Every runtime requires a trusted Admin Ed25519 public key and a successful signed check-in before first use. Configure the Worker before rolling out this release. Suspended tenants receive the [v1 HTTP 402 contract](contracts/api-v1.json#/$defs/LicenseSuspended). Desktop and mobile clients should stop execution and offer the returned renewal link.

@@ -1,4 +1,7 @@
 {
+  "billingTitle": "Subscription suspended",
+  "billingBody": "Your data is saved. Renew your subscription to restore access.",
+  "billingRenew": "Renew subscription",
   "chief": "Chief of Staff",
   "ask": "Ask your Chief of Staff",
   "send": "Send",

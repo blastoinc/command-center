@@ -26,3 +26,20 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+  native-image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check runtime image and native HTTP listener
+        run: |
+          docker build -t command-center-ci .
+          docker run --rm --entrypoint sh command-center-ci -ec '
+            test "$(id -u)" != 0
+            test ! -d node_modules
+            test -z "$(find . -name "*.ts" -o -name "*.tsx" -o -name "*.map" -o -name test)"
+          '
+          docker run -d --name command-center -p 127.0.0.1:8080:8080 command-center-ci
+          trap 'docker logs command-center && docker rm -f command-center' EXIT
+          curl --fail --retry 8 --retry-connrefused http://127.0.0.1:8080/healthz
+          curl --fail http://127.0.0.1:8080/
+          curl --fail http://127.0.0.1:8080/api/health

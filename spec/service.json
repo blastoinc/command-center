@@ -1,5 +1,7 @@
 {
   "schema": "blasto.service.v5",
+  "runtimes": ["cloudflare", "node", "docker"],
+  "licensing": {"algorithm":"Ed25519","offlineGraceHours":72,"suspended":"suspended_unpaid","httpStatus":402,"contract":"contracts/api-v1.json#/$defs/LicenseSuspended"},
   "version": 5,
   "id": "command-center",
   "repository": "blastoinc/command-center",
