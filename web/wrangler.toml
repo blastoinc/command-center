@@ -1,0 +1,23 @@
+name = "command-center"
+main = "worker/index.ts"
+compatibility_date = "2026-01-01"
+[assets]
+directory = "./dist"
+run_worker_first = ["/api/*"]
+[vars]
+ASTRA_MODEL_ID = "astra-6.3-ultra"
+[[durable_objects.bindings]]
+name = "TENANTS"
+class_name = "Tenant"
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Tenant"]
+[[services]]
+binding = "IDENTITY"
+service = "command-center-identity"
+[[services]]
+binding = "ASTRA"
+service = "command-center-astra"
+[[services]]
+binding = "ADAPTERS"
+service = "command-center-adapters"
