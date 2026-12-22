@@ -25,7 +25,7 @@ export async function check(env:LicenseEnv,db:StorageContext['storage'],tenant:s
   const sql=db.sql
   sql.exec('CREATE TABLE IF NOT EXISTS license(id INTEGER PRIMARY KEY, value TEXT)')
   const cached=Array.from(sql.exec('SELECT value FROM license WHERE id=1'))[0]?.value
-  let previous
+  let previous: any
   try{if(cached) previous=await verify(env,tenant,JSON.parse(cached))}catch{}
   const active=(m:any)=>m?.status==='active'&&m.expiresAt>Date.now()
   const grace=Number(env.LICENSE_OFFLINE_GRACE_HOURS??72)*3600000
