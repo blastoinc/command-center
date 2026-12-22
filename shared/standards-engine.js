@@ -111,6 +111,7 @@ function publish(r,p,rollback,now) {
 function target(r,id) {
   check(r.live && r.enabled && validId(id) && (r.scope.type==='global'||r.scope.ids.includes(id)));
 }
+const stale=(observed_at,now)=>now-Date.parse(observed_at)>300000;
 function observe(r,{target_id,data,observed_at,reachable=true},now) {
   target(r,target_id);
   const at=Date.parse(observed_at);
@@ -119,6 +120,7 @@ function observe(r,{target_id,data,observed_at,reachable=true},now) {
   const status=!reachable?'stale':ok?'compliant':r.live.enforcement_mode==='enforce'?'hard_drift':'soft_drift';
   r.drift=r.drift.filter(x=>x.target_id!==target_id);
   r.drift.push({target_id,status,fields,observed_at,version:r.live.version});
+  return ok && !stale(observed_at,now);
 }
 function exception(r,p,{target_id,reason,expires_at},now) {
   target(r,target_id);
@@ -128,7 +130,7 @@ function exception(r,p,{target_id,reason,expires_at},now) {
 function view(row,now) {
   const r=structuredClone(row);
   r.drift=r.enabled?r.drift.map(d=>{
-    if (now-Date.parse(d.observed_at)>300000) d.status='stale';
+    if (stale(d.observed_at,now)) d.status='stale';
     else if (d.status!=='stale'&&r.exceptions.some(e=>e.target_id===d.target_id&&Date.parse(e.expires_at)>now)) {
       d.exempt=true;
       d.status='compliant';

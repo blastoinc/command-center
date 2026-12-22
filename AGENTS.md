@@ -1,5 +1,7 @@
 # Command Center engineering
 
+This repository owns Command Center Web, the Cloudflare Worker API, the shared control plane and engine, and the API contracts. Command Center lives in `blastoinc/command-center-desktop`. Command Center Mobile, including CarPlay, lives in `blastoinc/command-center-mobile`. Keep `contracts/api-v1.json` in sync with the Worker, shared code and `spec/service.json`.
+
 Keep authorization and action classification in the shared control plane. Never accept tenant, role, consent or model selection from a model response. Changes to resource visibility require tests across tenant, store, team, product, audit, conversation and handoff boundaries.
 
-Use Node 22. Run the validator and dependency-free Node suites documented in README.md. Leave dependency installs, Flutter, packaging, browser and full build work to CI. Preserve both catalogs with formal Spanish and matching placeholders. Keep credentials out of source, fixtures and logs.
+Use Node 22. Run the validator and dependency-free Node suites documented in README.md. Leave dependency installs, browser tests and full builds to CI. Preserve both catalogs with formal Spanish and matching placeholders. Keep credentials out of source, fixtures and logs.

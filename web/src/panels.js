@@ -25,6 +25,10 @@ globalThis.createPanels = function createPanels(root,call,refresh,getHome,transl
     root.querySelector('button')?.focus();
   }
   function close(){root.hidden=true;root.replaceChildren();}
+  function help(documentText) {
+    const blocks=documentText.trim().split(/\r?\n\r?\n/);
+    panel(t('help'),...blocks.map(block=>block.startsWith('## ')?el('h3',block.slice(3)):el('p',block)));
+  }
   function failed(){root.hidden=false;root.prepend(el('p',t('invalid'),{role:'alert'}));}
   async function run(path,input={},method='POST') {
     try {
@@ -161,9 +165,12 @@ globalThis.createPanels = function createPanels(root,call,refresh,getHome,transl
     const description=el('textarea',base.description);
     const severity=select(schema.severity,base.severity||'warn');
     const mode=select(schema.enforcement_mode,base.enforcement_mode||'warn');
-    const allowed=me.store_ids.length?['store']:me.team_ids.length?['team']:schema.scope;
-    const scope=select(allowed,row?.scope.type);
-    const targets=el('input',null,{value:(row?.scope.ids||[...me.store_ids,...me.team_ids]).join(',')});
+    const assignments={store:me.store_ids,team:me.team_ids};
+    const allowed=Object.keys(assignments).filter(type=>assignments[type].length);
+    const scope=select(allowed.length?allowed:schema.scope,row?.scope.type);
+    const defaults=()=>assignments[scope.value]||[];
+    const targets=el('input',null,{value:(row?.scope.ids||defaults()).join(',')});
+    scope.onchange=()=>{targets.value=defaults().join(',');};
     scope.disabled=targets.disabled=!!row;
     const builder=condition(schema,rule);
     panel(t(product)+' · '+t(row?'edit':'create'));
@@ -210,7 +217,7 @@ globalThis.createPanels = function createPanels(root,call,refresh,getHome,transl
     const h=getHome();
     panel(t(product)+' · '+t('standards'));
     for(const [key,n] of Object.entries(h.summary[product]))
-      root.append(el('p',t(key)+' · '+(n??'—')+(key==='compliant'&&n!==null?'%':'')));
+      root.append(el('p',t(key)+' · '+(n??'-')+(key==='compliant'&&n!==null?'%':'')));
     if(can('standards:author')) root.append(btn('create',()=>editor(product)));
     for(const r of h.standards.filter(x=>x.product===product))
       root.append(btn((r.draft||r.live).name+' · '+(r.live?.version||t('draft')),()=>rule(r)));
@@ -236,5 +243,5 @@ globalThis.createPanels = function createPanels(root,call,refresh,getHome,transl
     recognition.onerror=failed;
     recognition.start();
   }
-  return {run,item,standards,roster,history,voice,close,failed,panel};
+  return {run,item,standards,roster,history,help,voice,close,failed,panel};
 };

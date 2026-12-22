@@ -2,8 +2,11 @@ import {useEffect,useRef,useState} from 'react'
 import {createRoot} from 'react-dom/client'
 import en from '../../shared/locales/en.json'
 import es from '../../shared/locales/es.json'
-import '../../desktop/src/renderer/panels.js'
-import '../../desktop/src/renderer/styles.css'
+import helpEn from '../docs/en.md?raw'
+import helpEs from '../docs/es.md?raw'
+import {preferredLanguage} from './locale'
+import './panels.js'
+import './styles.css'
 
 type Item={id:string,title:string,reason:string,target_id?:string}
 type Home={
@@ -13,13 +16,14 @@ type Home={
   activated:string[],warnings:number[],attention:Item[]
 }
 type Panels={
+  help:(document:string)=>void,
   run:(path:string,body:unknown)=>Promise<void>,voice:(lang:string)=>void,
   item:(i:Item)=>void,standards:(product:string)=>void,roster:()=>void,history:()=>void,close:()=>void
 }
 type Factory=(element:HTMLElement,call:typeof request,refresh:()=>Promise<void>,home:()=>Home|null,
   translate:(key:string)=>string)=>Panels
 const factory=(globalThis as unknown as {createPanels:Factory}).createPanels
-const language=()=>localStorage.getItem('language')==='es'?'es':'en'
+const language=()=>preferredLanguage(localStorage.getItem('language'),navigator.language)
 async function request(method:string,path:string,body?:unknown){
   const result=await fetch('/api'+path,{method,headers:{'Content-Type':'application/json','Accept-Language':language()},
     body:method==='GET'?undefined:JSON.stringify(body)})
@@ -62,6 +66,7 @@ function App(){
   return <><main>
     <header><strong>Command Center Web</strong>
       {home&&<small>{[t(home.me.role),...home.me.store_ids,...home.me.team_ids].join(' · ')}</small>}
+      <button type="button" onClick={()=>panels.current?.help(lang==='es'?helpEs:helpEn)}>{t('help')}</button>
       <button onClick={()=>{localStorage.setItem('language',lang==='es'?'en':'es');location.reload()}}>
         {lang==='es'?'English':'Español'}</button></header>
     {failed&&<button onClick={refresh}>{t('invalid')} · {t('retry')}</button>}
@@ -82,7 +87,7 @@ function App(){
       <nav>
         {home.modules.bots&&<button onClick={()=>panels.current?.roster()}>{t('bots')} · {count('active')} {t('active')} · {count('blocked')} {t('blocked')}</button>}
         {home.modules.standards.map(x=><button key={x} onClick={()=>panels.current?.standards(x)}>
-          {t(x)} · {home.summary[x].compliant??'—'}% · {home.summary[x].hard_drift} {t('drift')}</button>)}
+          {t(x)} · {home.summary[x].compliant===null?'-':home.summary[x].compliant+'%'} · {home.summary[x].hard_drift} {t('drift')}</button>)}
       </nav>
       {home.me.permissions.includes('attention:read')&&<section aria-live="polite">
         <h2>{t('attention')}</h2>

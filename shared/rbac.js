@@ -36,7 +36,7 @@ function inScope(p,r) {
   if (!ids(stores)||!ids(teams)) return false;
   if (!p.account && !(stores.length || teams.length)) return false;
   return [[p.store_ids,stores],[p.team_ids,teams]].every(([allowed,targets])=>
-    allowed.length ? targets.length>0 && targets.every(x=>allowed.includes(x)) : p.account || !targets.length);
+    !targets.length || (p.account && !allowed.length) || targets.every(x=>allowed.includes(x)));
 }
 function can(p,permission,resource) {
   return p.permissions.includes(permission) && (resource===undefined || inScope(p,resource));

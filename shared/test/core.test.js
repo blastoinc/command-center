@@ -318,3 +318,55 @@ test('Chief of Staff can author and queue an arbitrary rule but cannot self-conf
   await call('POST','/confirm',publish.confirmation);
   assert.equal((await call('GET','/standards'))[0].live.state,'published');
 });
+
+test('dual assignments require complete coverage only on targeted dimensions',async()=>{
+  const identity={...manager,team_ids:['red'],product_scopes:['pulse']};
+  const p=principal(identity);
+  const sees=scope=>can(p,'bots:read',bot('qa',scope));
+  assert.ok(sees({store_ids:['4']}));
+  assert.ok(sees({team_ids:['red']}));
+  assert.ok(sees({store_ids:['4'],team_ids:['red']}));
+  for(const scope of [{},{store_ids:['7']},{store_ids:['4','7']},{team_ids:['blue']},
+    {store_ids:['4'],team_ids:['blue']},{store_ids:['7'],team_ids:['red']},
+    {store_ids:['4'],tenant_id:'b'},{team_ids:['red'],product_scope:['vibe']}])
+    assert.equal(sees(scope),false);
+  assert.equal(can(principal(manager),'bots:read',bot('team',{team_ids:['red']})),false);
+  assert.equal(can(principal(lead),'bots:read',bot()),false);
+
+  const c=plane({provider:async()=>({model_id:MODEL,text:'OK'})});
+  const call=c.session(identity);
+  const {result}=await call('POST','/standards',draft());
+  await call('POST','/handoff/desk',{standard_id:result.standard_id});
+  await call('POST','/chief-of-staff/turn',{prompt:'Review this draft'});
+  assert.equal((await call('GET','/audit')).length,1);
+  assert.equal((await call('GET','/home')).history.length,1);
+  assert.equal((await call('GET','/attention')).length,1);
+  for(const change of [{store_ids:['7']},{product_scopes:['vibe']}]){
+    const restricted=c.session({...identity,...change});
+    const home=await restricted('GET','/home');
+    assert.deepEqual(home.history,[]);
+    assert.deepEqual(home.attention,[]);
+    assert.deepEqual(await restricted('GET','/audit'),[]);
+    await assert.rejects(restricted('POST','/handoff/desk',{standard_id:result.standard_id}),forbidden);
+  }
+});
+
+test('only fresh compliance for the queued target clears remediation',async()=>{
+  let now=Date.now();
+  const call=plane({now:()=>now}).session(owner,{adapter:true});
+  const {result}=await call('POST','/standards',{...draft(),scope:{type:'store',ids:['4','7']}});
+  const path='/standards/'+result.standard_id;
+  await confirm(call,path+'/publish');
+  await confirm(call,path+'/remediate',{target_id:'4'});
+  async function observe(target_id,x,age=0){
+    const reply=await call('POST',path+'/evaluate',{target_id,data:{x},observed_at:new Date(now-age).toISOString()});
+    return reply.result.remediation;
+  }
+  assert.equal((await observe('7',2)).status,'queued');
+  assert.equal((await observe('4',2,1000)).status,'queued');
+  now+=310000;
+  assert.equal((await observe('4',2,300001)).status,'queued');
+  assert.equal((await observe('4',0)).status,'queued');
+  assert.equal(await observe('4',2),undefined);
+  assert.equal((await call('GET','/standards'))[0].remediation,undefined);
+});

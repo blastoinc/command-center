@@ -148,12 +148,18 @@ class ControlPlane {
         case 'create':case 'edit':rules.draft(next,input,locale);break;
         case 'publish':case 'rollback':rules.publish(next,p,action==='rollback',now);break;
         case 'toggle':check(typeof input.enabled==='boolean');next.enabled=input.enabled;break;
-        case 'evaluate':rules.observe(next,input,now);break;
+        case 'evaluate': {
+          const compliant=rules.observe(next,input,now);
+          const pending=next.remediation;
+          if(compliant && pending?.status==='queued' && pending.target_id===input.target_id
+            && Date.parse(input.observed_at)>=(pending.queued_at??0)) delete next.remediation;
+          break;
+        }
         case 'exceptions':rules.exception(next,p,input,now);break;
         case 'archive':next.archived=true;next.enabled=false;break;
         case 'remediate':
           rules.target(next,input.target_id);
-          next.remediation={target_id:input.target_id,version:r.live.version,status:'queued'};
+          next.remediation={target_id:input.target_id,version:r.live.version,status:'queued',queued_at:now};
           break;
       }
       return save(command,create?null:r,next,tier);

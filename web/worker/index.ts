@@ -2,14 +2,19 @@ import core from '../../shared/control-plane.js'
 import ai from '../../shared/ai-gateway.js'
 import sync from '../../shared/sync-hub.js'
 import access from '../../shared/rbac.js'
+import {verifyBearer,type SsoConfig} from './sso.ts'
 
 type Data = Record<string, any>
 type Binding = {fetch(request: Request): Promise<Response>}
-type Env = {
+type Env = SsoConfig & {
   ASTRA_MODEL_ID: string
-  IDENTITY: Binding
+  IDENTITY?: Binding
   ASTRA?: Binding
+  ASTRA_URL?: string
+  ASTRA_TOKEN?: string
   ADAPTERS?: Binding
+  ADAPTERS_URL?: string
+  ADAPTERS_TOKEN?: string
   TENANTS: { idFromName(name:string):unknown, get(id:unknown):Binding }
 }
 type StorageContext = {
@@ -26,7 +31,33 @@ function failure(e:unknown) {
   return json({error:status===503?'model_unavailable':'request_failed'},status)
 }
 function post(url:string,data:unknown,signal?:AbortSignal) {
-  return new Request(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(data),signal})
+  return new Request(url,{method:'POST',redirect:'error',headers:{'content-type':'application/json'},body:JSON.stringify(data),signal})
+}
+function service(env:Env,name:'ASTRA'|'ADAPTERS',data:unknown,signal?:AbortSignal) {
+  const binding=env[name]
+  const path=name==='ASTRA'?'/turn':'/dispatch'
+  if(binding) return binding.fetch(post('https://'+name.toLowerCase()+path,data,signal))
+  const url=new URL(env[`${name}_URL` as const]||'')
+  if(url.protocol!=='https:'||url.username||url.password||url.search||url.hash) throw Error('Invalid service URL')
+  url.pathname=url.pathname.replace(/\/$/,'')+path
+  const request=post(url.href,data,signal)
+  const secret=env[`${name}_TOKEN` as const]
+  if(secret) request.headers.set('Authorization','Bearer '+secret)
+  return fetch(request)
+}
+async function authenticate(request:Request,env:Env):Promise<Data|null> {
+  const authorization=request.headers.get('authorization')||''
+  try {
+    if(/^Bearer\b/i.test(authorization) && (env.SSO_CLIENT_ID!==undefined||env.SSO_ISSUER_URL!==undefined))
+      return await verifyBearer(authorization,env)
+    if(!env.IDENTITY) return null
+    const response=await env.IDENTITY.fetch(new Request('https://identity/session',{headers:{
+      authorization,cookie:request.headers.get('cookie')||''
+    }}))
+    return response.ok?await response.json() as Data:null
+  } catch {
+    return null
+  }
 }
 export default {
   async fetch(request:Request,env:Env) {
@@ -37,18 +68,15 @@ export default {
       if(!url.pathname.startsWith('/api/')) return json({},404)
       if(request.method!=='GET' && (!request.headers.get('content-type')?.startsWith('application/json')
         || (request.headers.has('origin')&&request.headers.get('origin')!==url.origin))) return json({},403)
-      // Only the identity binding can assert roles, adapter access or a verified signed manifest.
-      const response=await env.IDENTITY.fetch(new Request('https://identity/session',{headers:{
-        authorization:request.headers.get('authorization')||'',cookie:request.headers.get('cookie')||''
-      }}))
-      if(!response.ok) return json({},401)
-      const session=await response.json() as Data
+      const session=await authenticate(request,env)
+      if(!session) return json({},401)
+      if(session.surface!==undefined && !['carplay','mobile','desktop','web'].includes(session.surface)) return json({},401)
       const tenant=session.identity?.tenant_id
       if(!access.validId(tenant)||tenant!==session.manifest?.tenant_id) return json({},403)
       const raw=request.method==='GET'?'':await request.text()
       if(raw.length>65536) return json({},413)
       const packet={session,method:request.method,path:url.pathname.slice(4),
-        surface:request.headers.get('x-surface')||'web',locale:request.headers.get('accept-language')?.startsWith('es')?'es':'en',
+        locale:request.headers.get('accept-language')?.startsWith('es')?'es':'en',
         body:raw?JSON.parse(raw):{}}
       return await env.TENANTS.get(env.TENANTS.idFromName(tenant)).fetch(post('https://tenant/dispatch',packet))
     } catch(e){return failure(e)}
@@ -59,7 +87,9 @@ export class Tenant {
   private plane!: InstanceType<typeof core.ControlPlane>
   private db: StorageContext['storage']
   private auditOffset=0
-  constructor(ctx:StorageContext,private env:Env) {
+  private env:Env
+  constructor(ctx:StorageContext,env:Env) {
+    this.env=env
     ai.assertModel(env.ASTRA_MODEL_ID)
     this.db=ctx.storage
     const sql=this.db.sql
@@ -80,7 +110,7 @@ export class Tenant {
     const options:any={...initial,model:this.env.ASTRA_MODEL_ID,
       log:(event:Data)=>console.info(JSON.stringify(event)),
       provider:async(payload:Data,signal:AbortSignal)=>{
-        const response=await this.env.ASTRA!.fetch(post('https://astra/turn',payload,signal))
+        const response=await service(this.env,'ASTRA',payload,signal)
         return response.ok?response.json():{status:response.status}
       }}
     this.plane=new core.ControlPlane(options)
@@ -100,9 +130,9 @@ export class Tenant {
   }
   async alarm() {
     const dispatch=this.plane.nextDispatch()
-    if(!dispatch||!this.env.ADAPTERS) return
+    if(!dispatch||!(this.env.ADAPTERS||this.env.ADAPTERS_URL)) return
     const {entry,record}=dispatch
-    const res=await this.env.ADAPTERS.fetch(post('https://adapters/dispatch',{entry,record}))
+    const res=await service(this.env,'ADAPTERS',{entry,record})
     if(res.ok) {
       this.plane.acknowledge(entry.id)
       this.persist()
@@ -113,8 +143,8 @@ export class Tenant {
     let dirty=!this.plane
     try {
       ai.assertModel(this.env.ASTRA_MODEL_ID)
-      const {session,method,path,surface,locale,body}=await request.json() as Data
-      const {identity,custom,manifest,adapter}=session
+      const {session,method,path,locale,body}=await request.json() as Data
+      const {identity,custom,manifest,adapter,surface='web'}=session
       const principal=access.principal(identity,custom)
       if(!this.plane) this.init({manifest})
       const old=this.plane.manifest()
@@ -152,7 +182,7 @@ export class Tenant {
     finally {
       if(this.plane&&dirty) {
         this.persist()
-        if(this.plane.hasWork()&&this.env.ADAPTERS) await this.db.setAlarm(Date.now()+100)
+        if(this.plane.hasWork()&&(this.env.ADAPTERS||this.env.ADAPTERS_URL)) await this.db.setAlarm(Date.now()+100)
       }
     }
   }

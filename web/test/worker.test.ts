@@ -85,3 +85,15 @@ it('rejects unsigned client entitlement changes and account impersonation',async
   expect((await request('entitlements/sync',{role:'admin'})).status).toBe(403)
   expect((await request('audit')).status).toBe(403)
 })
+
+it('uses the trusted IDENTITY surface for cookie sessions even when Core SSO is enabled',async()=>{
+  const {env,session}=fixture()
+  env.SSO_CLIENT_ID='command-center-web'
+  Object.assign(session,{surface:'carplay'})
+  const response=await worker.fetch(new Request('https://example.test/api/standards',{
+    method:'POST',headers:{'content-type':'application/json','X-Surface':'web'},
+    body:JSON.stringify({name:'Stock',product:'pulse',scope:{type:'store',ids:['4']},severity:'warn',
+      enforcement_mode:'enforce',rules_payload:{field:'stock',op:'gte',value:0}})
+  }),env)
+  expect(await response.json()).toMatchObject({confirmation:{tier:1,spoken:true}})
+})
