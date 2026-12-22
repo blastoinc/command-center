@@ -1,8 +1,9 @@
 import {expect,it} from 'vitest'
 import {renderToStaticMarkup} from 'react-dom/server'
 import {discoverTrust,Guardrails,type Flags,type Screen} from '../src/trust'
-import en from '../../shared/locales/en.json' with { type: 'json' }
-import es from '../../shared/locales/es.json' with { type: 'json' }
+import {readFileSync} from 'node:fs'
+const en = JSON.parse(readFileSync(new URL('../../shared/locales/en.json', import.meta.url), 'utf8')) as Record<string, string>
+const es = JSON.parse(readFileSync(new URL('../../shared/locales/es.json', import.meta.url), 'utf8')) as Record<string, string>
 
 function render(flags:Flags,screen:Screen={},owner=true,lang='en'){
   const t=(key:string)=>(lang==='es'?es:en)[key as keyof typeof en]??key
