@@ -5,6 +5,7 @@ import rbac from '../shared/rbac.js';
 import engine from '../shared/standards-engine.js';
 import ai from '../shared/ai-gateway.js';
 import bots from '../shared/bot-control.js';
+import {surfaces} from '../shared/control-plane.js';
 import {sse} from '../shared/sync-hub.js';
 
 process.chdir(fileURLToPath(new URL('..',import.meta.url)));
@@ -66,7 +67,14 @@ const api=json('contracts/api-v1.json');
 assert.equal(api.version,'v1');
 assert.deepEqual(api.routes.map(r=>r.method+' '+r.path).sort(),s.routes.toSorted());
 assert(api['help-assistant']);
-assert(api.authentication.surface);
+assert.deepEqual(api.$defs.Surface.enum.toSorted(),surfaces.toSorted());
+assert.equal(api.$defs.SurfaceRequired.properties.error.const,'surface_required');
+assert(api.errors['403'].oneOf.some(schema=>schema.$ref==='#/$defs/SurfaceRequired'));
+for(const file of ['contracts/api-v1.json','README.md']){
+  const source=read(file).replace(/[`"']/g,'');
+  assert.doesNotMatch(source,/\b(?:defaults? (?:to |surface (?:is )?)?web|web (?:is the |by )?default)\b/i,file);
+  assert.match(file==='README.md'?source:api.authentication.surface,/unbound sessions[^.]*403[^.]*surface_required/i,file);
+}
 assert(!api.headers.required.includes('X-Surface'));
 assert(api.headers.properties['X-Surface'].deprecated);
 for(const name of ['Authorization','Accept-Language'])

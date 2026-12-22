@@ -5,7 +5,8 @@
     "bearer": "With SSO configured, the Worker verifies Blasto Core ID or access JWTs using RS256 or ES256 and the issuer's discovered JWKS. A failed verification returns 401 without IDENTITY fallback. The issuer defaults to https://auth.blasto.dev.",
     "claims": "Require iss equal to SSO_ISSUER_URL, aud containing SSO_CLIENT_ID and matching azp when present or required by multiple audiences. Require exp and iat. Validate optional nbf with the same 30 seconds of clock tolerance. The signed tenant_id, sub (user_id), role and matching tenant manifest are required. store_ids, team_ids and product_scopes are optional arrays of IDs.",
     "binding": "When SSO is unset or no bearer is supplied, the optional IDENTITY binding authenticates the session. Missing authentication returns 401.",
-    "surface": "The issuer binds the session through surface or cc_surface, or IDENTITY returns surface. Unbound sessions default to web. Obtain a dedicated carplay session on activation and a new non-driving session on exit. CarPlay requires spoken consent for tier 1, parks tier 2 and denies undo."
+    "surface": "Every session must be bound to exactly one surface. There is no default surface. The Worker rejects unbound sessions with HTTP 403 (surface_required) on every API route, including reads, writes and GET /api/sync/stream. Unknown or conflicting values are rejected. X-Surface is ignored. CarPlay requires spoken consent for tier 1, parks tier 2 and denies undo.",
+    "exchange": "At sign-in or session exchange, Blasto Core (auth.blasto.dev) signs surface or cc_surface, or IDENTITY returns a top-level surface. The Worker does not mint sessions. The browser uses web (IDENTITY must return top-level surface set to web for browser cookies). The desktop app uses desktop. Command Center Mobile uses mobile and must obtain a dedicated carplay session when CarPlay connects and a new mobile session when it disconnects. The issuer must prevent reuse of less restrictive sessions while driving."
   },
   "help-assistant": "Command Center Web bundles English and Spanish help in a local panel. There is no help API call.",
   "headers": {
@@ -22,7 +23,7 @@
   "errors": {
     "400": {"$ref": "#/$defs/RequestFailed", "description": "Invalid JSON or invalid request."},
     "401": {"$ref": "#/$defs/Empty", "description": "Session rejected."},
-    "403": {"oneOf": [{"$ref": "#/$defs/Empty"}, {"$ref": "#/$defs/RequestFailed"}], "description": "Origin, media type, identity, scope, permission or consent check failed."},
+    "403": {"oneOf": [{"$ref": "#/$defs/Empty"}, {"$ref": "#/$defs/RequestFailed"}, {"$ref": "#/$defs/SurfaceRequired"}], "description": "Missing session surface or failed origin, media type, identity, scope, permission or consent check."},
     "404": {"$ref": "#/$defs/RequestFailed", "description": "Unknown API route."},
     "409": {"oneOf": [{"$ref": "#/$defs/Empty"}, {"$ref": "#/$defs/RequestFailed"}], "description": "Stale manifest, revision conflict or invalid resource state. Refresh before retrying."},
     "413": {"$ref": "#/$defs/Empty", "description": "Request body too large."},
@@ -31,6 +32,7 @@
   "routes": [
     {
       "method": "GET", "path": "/api/health", "public": true,
+      "description": "Public without credentials. Requests with Authorization or Cookie must supply a valid surface-bound session.",
       "request": null, "response": {"$ref": "#/$defs/Health"}
     },
     {
@@ -158,6 +160,7 @@
   "$defs": {
     "Empty": {"type": "object", "maxProperties": 0},
     "RequestFailed": {"type": "object", "required": ["error"], "properties": {"error": {"const": "request_failed"}}},
+    "SurfaceRequired": {"type": "object", "required": ["error"], "properties": {"error": {"const": "surface_required"}}},
     "Ok": {"type": "object", "required": ["ok"], "properties": {"ok": {"const": true}}},
     "Refresh": {"type": "object", "required": ["refresh"], "properties": {"refresh": {"const": true}}, "additionalProperties": false},
     "ModelId": {"const": "astra-6.3-ultra"},

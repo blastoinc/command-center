@@ -26,6 +26,11 @@ type StorageContext = {
   blockConcurrencyWhile<T>(fn:()=>Promise<T>):Promise<T>
 }
 const json=(data:unknown,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'no-store'}})
+function surfaceError(session:Data) {
+  if(session?.surface==null) return json({error:'surface_required'},403)
+  if(!core.surfaces.includes(session.surface) ||
+    (session.cc_surface!==undefined && session.cc_surface!==session.surface)) return json({},401)
+}
 function failure(e:unknown) {
   const status=e instanceof ai.AstraModelViolationError?503:(e as Data)?.status||400
   return json({error:status===503?'model_unavailable':'request_failed'},status)
@@ -64,13 +69,17 @@ export default {
     try {
       ai.assertModel(env.ASTRA_MODEL_ID)
       const url=new URL(request.url)
-      if(request.method==='GET'&&url.pathname==='/api/health') return json({ok:true,model_id:ai.MODEL})
       if(!url.pathname.startsWith('/api/')) return json({},404)
+      const health=request.method==='GET'&&url.pathname==='/api/health'
+      if(health&&!request.headers.has('authorization')&&!request.headers.has('cookie'))
+        return json({ok:true,model_id:ai.MODEL})
       if(request.method!=='GET' && (!request.headers.get('content-type')?.startsWith('application/json')
         || (request.headers.has('origin')&&request.headers.get('origin')!==url.origin))) return json({},403)
       const session=await authenticate(request,env)
       if(!session) return json({},401)
-      if(session.surface!==undefined && !['carplay','mobile','desktop','web'].includes(session.surface)) return json({},401)
+      const error=surfaceError(session)
+      if(error) return error
+      if(health) return json({ok:true,model_id:ai.MODEL})
       const tenant=session.identity?.tenant_id
       if(!access.validId(tenant)||tenant!==session.manifest?.tenant_id) return json({},403)
       const raw=request.method==='GET'?'':await request.text()
@@ -144,7 +153,9 @@ export class Tenant {
     try {
       ai.assertModel(this.env.ASTRA_MODEL_ID)
       const {session,method,path,locale,body}=await request.json() as Data
-      const {identity,custom,manifest,adapter,surface='web'}=session
+      const error=surfaceError(session)
+      if(error) return error
+      const {identity,custom,manifest,adapter,surface}=session
       const principal=access.principal(identity,custom)
       if(!this.plane) this.init({manifest})
       const old=this.plane.manifest()

@@ -1,10 +1,11 @@
-import {describe,it,expect} from 'vitest'
+import {describe,it,expect,vi} from 'vitest'
 import worker,{Tenant} from '../worker'
+import {rule} from './core-fixture'
 const model='astra-6.3-ultra'
 function fixture(){
   const manifest={tenant_id:'a',products:['pulse'],bots:['qa'],standards:['pulse'],policy:'fair_use_pause',
     package_tier:'base',monthly_allowance:20,rpm:10,tpm:20000,revision:1}
-  const session={identity:{tenant_id:'a',user_id:'u',role:'owner',store_ids:[] as string[]},manifest,adapter:true}
+  const session={identity:{tenant_id:'a',user_id:'u',role:'owner',store_ids:[] as string[]},manifest,adapter:true,surface:'web'}
   const ctx:any={storage:{sql:{exec:()=>[]},transactionSync:(f:()=>void)=>f(),setAlarm:async()=>{}}}
   const env:any={ASTRA_MODEL_ID:model,IDENTITY:{fetch:async()=>Response.json(session)},
     ASTRA:{fetch:async(req:Request)=>Response.json({model_id:(await req.json() as any).model_id,text:'OK'})}}
@@ -13,9 +14,41 @@ function fixture(){
   const request=(path:string,body?:unknown,method=body?'POST':'GET')=>
     worker.fetch(new Request('https://example.test/api/'+path,{method,headers:{'content-type':'application/json'},
       body:body?JSON.stringify(body):undefined}),env)
-  return {env,session,request}
+  return {env,session,request,tenant}
 }
 describe('tenant worker',()=>{
+  it('rejects unbound IDENTITY sessions even with a nested surface or X-Surface',async()=>{
+    const {env,session}=fixture()
+    const lookup=vi.spyOn(env.TENANTS,'get')
+    env.IDENTITY.fetch=async()=>Response.json({...session,surface:undefined,identity:{...session.identity,surface:'web'}})
+    for(const path of ['health','home','sync/stream','standards']){
+      const request=new Request('https://example.test/api/'+path,{
+        method:path==='standards'?'POST':'GET',
+        headers:{cookie:'test=1','content-type':'application/json','X-Surface':'web'},
+        body:path==='standards'?JSON.stringify(rule):undefined
+      })
+      const response=await worker.fetch(request,env)
+      expect(response.status).toBe(403)
+      expect(await response.json()).toEqual({error:'surface_required'})
+    }
+    expect(lookup).not.toHaveBeenCalled()
+  })
+  it('checks the surface again before Tenant dispatch can change state or open a stream',async()=>{
+    const {session,tenant,request}=fixture()
+    expect((await request('home')).status).toBe(200)
+    const manifest={...session.manifest,revision:2}
+    for(const [surface,method,path] of [[undefined,'GET','/sync/stream'],[undefined,'POST','/standards'],
+      ['unknown','POST','/standards']]){
+      const packet={session:{...session,manifest,surface},method,path,body:rule}
+      const response=await tenant.fetch(new Request('https://tenant/dispatch',{
+        method:'POST',body:JSON.stringify(packet)
+      }))
+      expect(response.status).toBe(surface===undefined?403:401)
+      if(surface===undefined) expect(await response.json()).toEqual({error:'surface_required'})
+    }
+    expect(await (await request('standards')).json()).toEqual([])
+    expect(await (await request('audit')).json()).toEqual([])
+  })
   it('pins startup and request model, with scoped capabilities',async()=>{
     const {env,request}=fixture()
     for(const path of ['health','capabilities','home','entitlements','bots','standards','attention','audit','rbac/me']){
@@ -89,7 +122,7 @@ it('rejects unsigned client entitlement changes and account impersonation',async
 it('uses the trusted IDENTITY surface for cookie sessions even when Core SSO is enabled',async()=>{
   const {env,session}=fixture()
   env.SSO_CLIENT_ID='command-center-web'
-  Object.assign(session,{surface:'carplay'})
+  session.surface='carplay'
   const response=await worker.fetch(new Request('https://example.test/api/standards',{
     method:'POST',headers:{'content-type':'application/json','X-Surface':'web'},
     body:JSON.stringify({name:'Stock',product:'pulse',scope:{type:'store',ids:['4']},severity:'warn',

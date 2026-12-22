@@ -18,6 +18,7 @@ export async function coreFixture(alg='RS256',issuer='https://auth.blasto.dev'){
   const now=Math.floor(Date.now()/1000)
   async function sign(overrides:Record<string,unknown>={},header:Record<string,unknown>={}){
     const claims={iss:issuer,aud:client,sub:'x',tenant_id:'a',role:'owner',manifest,
+      surface:overrides.cc_surface===undefined?'web':undefined,
       iat:now-120,nbf:now-120,exp:now+600,...overrides}
     const data=encode({alg,kid,...header})+'.'+encode(claims)
     const signature=await crypto.subtle.sign(rsa?'RSASSA-PKCS1-v1_5':{name:'ECDSA',hash:'SHA-256'},

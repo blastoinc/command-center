@@ -9,6 +9,7 @@ const audit=require('./audit-log');
 const sync=require('./sync-hub');
 const presets=require('./presets/standards-presets');
 
+const surfaces=Object.freeze(['web','mobile','desktop','carplay']);
 const grants={create:'standards:author',edit:'standards:author',publish:'standards:publish',
   rollback:'standards:rollback',toggle:'standards:publish',evaluate:'standards:remediate',
   exceptions:'standards:exception',remediate:'standards:remediate',archive:'standards:publish'};
@@ -58,10 +59,13 @@ class ControlPlane {
     s.bots.push({...bot,revision:revision()});
     this.changed({resource:bot});
   }
-  session(identity,{surface='web',locale='en',custom={},adapter=false}={}) {
+  /** @param {{surface:string, locale?:string, custom?:object, adapter?:boolean}} options */
+  session(identity,options) {
+    check(options && surfaces.includes(options.surface),403);
+    const {surface,locale='en',custom={},adapter=false}=options;
     const s=this.#state;
     const p=principal(identity,custom);
-    check(s.manifest.tenant_id===p.tenant_id && ['web','mobile','desktop','carplay'].includes(surface),403);
+    check(s.manifest.tenant_id===p.tenant_id,403);
     const t=locale==='es'?require('./locales/es.json'):require('./locales/en.json');
     const key=sync.contextKey(p,s.manifest);
     const visible=r=>r&&ent.entitled(s.manifest,r)&&can(p,read(r),r);
@@ -299,4 +303,4 @@ class ControlPlane {
     return async(...args)=>structuredClone(await route(...args));
   }
 }
-module.exports={ControlPlane};
+module.exports={ControlPlane,surfaces};

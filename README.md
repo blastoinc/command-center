@@ -25,7 +25,7 @@ GitHub Actions runs the shared checks and handles dependency installation, web t
 ## Operation
 
 - The Worker serves the React application and routes authenticated requests to one SQLite-backed Durable Object per tenant. SSE carries refresh signals. Clients fetch a new scoped view on a signal, reconnect and periodically refresh. The home projection includes up to 40 recent turns. Only the most recent turns and a compact prior context enter the assistant request.
-- Native clients send a bearer session in `Authorization` and their locale in `Accept-Language`. The browser uses a session cookie through IDENTITY. Only `GET /api/health` is public on the API.
+- Native clients send a bearer session in `Authorization` and their locale in `Accept-Language`. The browser uses a session cookie through IDENTITY. Only `GET /api/health` accepts requests without credentials. If a cookie or authorization header is present, the Worker checks the session there too.
 - Help Assistant opens the bundled [English](web/docs/en.md) or [Spanish](web/docs/es.md) guide without a model or API request. Command Center Web uses the saved language first, then Spanish for browsers reporting an `es` locale and English otherwise.
 - Tier 0 reads need no confirmation. Tier 1 writes return a revision-checked undo identifier. On CarPlay they require a brief spoken confirmation. Tier 2 always returns scope and impact for review or parks the command on CarPlay. POST /api/confirm consumes the server-issued id once within five minutes. A change to the resource invalidates approval. Review a parked item from a non-driving surface to request a fresh confirmation.
 - Each identity carries tenant_id, user_id, role and optional store_ids, team_ids and product_scopes. Owner and admin are account roles. Other roles require at least one store or team. A restricted principal must cover every target on every applicable dimension. A global or multi-location standard is visible only to a principal covering its full scope. Use separate store or team rules to delegate independently. The [role matrix](shared/rbac.js) accepts additional scoped roles from the trusted identity service.
@@ -50,8 +50,17 @@ Send the ID or access token as `Authorization: Bearer <JWT>`. The Worker reads `
 - Set `iss` to the exact issuer. Include the client ID in `aud`. For multiple audiences, include `azp`. Whenever present, `azp` must equal the client ID. Send `iat`, `exp` and optional `nbf` as Unix seconds. Clock tolerance is 30 seconds.
 - Core must issue trusted top-level `tenant_id`, `sub` (user ID), built-in `role` and a `manifest` object for the same tenant. Include `store_ids`, `team_ids` and `product_scopes` as applicable. Reserve `adapter: true` for trusted telemetry services. Provision these claims from server records and prevent users from editing them.
 - Only the verified tenant selects the Durable Object. The subject owns undo and private conversations and handoffs, and supplies the audit actor. Audit readers still see authorized resource history.
-- Issue a session for the active surface during sign-in or session exchange. Core signs `surface` (or `cc_surface`), or IDENTITY returns a top-level `surface`. Use `web`, `desktop`, `mobile` or `carplay`. Command Center Mobile must obtain a dedicated `carplay` session when CarPlay activates. The issuer must enforce the driving state and prevent reuse of a less restricted session until the user exits CarPlay. Obtain a new session on exit. Unbound sessions default to `web`. The Worker ignores `X-Surface`.
 - A failed Core bearer check returns 401 without retrying IDENTITY. For cookie requests or when both SSO settings are absent, the Worker can use IDENTITY if bound. Without an authentication path it returns 401. Keep IDENTITY for the browser's cookie session and EventSource stream.
+
+### Surface-bound sessions
+
+Every session must be bound to exactly one surface. There is no default surface. The Worker rejects unbound sessions with HTTP 403 and `{"error":"surface_required"}` on all API routes, including reads, writes and `GET /api/sync/stream`. It rejects unknown or conflicting values and ignores `X-Surface`.
+
+At sign-in or session exchange, Blasto Core (`auth.blasto.dev`) signs the top-level `surface` or `cc_surface` claim, or IDENTITY returns a top-level `surface`. The Worker does not mint or exchange sessions.
+
+- The browser uses `web`. IDENTITY must return top-level `surface: 'web'` for browser cookies.
+- The desktop app uses `desktop`.
+- Command Center Mobile uses `mobile`. When CarPlay connects, the app must obtain a dedicated `carplay` session from the issuer. The issuer must enforce driving state and prevent reuse of less restrictive sessions while connected. When CarPlay disconnects, the app must obtain a new `mobile` session.
 
 ## Integration contracts
 

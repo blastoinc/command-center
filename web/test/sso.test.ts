@@ -85,6 +85,31 @@ it('binds undo, conversation, handoff and audit actor to sub even for peers with
   expect((await request(y,'undo',{id:draft.undo})).status).toBe(200)
 })
 
+it('rejects unbound Core sessions before tenant lookup on reads, streams and writes',async()=>{
+  const {request,sign,tenants}=await setup()
+  const token=await sign({surface:undefined})
+  expect((await request('','health')).status).toBe(200)
+  for(const path of ['health','home','sync/stream','standards']){
+    const response=await request(token,path,path==='standards'?rule:undefined,{'X-Surface':'web'})
+    expect(response.status).toBe(403)
+    expect(await response.json()).toEqual({error:'surface_required'})
+  }
+  expect(tenants.size).toBe(0)
+  const web=await sign()
+  expect(await (await request(web,'standards')).json()).toEqual([])
+  expect(await (await request(web,'audit')).json()).toEqual([])
+})
+
+it.each(['web','desktop','mobile'])('preserves the signed %s surface on reads, writes and undo',async surface=>{
+  const {request,sign}=await setup()
+  const token=await sign({surface})
+  expect((await request(token)).status).toBe(200)
+  const draft:any=await (await request(token,'standards',rule,{'X-Surface':'carplay'})).json()
+  expect(draft.undo).toBeTruthy()
+  expect(await (await request(token,'audit')).json()).toMatchObject([{surface,action:'create'}])
+  expect((await request(token,'undo',{id:draft.undo})).status).toBe(200)
+})
+
 it('ignores X-Surface web on a signed CarPlay session for both tiers and undo',async()=>{
   const {request,sign}=await setup()
   const token=await sign({cc_surface:'carplay'})
@@ -99,6 +124,24 @@ it('ignores X-Surface web on a signed CarPlay session for both tiers and undo',a
   const publish=await post('standards/'+draft.result.standard_id+'/publish',{})
   expect(await publish.json()).toMatchObject({parked:true})
   expect(await (await request(token,'audit')).json()).toMatchObject([{surface:'carplay',action:'create'}])
+})
+
+it('cannot switch to an unbound token to bypass CarPlay consent, parking or undo denial',async()=>{
+  const {request,sign}=await setup()
+  const car=await sign({surface:'carplay'})
+  const unbound=await sign({surface:undefined})
+  const blocked=async(path:string,body:unknown)=>{
+    const response=await request(unbound,path,body)
+    expect(response.status).toBe(403)
+    expect(await response.json()).toEqual({error:'surface_required'})
+  }
+  await blocked('standards',rule)
+  const {confirmation}:any=await (await request(car,'standards',rule)).json()
+  await blocked('confirm',{id:confirmation.id})
+  const draft:any=await (await request(car,'confirm',{id:confirmation.id,spoken:true})).json()
+  await blocked('standards/'+draft.result.standard_id+'/publish',{})
+  await blocked('undo',{id:draft.undo})
+  expect(await (await request(car,'audit')).json()).toMatchObject([{surface:'carplay',action:'create'}])
 })
 
 it('sends separate service credentials to HTTPS turn and dispatch endpoints',async()=>{
