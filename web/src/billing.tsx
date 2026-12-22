@@ -1,8 +1,10 @@
-import en from '../../shared/locales/en.json' with { type: 'json' }
-import es from '../../shared/locales/es.json' with { type: 'json' }
+const COPY = {
+  en: {"billingTitle":"Subscription suspended","billingBody":"Your data is saved. Renew your subscription to restore access.","billingRenew":"Renew subscription","retry":"Retry"},
+  es: {"billingTitle":"Suscripción suspendida","billingBody":"Sus datos se conservan. Renueve su suscripción para recuperar el acceso.","billingRenew":"Renovar la suscripción","retry":"Volver a intentar"},
+} as const
 
 export function Billing({url,lang}:{url:string,lang:string}){
-  const t=lang==='es'?es:en
+  const t=lang==='es'?COPY.es:COPY.en
   return <main>
     <header><strong>Command Center Web</strong></header>
     <section role="alert">
