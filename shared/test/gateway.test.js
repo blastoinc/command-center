@@ -28,7 +28,7 @@ test('AC-6.3 outage and 429 retry on same model leave deterministic controls ava
     const c=new ControlPlane({manifest:m,provider:p=>{attempts.push(p.model_id);return {status};},wait:async()=>{}});
     c.ingest({tenant_id:'a',role_category:'qa',bot_id:'qa',display_name:'QA',status:'needs_approval',
       current_objective:'Test',last_heartbeat_at:new Date().toISOString()});
-    const call=c.session({role:'owner',user_id:'me',tenant_id:'a'});
+    const call=c.session({role:'owner',user_id:'me',tenant_id:'a'},{surface:'web'});
     const answer=await call('POST','/chief-of-staff/turn',request);
     assert.equal(answer.error,status===429?'capacity':'outage');
     assert.ok(answer.spoken.length<answer.text.length);

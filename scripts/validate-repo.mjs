@@ -4,20 +4,24 @@ import assert from 'node:assert/strict';
 import rbac from '../shared/rbac.js';
 import engine from '../shared/standards-engine.js';
 import ai from '../shared/ai-gateway.js';
+import bots from '../shared/bot-control.js';
+import {surfaces} from '../shared/control-plane.js';
+import {sse} from '../shared/sync-hub.js';
 
 process.chdir(fileURLToPath(new URL('..',import.meta.url)));
 const read=file=>readFileSync(file,'utf8');
 const json=file=>JSON.parse(read(file));
 const banned=['blasto'+'333','fore'+'man'];
-const ignored=['.git','.dart_tool','node_modules','build','dist','.wrangler','coverage'];
+const ignored=['.git','node_modules','build','dist','.wrangler','coverage'];
 function scan(path){
   for(const entry of readdirSync(path,{withFileTypes:true})){
     if(ignored.includes(entry.name)||entry.isSymbolicLink()) continue;
     const file=path+'/'+entry.name;
     if(entry.isDirectory()){scan(file);continue;}
     if(/\.(json|arb)$/.test(file)) json(file);
-    if(!/\.(json|arb|md|m?js|tsx?|css|html|dart|ya?ml|xml|plist|kt|swift|toml)$/.test(file))continue;
     const source=read(file);
+    assert(!source.includes(String.fromCodePoint(0x2014)) && !source.includes('\\u'+'2014'),file+' contains an em dash');
+    if(!/\.(json|arb|md|m?js|tsx?|css|html|dart|ya?ml|xml|plist|kt|swift|toml)$/.test(file))continue;
     assert(!banned.some(name=>source.toLowerCase().includes(name)),file+' contains retired branding');
     assert(!/Command Center (Desktop|App|iOS|Android|CarPlay)|Blasto Command Center (Web|Mobile|Desktop)/i.test(source),file);
   }
@@ -27,13 +31,19 @@ const s=json('spec/service.json'), i=json('spec/i18n.json');
 assert.equal(s.schema,'blasto.service.v5');
 assert.equal(s.version,5);
 assert.equal(s.id,'command-center');
+assert.equal(s.repository,'blastoinc/command-center');
+assert.deepEqual(s.repositories,{
+  web:s.repository,
+  api:s.repository,
+  desktop:'blastoinc/command-center-desktop',
+  mobile:'blastoinc/command-center-mobile'
+});
 assert.equal(s.name,'Command Center');
 assert.deepEqual(Object.values(s.surfaces).map(x=>x.name),['Command Center','Command Center Mobile','Command Center Web']);
 assert.equal(s.ai.model_id,'astra-6.3-ultra');
 assert.equal(s.ai.model_id,ai.MODEL);
 assert.equal(s.ai.fallback,false);
 assert(read('web/wrangler.toml').includes('ASTRA_MODEL_ID = "astra-6.3-ultra"'));
-assert(read('mobile/lib/models/control.dart').includes("model = 'astra-6.3-ultra'"));
 assert.deepEqual(s.rbac.permissions.toSorted(),rbac.permissions.toSorted());
 assert.deepEqual(s.rbac.roles.toSorted(),Object.keys(rbac.roles).sort());
 for(const [k,v] of Object.entries(engine.schema))assert.deepEqual(s.standards[k],v);
@@ -41,20 +51,67 @@ assert(s.routes.every(r=>/^(GET|PATCH|POST) \/api\/[\w:/-]+$/.test(r)));
 assert.equal(new Set(s.routes).size,s.routes.length);
 for(const route of ['home','health','capabilities','rbac/me','bots','standards','audit','sync/stream','attention'])
   assert(s.routes.includes('GET /api/'+route));
-assert.equal(json('desktop/package.json').productName,s.name);
-for(const [path,text] of Object.entries({
-  'web/index.html':'<title>Command Center Web</title>',
-  'desktop/src/renderer/index.html':'<title>Command Center</title>',
-  'desktop/electron-builder.yml':'productName: Command Center\n',
-  'mobile/ios/Runner/Info.plist':'<key>CFBundleDisplayName</key><string>Command Center Mobile</string>',
-  'mobile/android/app/src/main/AndroidManifest.xml':'android:label="Command Center Mobile"',
-  'mobile/lib/main.dart':"title: 'Command Center Mobile'"
-}))assert(read(path).includes(text),path);
+assert(read('web/index.html').includes('<title>Command Center Web</title>'));
+const web=read('web/src/main.tsx');
+assert(s.capabilities.includes('help-assistant'));
+for(const locale of ['en','es']){
+  const file='docs/'+locale+'.md';
+  assert(read('web/'+file).includes('Command Center Web'),file);
+  assert(web.includes(file+'?raw'),file+' must be bundled');
+  assert(json('shared/locales/'+locale+'.json').help);
+}
+assert.match(web,/<button[^<]*\.help\([^<]*\{t\('help'\)\}<\/button>/);
+assert(read('web/src/panels.js').includes("panel(t('help')"));
+
+const api=json('contracts/api-v1.json');
+assert.equal(api.version,'v1');
+assert.deepEqual(api.routes.map(r=>r.method+' '+r.path).sort(),s.routes.toSorted());
+assert(api['help-assistant']);
+assert.deepEqual(api.$defs.Surface.enum.toSorted(),surfaces.toSorted());
+assert.equal(api.$defs.SurfaceRequired.properties.error.const,'surface_required');
+assert(api.errors['403'].oneOf.some(schema=>schema.$ref==='#/$defs/SurfaceRequired'));
+for(const file of ['contracts/api-v1.json','README.md']){
+  const source=read(file).replace(/[`"']/g,'');
+  assert.doesNotMatch(source,/\b(?:defaults? (?:to |surface (?:is )?)?web|web (?:is the |by )?default)\b/i,file);
+  assert.match(file==='README.md'?source:api.authentication.surface,/unbound sessions[^.]*403[^.]*surface_required/i,file);
+}
+assert(!api.headers.required.includes('X-Surface'));
+assert(api.headers.properties['X-Surface'].deprecated);
+for(const name of ['Authorization','Accept-Language'])
+  assert(api.headers.required.includes(name),name);
+for(const route of api.routes){
+  if(route.method==='GET') assert.equal(route.request,null,route.path);
+  else assert(route.request?.$ref,route.path);
+  assert(route.response?.$ref,route.path);
+}
+function checkRefs(value){
+  if(!value||typeof value!=='object') return;
+  if(Object.hasOwn(value,'$ref')){
+    const match=/^#\/\$defs\/(\w+)$/.exec(value.$ref);
+    assert(match&&Object.hasOwn(api.$defs,match[1]),'Unknown schema '+value.$ref);
+  }
+  for(const child of Object.values(value)) checkRefs(child);
+}
+checkRefs(api);
+const stream=api.routes.find(r=>r.path==='/api/sync/stream');
+assert.equal(stream.contentType,'text/event-stream');
+assert.equal(stream.example,sse({refresh:true}));
+assert.equal(api.$defs.ModelId.const,ai.MODEL);
+assert.deepEqual(api.$defs.BotAction.properties.action.enum.toSorted(),Object.keys(bots.actions).sort());
+assert.deepEqual(api.$defs.Telemetry.properties.role_category.enum.toSorted(),bots.categories.toSorted());
+assert.deepEqual(api.$defs.Product.enum,s.standards.products);
+assert.deepEqual(api.$defs.Scope.properties.type.enum,engine.schema.scope);
+assert.deepEqual(api.$defs.Severity.enum,engine.schema.severity);
+assert.deepEqual(api.$defs.EditStandard.properties.enforcement_mode.enum,engine.schema.enforcement_mode);
+assert.deepEqual(api.$defs.Condition.properties.op.enum,engine.schema.operators);
+
 assert.equal(i.schema,'blasto.i18n.v5');
 assert.equal(i.version,5);
 assert.equal(i.keyParity,true);
 assert.equal(i.placeholderParity,true);
 assert.deepEqual(i.locales,['en-US','es-ES']);
+assert.equal(i.register['es-ES'],'usted');
+assert.deepEqual(i.catalogs,['shared/locales']);
 const keys=obj=>Object.keys(obj).filter(k=>!k.startsWith('@')).sort();
 const placeholders=value=>[...value.matchAll(/\{+\s*([A-Za-z_]\w*)\s*[,}]|%\d*\$?[sdif]/g)].map(x=>x[1]||x[0]).sort();
 function parity(en,es){
@@ -69,5 +126,4 @@ function parity(en,es){
   return keys(en).length;
 }
 const common=parity(json('shared/locales/en.json'),json('shared/locales/es.json'));
-const mobile=parity(json('mobile/lib/l10n/app_en.arb'),json('mobile/lib/l10n/app_es.arb'));
-console.log('Validated v5 specs, names, JSON and EN/ES parity for',common,'shared and',mobile,'mobile keys.');
+console.log('Validated v5 specs, v1 API, names, JSON and EN/ES parity for',common,'shared keys.');

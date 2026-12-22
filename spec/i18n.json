@@ -6,5 +6,5 @@
   "register":{"es-ES":"usted"},
   "keyParity":true,
   "placeholderParity":true,
-  "catalogs":["shared/locales","mobile/lib/l10n"]
+  "catalogs":["shared/locales"]
 }

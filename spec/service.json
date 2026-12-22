@@ -3,6 +3,12 @@
   "version": 5,
   "id": "command-center",
   "repository": "blastoinc/command-center",
+  "repositories": {
+    "web": "blastoinc/command-center",
+    "api": "blastoinc/command-center",
+    "desktop": "blastoinc/command-center-desktop",
+    "mobile": "blastoinc/command-center-mobile"
+  },
   "name": "Command Center",
   "appId": "dev.blasto.command.center",
   "surfaces": {

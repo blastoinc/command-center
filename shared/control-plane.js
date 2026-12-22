@@ -9,6 +9,7 @@ const audit=require('./audit-log');
 const sync=require('./sync-hub');
 const presets=require('./presets/standards-presets');
 
+const surfaces=Object.freeze(['web','mobile','desktop','carplay']);
 const grants={create:'standards:author',edit:'standards:author',publish:'standards:publish',
   rollback:'standards:rollback',toggle:'standards:publish',evaluate:'standards:remediate',
   exceptions:'standards:exception',remediate:'standards:remediate',archive:'standards:publish'};
@@ -58,10 +59,13 @@ class ControlPlane {
     s.bots.push({...bot,revision:revision()});
     this.changed({resource:bot});
   }
-  session(identity,{surface='web',locale='en',custom={},adapter=false}={}) {
+  /** @param {{surface:string, locale?:string, custom?:object, adapter?:boolean}} options */
+  session(identity,options) {
+    check(options && surfaces.includes(options.surface),403);
+    const {surface,locale='en',custom={},adapter=false}=options;
     const s=this.#state;
     const p=principal(identity,custom);
-    check(s.manifest.tenant_id===p.tenant_id && ['web','mobile','desktop','carplay'].includes(surface),403);
+    check(s.manifest.tenant_id===p.tenant_id,403);
     const t=locale==='es'?require('./locales/es.json'):require('./locales/en.json');
     const key=sync.contextKey(p,s.manifest);
     const visible=r=>r&&ent.entitled(s.manifest,r)&&can(p,read(r),r);
@@ -148,12 +152,18 @@ class ControlPlane {
         case 'create':case 'edit':rules.draft(next,input,locale);break;
         case 'publish':case 'rollback':rules.publish(next,p,action==='rollback',now);break;
         case 'toggle':check(typeof input.enabled==='boolean');next.enabled=input.enabled;break;
-        case 'evaluate':rules.observe(next,input,now);break;
+        case 'evaluate': {
+          const compliant=rules.observe(next,input,now);
+          const pending=next.remediation;
+          if(compliant && pending?.status==='queued' && pending.target_id===input.target_id
+            && Date.parse(input.observed_at)>=(pending.queued_at??0)) delete next.remediation;
+          break;
+        }
         case 'exceptions':rules.exception(next,p,input,now);break;
         case 'archive':next.archived=true;next.enabled=false;break;
         case 'remediate':
           rules.target(next,input.target_id);
-          next.remediation={target_id:input.target_id,version:r.live.version,status:'queued'};
+          next.remediation={target_id:input.target_id,version:r.live.version,status:'queued',queued_at:now};
           break;
       }
       return save(command,create?null:r,next,tier);
@@ -293,4 +303,4 @@ class ControlPlane {
     return async(...args)=>structuredClone(await route(...args));
   }
 }
-module.exports={ControlPlane};
+module.exports={ControlPlane,surfaces};

@@ -1,0 +1,534 @@
+{
+  "version": "v1",
+  "description": "Command Center Web API for desktop, mobile and CarPlay clients. Substitute path parameters beginning with a colon. Request and response schemas use JSON Schema 2020-12 with local references. A null request means no body. Responses describe HTTP 200 JSON unless a route specifies another content type.",
+  "authentication": {
+    "bearer": "With SSO configured, the Worker verifies Blasto Core ID or access JWTs using RS256 or ES256 and the issuer's discovered JWKS. A failed verification returns 401 without IDENTITY fallback. The issuer defaults to https://auth.blasto.dev.",
+    "claims": "Require iss equal to SSO_ISSUER_URL, aud containing SSO_CLIENT_ID and matching azp when present or required by multiple audiences. Require exp and iat. Validate optional nbf with the same 30 seconds of clock tolerance. The signed tenant_id, sub (user_id), role and matching tenant manifest are required. store_ids, team_ids and product_scopes are optional arrays of IDs.",
+    "binding": "When SSO is unset or no bearer is supplied, the optional IDENTITY binding authenticates the session. Missing authentication returns 401.",
+    "surface": "Every session must be bound to exactly one surface. There is no default surface. The Worker rejects unbound sessions with HTTP 403 (surface_required) on every API route, including reads, writes and GET /api/sync/stream. Unknown or conflicting values are rejected. X-Surface is ignored. CarPlay requires spoken consent for tier 1, parks tier 2 and denies undo.",
+    "exchange": "At sign-in or session exchange, Blasto Core (auth.blasto.dev) signs surface or cc_surface, or IDENTITY returns a top-level surface. The Worker does not mint sessions. The browser uses web (IDENTITY must return top-level surface set to web for browser cookies). The desktop app uses desktop. Command Center Mobile uses mobile and must obtain a dedicated carplay session when CarPlay connects and a new mobile session when it disconnects. The issuer must prevent reuse of less restrictive sessions while driving."
+  },
+  "help-assistant": "Command Center Web bundles English and Spanish help in a local panel. There is no help API call.",
+  "headers": {
+    "type": "object",
+    "description": "For authenticated native clients, including stream connections. Browser sessions can use cookies via IDENTITY. Send application/json for POST and PATCH, including empty objects. If supplied, Origin must match the request origin. The Worker limits body text to 65536 UTF-16 code units.",
+    "required": ["Authorization", "Accept-Language"],
+    "properties": {
+      "Authorization": {"type": "string", "pattern": "^Bearer .+$", "description": "Blasto Core bearer token or IDENTITY session when SSO is disabled."},
+      "X-Surface": {"$ref": "#/$defs/Surface", "deprecated": true, "description": "Ignored. Only a trusted session can bind the surface."},
+      "Accept-Language": {"type": "string", "description": "A value starting with es selects Spanish. Other values select English.", "examples": ["en-US", "es-ES"]},
+      "Content-Type": {"const": "application/json"}
+    }
+  },
+  "errors": {
+    "400": {"$ref": "#/$defs/RequestFailed", "description": "Invalid JSON or invalid request."},
+    "401": {"$ref": "#/$defs/Empty", "description": "Session rejected."},
+    "403": {"oneOf": [{"$ref": "#/$defs/Empty"}, {"$ref": "#/$defs/RequestFailed"}, {"$ref": "#/$defs/SurfaceRequired"}], "description": "Missing session surface or failed origin, media type, identity, scope, permission or consent check."},
+    "404": {"$ref": "#/$defs/RequestFailed", "description": "Unknown API route."},
+    "409": {"oneOf": [{"$ref": "#/$defs/Empty"}, {"$ref": "#/$defs/RequestFailed"}], "description": "Stale manifest, revision conflict or invalid resource state. Refresh before retrying."},
+    "413": {"$ref": "#/$defs/Empty", "description": "Request body too large."},
+    "503": {"type": "object", "required": ["error"], "properties": {"error": {"const": "model_unavailable"}}}
+  },
+  "routes": [
+    {
+      "method": "GET", "path": "/api/health", "public": true,
+      "description": "Public without credentials. Requests with Authorization or Cookie must supply a valid surface-bound session.",
+      "request": null, "response": {"$ref": "#/$defs/Health"}
+    },
+    {
+      "method": "GET", "path": "/api/capabilities",
+      "request": null, "response": {"$ref": "#/$defs/Capabilities"}
+    },
+    {
+      "method": "GET", "path": "/api/home",
+      "request": null, "response": {"$ref": "#/$defs/Home"}
+    },
+    {
+      "method": "GET", "path": "/api/entitlements",
+      "request": null, "response": {"$ref": "#/$defs/Entitlements"}
+    },
+    {
+      "method": "POST", "path": "/api/entitlements/sync",
+      "description": "Requires rbac:manage. Only the verified session manifest can update entitlements.",
+      "request": {"$ref": "#/$defs/Empty"}, "response": {"$ref": "#/$defs/Entitlements"}
+    },
+    {
+      "method": "POST", "path": "/api/entitlements/dismiss",
+      "request": {"$ref": "#/$defs/Empty"}, "response": {"$ref": "#/$defs/Empty"}
+    },
+    {
+      "method": "GET", "path": "/api/bots",
+      "request": null, "response": {"$ref": "#/$defs/Bots"}
+    },
+    {
+      "method": "POST", "path": "/api/bots/telemetry",
+      "description": "Trusted account adapter only. The tenant and scopes must match the session.",
+      "request": {"$ref": "#/$defs/Telemetry"}, "response": {"$ref": "#/$defs/Ok"}
+    },
+    {
+      "method": "POST", "path": "/api/bots/:botId/action",
+      "request": {"$ref": "#/$defs/BotAction"}, "response": {"$ref": "#/$defs/ActionResponse"}
+    },
+    {
+      "method": "GET", "path": "/api/standards",
+      "request": null, "response": {"$ref": "#/$defs/Standards"}
+    },
+    {
+      "method": "POST", "path": "/api/standards",
+      "request": {"$ref": "#/$defs/CreateStandard"}, "response": {"$ref": "#/$defs/DraftResponse"}
+    },
+    {
+      "method": "PATCH", "path": "/api/standards/:id",
+      "request": {"$ref": "#/$defs/EditStandard"}, "response": {"$ref": "#/$defs/DraftResponse"}
+    },
+    {
+      "method": "POST", "path": "/api/standards/:id/publish",
+      "request": {"$ref": "#/$defs/Empty"}, "response": {"$ref": "#/$defs/Review"}
+    },
+    {
+      "method": "POST", "path": "/api/standards/:id/rollback",
+      "request": {"$ref": "#/$defs/Empty"}, "response": {"$ref": "#/$defs/Review"}
+    },
+    {
+      "method": "POST", "path": "/api/standards/:id/toggle",
+      "request": {"$ref": "#/$defs/Toggle"}, "response": {"$ref": "#/$defs/Review"}
+    },
+    {
+      "method": "POST", "path": "/api/standards/:id/archive",
+      "request": {"$ref": "#/$defs/Empty"}, "response": {"$ref": "#/$defs/Review"}
+    },
+    {
+      "method": "POST", "path": "/api/standards/:id/evaluate",
+      "description": "Trusted adapter only.",
+      "request": {"$ref": "#/$defs/Observation"}, "response": {"$ref": "#/$defs/StandardSaved"}
+    },
+    {
+      "method": "POST", "path": "/api/standards/:id/exceptions",
+      "request": {"$ref": "#/$defs/ExceptionRequest"}, "response": {"$ref": "#/$defs/Review"}
+    },
+    {
+      "method": "POST", "path": "/api/standards/:id/remediate",
+      "request": {"$ref": "#/$defs/Target"}, "response": {"$ref": "#/$defs/Review"}
+    },
+    {
+      "method": "GET", "path": "/api/attention",
+      "request": null, "response": {"$ref": "#/$defs/Attention"}
+    },
+    {
+      "method": "POST", "path": "/api/attention/:id/resolve",
+      "description": "Resolves a bot issue, requests remediation for drift or reopens a parked action for fresh review outside CarPlay.",
+      "request": {"$ref": "#/$defs/Resolve"}, "response": {"$ref": "#/$defs/ActionResponse"}
+    },
+    {
+      "method": "POST", "path": "/api/chief-of-staff/turn",
+      "request": {"$ref": "#/$defs/Turn"}, "response": {"$ref": "#/$defs/TurnResponse"}
+    },
+    {
+      "method": "GET", "path": "/api/sync/stream",
+      "contentType": "text/event-stream",
+      "description": "Each unnamed SSE message contains the response object in its data field. Refresh the scoped view on connection and subsequent invalidations. Reconnect after the server closes the stream at 55 seconds.",
+      "request": null, "response": {"$ref": "#/$defs/Refresh"},
+      "example": "data: {\"refresh\":true}\n\n"
+    },
+    {
+      "method": "POST", "path": "/api/handoff/desk",
+      "request": {"$ref": "#/$defs/Handoff"}, "response": {"$ref": "#/$defs/Pin"}
+    },
+    {
+      "method": "POST", "path": "/api/handoff/dismiss",
+      "request": {"$ref": "#/$defs/IdRequest"}, "response": {"$ref": "#/$defs/Empty"}
+    },
+    {
+      "method": "GET", "path": "/api/audit",
+      "request": null, "response": {"$ref": "#/$defs/Audit"}
+    },
+    {
+      "method": "GET", "path": "/api/rbac/me",
+      "request": null, "response": {"$ref": "#/$defs/Principal"}
+    },
+    {
+      "method": "POST", "path": "/api/confirm",
+      "description": "Use the server-issued confirmation ID once within five minutes, on the same surface and with the same identity and resource revision.",
+      "request": {"$ref": "#/$defs/Confirm"}, "response": {"$ref": "#/$defs/Saved"}
+    },
+    {
+      "method": "POST", "path": "/api/undo",
+      "description": "Supply the undo ID from a tier 1 write. Requires the original actor and unchanged resource. Unavailable on CarPlay.",
+      "request": {"$ref": "#/$defs/IdRequest"}, "response": {"$ref": "#/$defs/UndoResponse"}
+    }
+  ],
+  "$defs": {
+    "Empty": {"type": "object", "maxProperties": 0},
+    "RequestFailed": {"type": "object", "required": ["error"], "properties": {"error": {"const": "request_failed"}}},
+    "SurfaceRequired": {"type": "object", "required": ["error"], "properties": {"error": {"const": "surface_required"}}},
+    "Ok": {"type": "object", "required": ["ok"], "properties": {"ok": {"const": true}}},
+    "Refresh": {"type": "object", "required": ["refresh"], "properties": {"refresh": {"const": true}}, "additionalProperties": false},
+    "ModelId": {"const": "astra-6.3-ultra"},
+    "Health": {
+      "allOf": [{"$ref": "#/$defs/Ok"}],
+      "type": "object", "required": ["model_id"], "properties": {"model_id": {"$ref": "#/$defs/ModelId"}}
+    },
+    "Surface": {"enum": ["desktop", "mobile", "carplay", "web"]},
+    "Id": {"type": "string", "pattern": "^[a-zA-Z0-9_-]{1,100}$", "description": "Excludes prototype and names inherited from Object.prototype."},
+    "Ids": {"type": "array", "items": {"$ref": "#/$defs/Id"}},
+    "Strings": {"type": "array", "items": {"type": "string"}},
+    "Brief": {"type": "string", "pattern": "\\S", "maxLength": 1000},
+    "Note": {"oneOf": [{"const": ""}, {"$ref": "#/$defs/Brief"}]},
+    "Timestamp": {"type": "string", "format": "date-time"},
+    "Product": {"enum": ["vibe", "pulse"]},
+    "Principal": {
+      "type": "object",
+      "required": ["tenant_id", "user_id", "role", "store_ids", "team_ids", "permissions", "account"],
+      "properties": {
+        "tenant_id": {"$ref": "#/$defs/Id"}, "user_id": {"$ref": "#/$defs/Id"},
+        "role": {"$ref": "#/$defs/Id"}, "account": {"type": "boolean"},
+        "store_ids": {"$ref": "#/$defs/Ids"}, "team_ids": {"$ref": "#/$defs/Ids"},
+        "product_scopes": {"$ref": "#/$defs/Ids"}, "permissions": {"$ref": "#/$defs/Strings"}
+      }
+    },
+    "Modules": {
+      "type": "object", "required": ["included", "products", "standards", "bots", "chief"],
+      "properties": {
+        "included": {"const": true}, "products": {"$ref": "#/$defs/Ids"},
+        "standards": {"type": "array", "items": {"$ref": "#/$defs/Product"}},
+        "bots": {"type": "boolean"}, "chief": {"type": "boolean"}
+      }
+    },
+    "Capabilities": {
+      "allOf": [{"$ref": "#/$defs/Modules"}],
+      "type": "object", "required": ["tools", "model_id"],
+      "properties": {
+        "model_id": {"$ref": "#/$defs/ModelId"},
+        "tools": {"type": "object", "properties": {"bot": {"$ref": "#/$defs/Strings"}, "standard": {"$ref": "#/$defs/Strings"}}}
+      }
+    },
+    "Entitlements": {
+      "allOf": [{"$ref": "#/$defs/Modules"}],
+      "type": "object", "required": ["package_tier"], "properties": {"package_tier": {"$ref": "#/$defs/Id"}}
+    },
+    "Home": {
+      "type": "object",
+      "required": ["me", "modules", "attention", "bots", "standards", "activated", "warnings", "summary", "history", "presets"],
+      "properties": {
+        "me": {"$ref": "#/$defs/Principal"}, "modules": {"$ref": "#/$defs/Modules"},
+        "attention": {"$ref": "#/$defs/Attention"}, "bots": {"$ref": "#/$defs/Bots"},
+        "standards": {"$ref": "#/$defs/Standards"}, "activated": {"$ref": "#/$defs/Strings"},
+        "warnings": {"type": "array", "items": {"enum": [80, 100]}},
+        "summary": {"type": "object", "additionalProperties": {"$ref": "#/$defs/Summary"}},
+        "history": {"type": "array", "maxItems": 40, "items": {
+          "type": "object", "required": ["prompt", "text", "surface", "at"],
+          "properties": {
+            "prompt": {"type": "string"}, "text": {"type": "string"}, "undo": {"$ref": "#/$defs/Id"},
+            "surface": {"$ref": "#/$defs/Surface"}, "at": {"type": "integer", "description": "Unix milliseconds."}
+          }
+        }},
+        "presets": {"type": "array", "items": {"$ref": "#/$defs/Preset"}},
+        "schema": {
+          "type": "object", "required": ["scope", "severity", "enforcement_mode", "operators", "groups"],
+          "additionalProperties": {"$ref": "#/$defs/Strings"}
+        }
+      }
+    },
+    "Summary": {
+      "type": "object", "required": ["compliant", "hard_drift", "soft_drift", "stale", "drafts"],
+      "properties": {
+        "compliant": {"type": ["integer", "null"], "minimum": 0, "maximum": 100},
+        "hard_drift": {"type": "integer"}, "soft_drift": {"type": "integer"},
+        "stale": {"type": "integer"}, "drafts": {"type": "integer"}
+      }
+    },
+    "BotStatus": {"enum": ["active", "idle", "blocked", "needs_approval", "error", "paused"]},
+    "Telemetry": {
+      "type": "object",
+      "required": ["tenant_id", "bot_id", "display_name", "role_category", "status", "current_objective", "last_heartbeat_at"],
+      "properties": {
+        "tenant_id": {"$ref": "#/$defs/Id"}, "bot_id": {"$ref": "#/$defs/Id"},
+        "display_name": {"$ref": "#/$defs/Brief"},
+        "role_category": {"enum": ["support", "developer", "business", "qa", "design", "chief_of_staff", "outbound_prospecting", "executive_assistant", "custom"]},
+        "product_scope": {"$ref": "#/$defs/Ids"}, "store_ids": {"$ref": "#/$defs/Ids"}, "team_ids": {"$ref": "#/$defs/Ids"},
+        "status": {"$ref": "#/$defs/BotStatus"}, "current_objective": {"$ref": "#/$defs/Brief"},
+        "pending_approvals": {"type": "integer", "minimum": 0}, "critical": {"type": "boolean"},
+        "blocker_summary": {"type": ["string", "null"]}, "last_heartbeat_at": {"$ref": "#/$defs/Timestamp"},
+        "recent_outcomes": {"type": "array", "items": {
+          "type": "object", "required": ["summary", "timestamp"],
+          "properties": {
+            "summary": {"$ref": "#/$defs/Brief"}, "timestamp": {"$ref": "#/$defs/Timestamp"},
+            "artifact_url": {"type": "string", "pattern": "^https://"}
+          }
+        }}
+      }
+    },
+    "Bot": {
+      "allOf": [{"$ref": "#/$defs/Telemetry"}],
+      "type": "object",
+      "required": ["revision", "product_scope", "store_ids", "team_ids", "pending_approvals", "critical", "blocker_summary", "recent_outcomes"],
+      "properties": {
+        "revision": {"$ref": "#/$defs/Id"}, "previous": {"$ref": "#/$defs/BotStatus"},
+        "decision": {
+          "type": "object", "required": ["action"],
+          "properties": {"action": {"enum": ["approve", "reject"]}, "note": {"type": "string"}}
+        }
+      }
+    },
+    "Bots": {"type": "array", "items": {"$ref": "#/$defs/Bot"}},
+    "BotAction": {
+      "type": "object", "required": ["action"],
+      "properties": {
+        "action": {"enum": ["direct", "redirect", "pause", "resume", "approve", "reject", "resolve"]},
+        "note": {"$ref": "#/$defs/Note"}
+      },
+      "if": {"properties": {"action": {"enum": ["direct", "redirect"]}}},
+      "then": {"required": ["note"], "properties": {"note": {"$ref": "#/$defs/Brief"}}}
+    },
+    "Scope": {
+      "type": "object", "required": ["type", "ids"],
+      "properties": {
+        "type": {"enum": ["global", "store", "team", "region", "environment", "tenant_group"]},
+        "ids": {"$ref": "#/$defs/Ids"}
+      },
+      "if": {"properties": {"type": {"const": "global"}}},
+      "then": {"properties": {"ids": {"maxItems": 0}}},
+      "else": {"properties": {"ids": {"minItems": 1}}}
+    },
+    "Severity": {"enum": ["info", "warn", "error", "critical"]},
+    "Scalar": {"type": ["string", "number", "boolean"]},
+    "Condition": {
+      "type": "object", "required": ["field", "op"],
+      "properties": {
+        "field": {"$ref": "#/$defs/Brief", "description": "Dot-separated field identifiers."},
+        "op": {"enum": ["eq", "neq", "gt", "gte", "lt", "lte", "in", "not_in", "contains", "regex", "exists", "range"]},
+        "value": {"oneOf": [{"$ref": "#/$defs/Scalar"}, {"type": "array", "items": {"$ref": "#/$defs/Scalar"}, "minItems": 1}]}
+      },
+      "oneOf": [
+        {"properties": {"op": {"const": "exists"}, "value": {"type": "boolean"}}},
+        {"required": ["value"], "properties": {"op": {"enum": ["eq", "neq", "contains"]}, "value": {"$ref": "#/$defs/Scalar"}}},
+        {"required": ["value"], "properties": {"op": {"enum": ["gt", "gte", "lt", "lte"]}, "value": {"type": "number"}}},
+        {"required": ["value"], "properties": {"op": {"enum": ["in", "not_in"]}, "value": {"type": "array"}}},
+        {"required": ["value"], "properties": {"op": {"const": "regex"}, "value": {"$ref": "#/$defs/Brief", "maxLength": 128}}},
+        {"required": ["value"], "properties": {"op": {"const": "range"}, "value": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}, "description": "Lower then upper bound."}}}
+      ]
+    },
+    "Rule": {
+      "description": "Up to 10 levels and 8192 serialized UTF-16 code units. The engine also restricts regex complexity.",
+      "type": "object",
+      "oneOf": [
+        {"$ref": "#/$defs/Condition", "unevaluatedProperties": false},
+        {"required": ["all"], "properties": {"all": {"$ref": "#/$defs/Rules"}}, "additionalProperties": false},
+        {"required": ["any"], "properties": {"any": {"$ref": "#/$defs/Rules"}}, "additionalProperties": false},
+        {"required": ["not"], "properties": {"not": {"$ref": "#/$defs/Rule"}}, "additionalProperties": false}
+      ]
+    },
+    "Rules": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/Rule"}},
+    "EditStandard": {
+      "type": "object", "minProperties": 1,
+      "description": "Send changed draft fields. Product and scope are immutable.",
+      "properties": {
+        "name": {"$ref": "#/$defs/Brief"}, "description": {"type": "string", "maxLength": 2000},
+        "rules_payload": {"$ref": "#/$defs/Rule"}, "severity": {"$ref": "#/$defs/Severity"},
+        "enforcement_mode": {"enum": ["advisory", "warn", "enforce"]}
+      }
+    },
+    "Preset": {
+      "allOf": [{"$ref": "#/$defs/EditStandard"}],
+      "type": "object", "required": ["product", "name", "description", "rules_payload"],
+      "properties": {"product": {"$ref": "#/$defs/Product"}}
+    },
+    "CreateStandard": {
+      "allOf": [{"$ref": "#/$defs/EditStandard"}],
+      "type": "object", "required": ["product", "scope", "name", "rules_payload", "severity", "enforcement_mode"],
+      "properties": {"product": {"$ref": "#/$defs/Product"}, "scope": {"$ref": "#/$defs/Scope"}}
+    },
+    "Version": {
+      "allOf": [{"$ref": "#/$defs/EditStandard"}],
+      "type": "object",
+      "required": ["name", "description", "rules_payload", "severity", "enforcement_mode", "state", "version", "change_summary"],
+      "properties": {
+        "state": {"enum": ["draft", "published"]}, "version": {"type": "string"},
+        "change_summary": {"type": "string"}, "published_by": {"$ref": "#/$defs/Id"},
+        "published_at": {"$ref": "#/$defs/Timestamp"}
+      }
+    },
+    "Toggle": {"type": "object", "required": ["enabled"], "properties": {"enabled": {"type": "boolean"}}},
+    "Target": {"type": "object", "required": ["target_id"], "properties": {"target_id": {"$ref": "#/$defs/Id"}}},
+    "Observation": {
+      "allOf": [{"$ref": "#/$defs/Target"}],
+      "type": "object",
+      "properties": {
+        "reachable": {"type": "boolean", "default": true},
+        "observed_at": {"$ref": "#/$defs/Timestamp"}, "data": {"type": "object"}
+      },
+      "if": {"properties": {"reachable": {"const": true}}},
+      "then": {"required": ["observed_at", "data"]}
+    },
+    "ExceptionRequest": {
+      "allOf": [{"$ref": "#/$defs/Target"}],
+      "type": "object", "required": ["reason", "expires_at"],
+      "properties": {"reason": {"$ref": "#/$defs/Brief"}, "expires_at": {"$ref": "#/$defs/Timestamp", "description": "Must be in the future."}}
+    },
+    "Drift": {
+      "allOf": [{"$ref": "#/$defs/Target"}],
+      "type": "object", "required": ["status", "fields", "version"],
+      "properties": {
+        "status": {"enum": ["stale", "compliant", "hard_drift", "soft_drift"]},
+        "observed_at": {"$ref": "#/$defs/Timestamp"}, "version": {"type": "string"}, "exempt": {"type": "boolean"},
+        "fields": {"type": "array", "items": {
+          "allOf": [{"$ref": "#/$defs/Condition"}],
+          "type": "object", "required": ["actual"], "properties": {"actual": {}}
+        }}
+      }
+    },
+    "Standard": {
+      "type": "object",
+      "required": ["tenant_id", "standard_id", "product", "scope", "owner", "history", "enabled", "drift", "exceptions", "revision"],
+      "properties": {
+        "tenant_id": {"$ref": "#/$defs/Id"}, "standard_id": {"$ref": "#/$defs/Id"},
+        "product": {"$ref": "#/$defs/Product"}, "scope": {"$ref": "#/$defs/Scope"},
+        "owner": {"$ref": "#/$defs/Id"}, "revision": {"$ref": "#/$defs/Id"},
+        "enabled": {"type": "boolean"}, "archived": {"type": "boolean"},
+        "draft": {"$ref": "#/$defs/Version"}, "live": {"$ref": "#/$defs/Version"},
+        "history": {"type": "array", "items": {"$ref": "#/$defs/Version"}},
+        "drift": {"type": "array", "items": {"$ref": "#/$defs/Drift"}},
+        "exceptions": {"type": "array", "items": {
+          "allOf": [{"$ref": "#/$defs/ExceptionRequest"}],
+          "type": "object", "required": ["actor"], "properties": {"actor": {"$ref": "#/$defs/Id"}}
+        }},
+        "remediation": {
+          "description": "Removed after fresh, compliant telemetry for this target observed at or after queue time.",
+          "allOf": [{"$ref": "#/$defs/Target"}],
+          "type": "object", "required": ["version", "status"],
+          "properties": {"version": {"type": "string"}, "status": {"const": "queued"}, "queued_at": {"type": "integer", "description": "Unix milliseconds."}}
+        }
+      }
+    },
+    "Standards": {"type": "array", "items": {"$ref": "#/$defs/Standard"}},
+    "Attention": {
+      "type": "array",
+      "items": {
+        "type": "object", "required": ["id", "title", "reason", "severity", "rank"],
+        "properties": {
+          "id": {"type": "string"}, "title": {"type": "string"}, "severity": {"$ref": "#/$defs/Severity"},
+          "reason": {"enum": ["error", "blocked", "needs_approval", "hard_drift", "inspect", "parked"]},
+          "rank": {"enum": [0, 1, 2, 3]}, "bot_id": {"$ref": "#/$defs/Id"},
+          "standard_id": {"$ref": "#/$defs/Id"}, "target_id": {"$ref": "#/$defs/Id"},
+          "kind": {"enum": ["bot", "standard"]}, "resource_id": {"$ref": "#/$defs/Id"},
+          "revision": {"$ref": "#/$defs/Id"}, "source": {"type": "string"}, "parked": {"type": "boolean"}
+        }
+      }
+    },
+    "Resolve": {
+      "type": "object",
+      "properties": {
+        "action": {"enum": ["approve", "reject", "resolve"], "default": "resolve"},
+        "note": {"$ref": "#/$defs/Note"}
+      }
+    },
+    "IdRequest": {"type": "object", "required": ["id"], "properties": {"id": {"$ref": "#/$defs/Id"}}},
+    "Handoff": {
+      "type": "object", "oneOf": [{"required": ["id"]}, {"required": ["standard_id"]}],
+      "properties": {
+        "id": {"type": "string", "description": "Unpinned attention item ID."},
+        "standard_id": {"$ref": "#/$defs/Id"}
+      }
+    },
+    "Pin": {
+      "type": "object", "required": ["id", "parked"],
+      "properties": {"id": {"$ref": "#/$defs/Id"}, "parked": {"type": "boolean"}}
+    },
+    "Parked": {
+      "allOf": [{"$ref": "#/$defs/Pin"}],
+      "type": "object", "required": ["text"], "properties": {"parked": {"const": true}, "text": {"type": "string"}}
+    },
+    "Confirm": {
+      "allOf": [{"$ref": "#/$defs/IdRequest"}],
+      "type": "object", "properties": {"spoken": {"type": "boolean", "description": "Required and true after spoken consent on CarPlay."}}
+    },
+    "Challenge": {
+      "type": "object", "required": ["confirmation"],
+      "properties": {
+        "confirmation": {
+          "type": "object", "required": ["id", "scope", "impact", "tier", "spoken"],
+          "properties": {
+            "id": {"$ref": "#/$defs/Id"}, "tier": {"enum": [1, 2]}, "spoken": {"type": "boolean"},
+            "scope": {
+              "type": "object", "required": ["tenant_id", "product", "target", "id"],
+              "properties": {
+                "tenant_id": {"$ref": "#/$defs/Id"}, "id": {"$ref": "#/$defs/Id"},
+                "product": {"oneOf": [{"$ref": "#/$defs/Product"}, {"$ref": "#/$defs/Ids"}]},
+                "target": {"oneOf": [
+                  {"$ref": "#/$defs/Scope"},
+                  {"type": "object", "required": ["store_ids", "team_ids"], "properties": {"store_ids": {"$ref": "#/$defs/Ids"}, "team_ids": {"$ref": "#/$defs/Ids"}}}
+                ]}
+              }
+            },
+            "impact": {
+              "type": "object", "required": ["action", "name", "parameters"],
+              "properties": {
+                "action": {"type": "string"}, "name": {"type": "string"}, "parameters": {"type": "object"},
+                "version": {"type": "string"}, "change": {"type": "string"}, "restore": {"$ref": "#/$defs/Version"},
+                "objective": {"type": "string"}, "status": {"$ref": "#/$defs/BotStatus"},
+                "pending_approvals": {"type": "integer"}, "blocker": {"type": ["string", "null"]}
+              }
+            }
+          }
+        }
+      }
+    },
+    "Resource": {"oneOf": [{"$ref": "#/$defs/Bot"}, {"$ref": "#/$defs/Standard"}]},
+    "Saved": {
+      "type": "object", "required": ["result", "audit_id"],
+      "properties": {
+        "result": {"$ref": "#/$defs/Resource"}, "audit_id": {"$ref": "#/$defs/Id"},
+        "undo": {"$ref": "#/$defs/Id", "description": "Returned for tier 1 writes."}
+      }
+    },
+    "StandardSaved": {
+      "allOf": [{"$ref": "#/$defs/Saved"}],
+      "type": "object", "properties": {"result": {"$ref": "#/$defs/Standard"}}
+    },
+    "UndoResponse": {
+      "type": "object", "required": ["result", "audit_id"],
+      "properties": {
+        "result": {"oneOf": [{"$ref": "#/$defs/Resource"}, {"type": "null", "description": "Undo removed a newly created standard."}]},
+        "audit_id": {"$ref": "#/$defs/Id"}
+      }
+    },
+    "DraftResponse": {"oneOf": [{"$ref": "#/$defs/StandardSaved"}, {"$ref": "#/$defs/Challenge"}]},
+    "Review": {"oneOf": [{"$ref": "#/$defs/Challenge"}, {"$ref": "#/$defs/Parked"}]},
+    "ActionResponse": {"oneOf": [{"$ref": "#/$defs/Saved"}, {"$ref": "#/$defs/Review"}]},
+    "Turn": {
+      "type": "object", "required": ["prompt"], "additionalProperties": false,
+      "properties": {"prompt": {"$ref": "#/$defs/Brief"}, "voice": {"type": "boolean"}}
+    },
+    "TurnResponse": {
+      "type": "object", "required": ["text"], "properties": {"text": {"type": "string"}},
+      "oneOf": [
+        {"maxProperties": 1},
+        {"$ref": "#/$defs/Saved"},
+        {"$ref": "#/$defs/Challenge"},
+        {"$ref": "#/$defs/Pin"},
+        {
+          "description": "Assistant failures are returned with HTTP 200.",
+          "required": ["error", "spoken", "retry"],
+          "properties": {
+            "error": {"enum": ["capacity", "outage", "allowance"]},
+            "spoken": {"type": "string"}, "retry": {"type": "boolean"}
+          }
+        }
+      ]
+    },
+    "Audit": {
+      "type": "array", "items": {
+        "type": "object",
+        "required": ["id", "actor", "role", "tenant_id", "timestamp", "surface", "tier", "action", "before", "after", "details"],
+        "properties": {
+          "id": {"$ref": "#/$defs/Id"}, "actor": {"$ref": "#/$defs/Id"}, "role": {"$ref": "#/$defs/Id"},
+          "tenant_id": {"$ref": "#/$defs/Id"}, "timestamp": {"$ref": "#/$defs/Timestamp"},
+          "surface": {"$ref": "#/$defs/Surface"}, "tier": {"enum": [0, 1, 2]}, "action": {"type": "string"},
+          "before": {"oneOf": [{"$ref": "#/$defs/Resource"}, {"type": "null"}]},
+          "after": {"oneOf": [{"$ref": "#/$defs/Resource"}, {"type": "null"}]},
+          "details": {"type": "object"}
+        }
+      }
+    }
+  }
+}

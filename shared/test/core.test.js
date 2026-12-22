@@ -31,11 +31,17 @@ async function published(call,id) {
   await confirm(call,path+'/publish');
   return path;
 }
+test('sessions require an explicit, supported surface',()=>{
+  const c=plane();
+  assert.throws(()=>c.session(owner),forbidden);
+  for(const surface of [undefined,null,'','unknown',['web']])
+    assert.throws(()=>c.session(owner,{surface}),forbidden);
+});
 test('AC-1.2 AC-2.1 AC-2.2 AC-3.1 AC-3.2 AC-3.3 roster, conversation and SSE invalidation',async()=>{
   let payload;
   const c=plane({provider:async p=>{payload=p;return {model_id:MODEL,text:'OK',tool:{kind:'bot',id:'b',action:'redirect',input:{note:'First'}}};}});
   const desk=c.session(owner,{surface:'desktop'});
-  const web=c.session(owner);
+  const web=c.session(owner,{surface:'web'});
   const phone=c.session(owner,{surface:'mobile'});
   assert.deepEqual((await web('GET','/home')).attention,[]);
   const events=[];
@@ -59,7 +65,7 @@ test('AC-1.2 AC-2.1 AC-2.2 AC-3.1 AC-3.2 AC-3.3 roster, conversation and SSE inv
 test('AC-1.3 AC-1.4 CarPlay spoken confirmation and exact parked handoff',async()=>{
   const c=plane();
   c.ingest({...bot(),status:'needs_approval'});
-  const car=c.session(owner,{surface:'carplay'}),desk=c.session(owner);
+  const car=c.session(owner,{surface:'carplay'}),desk=c.session(owner,{surface:'desktop'});
   const {confirmation}=await car('POST','/bots/b/action',{action:'pause'});
   assert.ok(confirmation.spoken);
   await assert.rejects(car('POST','/confirm',{id:confirmation.id}),forbidden);
@@ -77,13 +83,13 @@ test('AC-1.3 AC-1.4 CarPlay spoken confirmation and exact parked handoff',async(
 test('AC-2.3 AC-2.4 immutable audit, scoped explicit one-time confirmation',async()=>{
   const c=plane();
   c.ingest({...bot(),status:'needs_approval'});
-  const call=c.session(owner);
+  const call=c.session(owner,{surface:'web'});
   const request=()=>call('POST','/bots/b/action',{action:'reject',tier:0,confirmed:true,note:'Hold'});
   const {confirmation}=await request();
   assert.equal(confirmation.impact.action,'reject');
   assert.deepEqual(confirmation.scope.target.store_ids,['4']);
   assert.equal((await call('GET','/audit')).length,0);
-  await assert.rejects(c.session({...owner,user_id:'other'})('POST','/confirm',confirmation),forbidden);
+  await assert.rejects(c.session({...owner,user_id:'other'},{surface:'web'})('POST','/confirm',confirmation),forbidden);
   c.ingest({...bot(),status:'needs_approval'});
   await assert.rejects(call('POST','/confirm',confirmation),{status:409});
   const second=(await request()).confirmation;
@@ -96,7 +102,7 @@ test('AC-2.3 AC-2.4 immutable audit, scoped explicit one-time confirmation',asyn
   assert.equal(entry.actor,owner.user_id);
 });
 test('AC-4.1 AC-4.2 immutable drafts, published heads, rollback, toggle and archive',async()=>{
-  const call=plane().session(manager);
+  const call=plane().session(manager,{surface:'web'});
   const path=await published(call);
   const edited=(await call('PATCH',path,{name:'New'})).result;
   assert.match(edited.draft.change_summary,/Limit.*New/);
@@ -112,10 +118,10 @@ test('AC-4.1 AC-4.2 immutable drafts, published heads, rollback, toggle and arch
 test('AC-4.3 AC-4.4 AC-6.6 root cause, apply, exception expiry, stale and soft drift consume zero tokens',async()=>{
   let now=Date.now(),calls=0;
   const c=plane({now:()=>now,provider:()=>{calls++;}});
-  const call=c.session(owner,{adapter:true});
+  const call=c.session(owner,{surface:'web',adapter:true});
   const path=await published(call);
   const data={target_id:'4',observed_at:new Date(now).toISOString(),data:{x:0}};
-  await assert.rejects(c.session(owner)('POST',path+'/evaluate',data),forbidden);
+  await assert.rejects(c.session(owner,{surface:'web'})('POST',path+'/evaluate',data),forbidden);
   await call('POST',path+'/evaluate',data);
   const status=async()=> (await call('GET','/standards'))[0].drift[0];
   assert.equal((await status()).fields[0].actual,0);
@@ -145,12 +151,12 @@ test('all operators and compound conditions, fail closed on malformed schema',()
 });
 test('tenant, store, team, product, audit and tool isolation',async()=>{
   const c=plane({provider:async()=>({model_id:MODEL,text:'OK',tool:{kind:'bot',id:'seven',action:'pause'}})});
-  assert.throws(()=>c.session({...owner,tenant_id:'b'}),forbidden);
+  assert.throws(()=>c.session({...owner,tenant_id:'b'},{surface:'web'}),forbidden);
   assert.throws(()=>c.ingest({...bot(),tenant_id:'b'}),forbidden);
   c.ingest(bot('seven',{store_ids:['7']}));
   c.ingest(bot('red',{team_ids:['red']}));
   c.ingest(bot('blue',{team_ids:['blue']}));
-  const admin=c.session(owner,{adapter:true}),four=c.session(manager),red=c.session(lead);
+  const admin=c.session(owner,{surface:'web',adapter:true}),four=c.session(manager,{surface:'web'}),red=c.session(lead,{surface:'web'});
   const path=await published(admin,'7');
   await admin('POST',path+'/evaluate',{target_id:'7',data:{x:0},observed_at:new Date().toISOString()});
   assert.equal((await four('GET','/home')).attention.length,0);
@@ -163,8 +169,8 @@ test('tenant, store, team, product, audit and tool isolation',async()=>{
   assert.deepEqual((await red('GET','/bots')).map(b=>b.bot_id),['red']);
   await assert.rejects(red('POST','/bots/blue/action',{action:'pause'}),forbidden);
   await assert.rejects(red('POST','/handoff/desk',{id:'bot-blue'}),forbidden);
-  assert.deepEqual(await c.session({...owner,product_scopes:['vibe']})('GET','/bots'),[]);
-  const limited=c.session({...manager,role:'observer'},{custom:{observer:['bots:read']}});
+  assert.deepEqual(await c.session({...owner,product_scopes:['vibe']},{surface:'web'})('GET','/bots'),[]);
+  const limited=c.session({...manager,role:'observer'},{surface:'web',custom:{observer:['bots:read']}});
   await assert.rejects(limited('GET','/attention'),forbidden);
   assert.throws(()=>principal({...manager,role:'unknown'}),forbidden);
   assert.equal(can(principal(manager),'rbac:manage'),false);
@@ -174,7 +180,7 @@ test('AC-5.1 AC-5.2 AC-5.3 AC-5.4 AC-5.5 AC-5.6 adaptive modules, activation and
     let prefix;
     const c=plane({manifest:{...manifest,products,standards:products,bots:products.length?[]:['qa']},
       provider:async p=>{prefix=p.prefix;return {model_id:MODEL,text:'done'};}});
-    const call=c.session(owner);
+    const call=c.session(owner,{surface:'web'});
     const h=await call('GET','/home');
     assert.ok(h.modules.included);
     assert.deepEqual(h.modules.standards,products);
@@ -186,7 +192,7 @@ test('AC-5.1 AC-5.2 AC-5.3 AC-5.4 AC-5.5 AC-5.6 adaptive modules, activation and
       assert.ok(!JSON.stringify(h).includes(missing));
       assert.match((await call('POST','/chief-of-staff/turn',{prompt:missing})).text,/outside/);
       c.provision({...manifest,revision:2});
-      const fresh=c.session(owner);
+      const fresh=c.session(owner,{surface:'web'});
       assert.ok((await fresh('GET','/home')).activated.includes(missing));
       await fresh('POST','/entitlements/dismiss');
       assert.deepEqual((await fresh('GET','/home')).activated,[]);
@@ -203,11 +209,11 @@ test('subscription invalidation is scoped to the affected resource or private th
   let notices=0;
   const unsubscribe=c.subscribe(manager,{},()=>notices++);
   c.ingest(bot('other',{store_ids:['7']}));
-  await c.session(owner)('POST','/chief-of-staff/turn',{prompt:'Brief'});
+  await c.session(owner,{surface:'web'})('POST','/chief-of-staff/turn',{prompt:'Brief'});
   assert.equal(notices,0);
   c.ingest(bot());
   assert.equal(notices,1);
-  await c.session(manager)('POST','/handoff/desk',{id:'bot-b'});
+  await c.session(manager,{surface:'web'})('POST','/handoff/desk',{id:'bot-b'});
   assert.equal(notices,2);
   unsubscribe();
   c.ingest(bot());
@@ -221,7 +227,7 @@ test('an in-flight tool cannot use a stale entitlement or a replaced resource',a
       return {model_id:MODEL,text:'Pause',tool:{kind:'bot',action:'pause',id:'b'}};
     }});
     c.ingest(bot());
-    await assert.rejects(c.session(manager)('POST','/chief-of-staff/turn',{prompt:'Pause'}),{status:409});
+    await assert.rejects(c.session(manager,{surface:'web'})('POST','/chief-of-staff/turn',{prompt:'Pause'}),{status:409});
     assert.equal(c.snapshot().bots[0].status,'blocked');
     assert.deepEqual(c.snapshot().audit,[]);
   }
@@ -230,9 +236,9 @@ test('custom read-only chief cannot approve, inject consent or undo another user
   const c=plane({provider:async()=>({model_id:MODEL,text:'Approve',tool:{kind:'bot',id:'b',action:'approve',input:{confirmed:true}}})});
   c.ingest({...bot(),status:'needs_approval'});
   const custom={review:['bots:read','bots:approve','chief_of_staff:tier0']};
-  const restricted=c.session({...manager,user_id:'guest',role:'review'},{custom});
+  const restricted=c.session({...manager,user_id:'guest',role:'review'},{surface:'web',custom});
   await assert.rejects(restricted('POST','/chief-of-staff/turn',{prompt:'Approve'}),forbidden);
-  const call=c.session(manager);
+  const call=c.session(manager,{surface:'web'});
   const {confirmation}=await call('POST','/chief-of-staff/turn',{prompt:'Approve'});
   assert.equal(confirmation.tier,2);
   assert.equal((await call('GET','/attention')).length,1);
@@ -242,13 +248,13 @@ test('custom read-only chief cannot approve, inject consent or undo another user
 test('team and product specific standards stay out of unauthorized home, handoff and conversation',async()=>{
   let context;
   const c=plane({provider:async p=>{context=p.context;return {model_id:MODEL,text:'Brief'};}});
-  const red=c.session(lead);
+  const red=c.session(lead,{surface:'web'});
   const {result}=await red('POST','/standards',{...draft(),scope:{type:'team',ids:['red']}});
   const id=result.standard_id;
   await assert.rejects(red('POST','/standards/'+id+'/publish'),forbidden);
   await red('POST','/handoff/desk',{standard_id:id});
   assert.equal((await red('GET','/attention'))[0].standard_id,id);
-  const blue=c.session({...lead,team_ids:['blue']});
+  const blue=c.session({...lead,team_ids:['blue']},{surface:'web'});
   await assert.rejects(blue('POST','/handoff/desk',{standard_id:id}),forbidden);
   await blue('POST','/chief-of-staff/turn',{prompt:'Status'});
   assert.deepEqual(context.standards,[]);
@@ -259,22 +265,22 @@ test('team and product specific standards stay out of unauthorized home, handoff
 test('additive activation preserves context and desk pins, revocation removes both',async()=>{
   const c=plane({provider:async()=>({model_id:MODEL,text:'Summary'})});
   c.ingest(bot());
-  const call=c.session(manager);
+  const call=c.session(manager,{surface:'web'});
   await call('POST','/chief-of-staff/turn',{prompt:'Brief me'});
   await call('POST','/handoff/desk',{id:'bot-b'});
   c.provision({...manifest,revision:2,products:[...manifest.products,'extra']});
-  const h=await c.session(manager)('GET','/home');
+  const h=await c.session(manager,{surface:'web'})('GET','/home');
   assert.equal(h.history.length,1);
   assert.equal(h.attention[0].rank,0);
   c.provision({...manifest,revision:3,products:[],standards:[],bots:[]});
-  const revoked=await c.session(manager)('GET','/home');
+  const revoked=await c.session(manager,{surface:'web'})('GET','/home');
   assert.deepEqual(revoked.history,[]);
   assert.deepEqual(revoked.attention,[]);
 });
 test('checkpoint appends only new audit entries and survives a tenant restart',async()=>{
   const c=plane();
   c.ingest(bot());
-  await c.session(manager)('POST','/bots/b/action',{action:'pause'});
+  await c.session(manager,{surface:'web'})('POST','/bots/b/action',{action:'pause'});
   const {state,appended}=c.checkpoint(0);
   assert.equal(state.audit,undefined);
   assert.equal(appended.length,1);
@@ -283,7 +289,7 @@ test('checkpoint appends only new audit entries and survives a tenant restart',a
   assert.equal(dispatch.record.id,appended[0].id);
   restored.acknowledge(dispatch.entry.id);
   assert.equal(restored.nextDispatch(),null);
-  const call=restored.session(manager);
+  const call=restored.session(manager,{surface:'web'});
   await call('POST','/bots/b/action',{action:'resume'});
   assert.deepEqual(restored.checkpoint(1).appended.map(x=>x.action),['resume']);
   assert.deepEqual((await call('GET','/audit')).map(x=>x.action),['pause','resume']);
@@ -292,7 +298,7 @@ test('critical pause, expiry, rollback and exception consent bind to the authent
   let now=Date.now();
   const c=plane({now:()=>now});
   c.ingest({...bot(),critical:true});
-  const call=c.session(manager);
+  const call=c.session(manager,{surface:'web'});
   const {confirmation}=await call('POST','/bots/b/action',{action:'pause',tier:1});
   assert.equal(confirmation.tier,2);
   await assert.rejects(c.session(manager,{surface:'desktop'})('POST','/confirm',confirmation),forbidden);
@@ -307,7 +313,7 @@ test('critical pause, expiry, rollback and exception consent bind to the authent
 test('Chief of Staff can author and queue an arbitrary rule but cannot self-confirm publication',async()=>{
   let tool={kind:'standard',action:'create',input:draft(),review:true};
   const c=plane({provider:async()=>({model_id:MODEL,text:'Review',tool})});
-  const call=c.session(manager);
+  const call=c.session(manager,{surface:'web'});
   const proposal=await call('POST','/chief-of-staff/turn',{prompt:'Draft and queue a limit'});
   const id=proposal.result.standard_id;
   assert.equal((await call('GET','/attention'))[0].standard_id,id);
@@ -317,4 +323,56 @@ test('Chief of Staff can author and queue an arbitrary rule but cannot self-conf
   assert.equal((await call('GET','/standards'))[0].live,undefined);
   await call('POST','/confirm',publish.confirmation);
   assert.equal((await call('GET','/standards'))[0].live.state,'published');
+});
+
+test('dual assignments require complete coverage only on targeted dimensions',async()=>{
+  const identity={...manager,team_ids:['red'],product_scopes:['pulse']};
+  const p=principal(identity);
+  const sees=scope=>can(p,'bots:read',bot('qa',scope));
+  assert.ok(sees({store_ids:['4']}));
+  assert.ok(sees({team_ids:['red']}));
+  assert.ok(sees({store_ids:['4'],team_ids:['red']}));
+  for(const scope of [{},{store_ids:['7']},{store_ids:['4','7']},{team_ids:['blue']},
+    {store_ids:['4'],team_ids:['blue']},{store_ids:['7'],team_ids:['red']},
+    {store_ids:['4'],tenant_id:'b'},{team_ids:['red'],product_scope:['vibe']}])
+    assert.equal(sees(scope),false);
+  assert.equal(can(principal(manager),'bots:read',bot('team',{team_ids:['red']})),false);
+  assert.equal(can(principal(lead),'bots:read',bot()),false);
+
+  const c=plane({provider:async()=>({model_id:MODEL,text:'OK'})});
+  const call=c.session(identity,{surface:'web'});
+  const {result}=await call('POST','/standards',draft());
+  await call('POST','/handoff/desk',{standard_id:result.standard_id});
+  await call('POST','/chief-of-staff/turn',{prompt:'Review this draft'});
+  assert.equal((await call('GET','/audit')).length,1);
+  assert.equal((await call('GET','/home')).history.length,1);
+  assert.equal((await call('GET','/attention')).length,1);
+  for(const change of [{store_ids:['7']},{product_scopes:['vibe']}]){
+    const restricted=c.session({...identity,...change},{surface:'web'});
+    const home=await restricted('GET','/home');
+    assert.deepEqual(home.history,[]);
+    assert.deepEqual(home.attention,[]);
+    assert.deepEqual(await restricted('GET','/audit'),[]);
+    await assert.rejects(restricted('POST','/handoff/desk',{standard_id:result.standard_id}),forbidden);
+  }
+});
+
+test('only fresh compliance for the queued target clears remediation',async()=>{
+  let now=Date.now();
+  const call=plane({now:()=>now}).session(owner,{surface:'web',adapter:true});
+  const {result}=await call('POST','/standards',{...draft(),scope:{type:'store',ids:['4','7']}});
+  const path='/standards/'+result.standard_id;
+  await confirm(call,path+'/publish');
+  await confirm(call,path+'/remediate',{target_id:'4'});
+  async function observe(target_id,x,age=0){
+    const reply=await call('POST',path+'/evaluate',{target_id,data:{x},observed_at:new Date(now-age).toISOString()});
+    return reply.result.remediation;
+  }
+  assert.equal((await observe('7',2)).status,'queued');
+  assert.equal((await observe('4',2,1000)).status,'queued');
+  now+=310000;
+  assert.equal((await observe('4',2,300001)).status,'queued');
+  assert.equal((await observe('4',0)).status,'queued');
+  assert.equal(await observe('4',2),undefined);
+  assert.equal((await call('GET','/standards'))[0].remediation,undefined);
 });

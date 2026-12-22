@@ -1,6 +1,14 @@
-# Command Center
+# Command Center Web
 
-Command Center, Command Center Mobile (including CarPlay) and Command Center Web share one tenant control plane. The product contracts live in [spec/service.json](spec/service.json) and [spec/i18n.json](spec/i18n.json).
+This repository contains the React web app, the Cloudflare Worker API, the shared tenant control plane and standards engine, and the client API contracts.
+
+| Product | Repository |
+| --- | --- |
+| Command Center Web and the API | [blastoinc/command-center](https://github.com/blastoinc/command-center) |
+| Command Center (desktop) | [blastoinc/command-center-desktop](https://github.com/blastoinc/command-center-desktop) |
+| Command Center Mobile, including CarPlay | [blastoinc/command-center-mobile](https://github.com/blastoinc/command-center-mobile) |
+
+The [service spec](spec/service.json) and [localization spec](spec/i18n.json) use BlastoSpec v5. The [v1 API contract](contracts/api-v1.json) describes the existing `/api` routes. Each route lists its method, path, request body and successful response. Resolve JSON Schema references against `$defs` in the same file. Keep this contract and the service route list in sync when changing the API.
 
 ## Review
 
@@ -9,26 +17,56 @@ Use Node 22 for the dependency-free checks.
 ```sh
 node scripts/validate-repo.mjs
 node --test shared/test/*.test.js
-node --test desktop/test/*.test.js
-find shared desktop/src scripts -type f \( -name '*.js' -o -name '*.mjs' \) -exec node --check {} \;
+find shared web/src scripts -type f \( -name '*.js' -o -name '*.mjs' \) -exec node --check {} \;
 ```
 
-GitHub Actions handles dependency installation, web type checking, Vitest, the Vite build, desktop syntax and unit tests, and Flutter localization, analysis and tests. Native packaging, device testing and live integration checks require the release environments.
+GitHub Actions runs the shared checks and handles dependency installation, web type checking, Vitest and the Vite build.
 
 ## Operation
 
 - The Worker serves the React application and routes authenticated requests to one SQLite-backed Durable Object per tenant. SSE carries refresh signals. Clients fetch a new scoped view on a signal, reconnect and periodically refresh. The home projection includes up to 40 recent turns. Only the most recent turns and a compact prior context enter the assistant request.
-- The Electron main process accepts a trusted HTTPS origin through COMMAND_CENTER_URL and a session through COMMAND_CENTER_SESSION from the launching environment. It never forwards the credential to the renderer. An unpackaged build with COMMAND_CENTER_PREVIEW set to 1 uses a separate in-memory example workspace with a local role switcher. Its assistant reports unavailability without a provider. The shortcut is Command or Control + Shift + Space. Alt+A opens an approval for review. Frozen help lives in desktop/docs.
-- Flutter uses the HTTPS origin from the COMMAND_CENTER_URL Dart define. The native session channel reads an existing workspace session. The iOS host reads the Keychain service dev.blasto.command.center.session. Android reads the session entry in private workspace preferences. The native sources and app metadata under mobile/ios and mobile/android use runner projects adapted from Flutter SDK templates and require release icons, signing, session provisioning and, on iOS, approval for the appropriate CarPlay entitlement. The phone bridges present local notifications on synchronized events. Remote delivery while terminated needs APNs and Android push service integration.
+- Native clients send a bearer session in `Authorization` and their locale in `Accept-Language`. The browser uses a session cookie through IDENTITY. Only `GET /api/health` accepts requests without credentials. If a cookie or authorization header is present, the Worker checks the session there too.
+- Help Assistant opens the bundled [English](web/docs/en.md) or [Spanish](web/docs/es.md) guide without a model or API request. Command Center Web uses the saved language first, then Spanish for browsers reporting an `es` locale and English otherwise.
 - Tier 0 reads need no confirmation. Tier 1 writes return a revision-checked undo identifier. On CarPlay they require a brief spoken confirmation. Tier 2 always returns scope and impact for review or parks the command on CarPlay. POST /api/confirm consumes the server-issued id once within five minutes. A change to the resource invalidates approval. Review a parked item from a non-driving surface to request a fresh confirmation.
 - Each identity carries tenant_id, user_id, role and optional store_ids, team_ids and product_scopes. Owner and admin are account roles. Other roles require at least one store or team. A restricted principal must cover every target on every applicable dimension. A global or multi-location standard is visible only to a principal covering its full scope. Use separate store or team rules to delegate independently. The [role matrix](shared/rbac.js) accepts additional scoped roles from the trusted identity service.
 - Standards use immutable scope and product per history. Create another standard to target a different scope. Editing appends a draft. Publication and rollback append new heads. Archive retires a standard while preserving audit history. The editor supports nested conditions, JSON scalar or array operands, and optional examples. Regex patterns have bounded length and complexity. The default telemetry freshness window is five minutes. Exceptions expire on the server clock. Remediation remains queued until the adapter reports fresh compliance.
 
+## Worker configuration
+
+Set the following variables in the deployment environment. Keep bearer secrets in the Worker secret store. The service bindings in [wrangler.toml](web/wrangler.toml) are optional. Remove each unused `[[services]]` block when deploying without that service.
+
+| Variable | Purpose |
+| --- | --- |
+| `SSO_CLIENT_ID` | Registered Blasto Core OIDC client ID. Set it to enable bearer verification. |
+| `SSO_ISSUER_URL` | Exact HTTPS issuer, default `https://auth.blasto.dev`. Configure an override only alongside the client ID. |
+| `ASTRA_MODEL_ID` | Required model pin, `astra-6.3-ultra`. |
+| `ASTRA_URL`, `ADAPTERS_URL` | HTTPS base URLs when the corresponding binding is absent. The Worker appends `/turn` or `/dispatch` and rejects redirects. |
+| `ASTRA_TOKEN`, `ADAPTERS_TOKEN` | Optional, separate bearer secrets for the respective HTTPS calls. Service bindings take precedence and receive no HTTP secret. |
+
+### Blasto Core sessions
+
+Send the ID or access token as `Authorization: Bearer <JWT>`. The Worker reads `/.well-known/openid-configuration` beneath the issuer and requires its issuer and `jwks_uri` to match that issuer and its `/.well-known/jwks.json`. The JWT must identify a signing key by `kid` and use RS256 (at least 2048 bits) or ES256 (P-256).
+
+- Set `iss` to the exact issuer. Include the client ID in `aud`. For multiple audiences, include `azp`. Whenever present, `azp` must equal the client ID. Send `iat`, `exp` and optional `nbf` as Unix seconds. Clock tolerance is 30 seconds.
+- Core must issue trusted top-level `tenant_id`, `sub` (user ID), built-in `role` and a `manifest` object for the same tenant. Include `store_ids`, `team_ids` and `product_scopes` as applicable. Reserve `adapter: true` for trusted telemetry services. Provision these claims from server records and prevent users from editing them.
+- Only the verified tenant selects the Durable Object. The subject owns undo and private conversations and handoffs, and supplies the audit actor. Audit readers still see authorized resource history.
+- A failed Core bearer check returns 401 without retrying IDENTITY. For cookie requests or when both SSO settings are absent, the Worker can use IDENTITY if bound. Without an authentication path it returns 401. Keep IDENTITY for the browser's cookie session and EventSource stream.
+
+### Surface-bound sessions
+
+Every session must be bound to exactly one surface. There is no default surface. The Worker rejects unbound sessions with HTTP 403 and `{"error":"surface_required"}` on all API routes, including reads, writes and `GET /api/sync/stream`. It rejects unknown or conflicting values and ignores `X-Surface`.
+
+At sign-in or session exchange, Blasto Core (`auth.blasto.dev`) signs the top-level `surface` or `cc_surface` claim, or IDENTITY returns a top-level `surface`. The Worker does not mint or exchange sessions.
+
+- The browser uses `web`. IDENTITY must return top-level `surface: 'web'` for browser cookies.
+- The desktop app uses `desktop`.
+- Command Center Mobile uses `mobile`. When CarPlay connects, the app must obtain a dedicated `carplay` session from the issuer. The issuer must enforce driving state and prevent reuse of less restrictive sessions while connected. When CarPlay disconnects, the app must obtain a new `mobile` session.
+
 ## Integration contracts
 
-Production needs the service bindings named in [wrangler.toml](web/wrangler.toml). No vendor endpoints, commercial quotas or credentials are embedded.
+Both authentication paths require a verified manifest with tenant_id, increasing revision, products, standards, bots (IDs or categories), package_tier, monthly_allowance, policy, rpm and tpm. Only provisioned pack_turns count for usage_pack. A provisioning webhook can refresh through /api/entitlements/sync with an account service identity.
 
-1. IDENTITY receives the request cookie or authorization header at /session. It must authenticate the user, verify the billing manifest signature and return identity, manifest, optional custom role map and the trusted adapter flag. The manifest contains tenant_id, increasing revision, products, standards, bots (IDs or categories), package_tier, monthly_allowance, policy, rpm and tpm. Only provisioned pack_turns count for usage_pack. A provisioning webhook can refresh through /api/entitlements/sync with an account service identity. Manifest data always comes from IDENTITY. No client-supplied role or entitlement grants access.
+1. IDENTITY receives the request cookie or authorization header at /session. It must authenticate the user, verify the billing manifest signature and return identity, manifest, surface, optional custom role map and the trusted adapter flag.
 2. ASTRA receives /turn with the pinned model_id, stable prefix, scoped context, prompt, locale and max_output_tokens. It returns the same model_id, text, input_tokens, cached_tokens, output_tokens and optionally one proposed tool with kind, action, id and input. Only the control plane can authorize and execute it. Use HTTP 429 for capacity. Monthly billing uses successful turns. The usage pack policy depends on the provisioning service buying and crediting packs. No automatic charge is issued here.
 3. ADAPTERS receives /dispatch with the outbox entry and corresponding audit record. Deduplicate on entry.id and acknowledge only after durable receipt. Report telemetry at /api/bots/telemetry and /api/standards/:id/evaluate with an authenticated adapter session. Evaluation takes target_id, observed_at, reachable and data. A scoped target ID must belong to the standard. The adapters own downstream execution, product-specific validation and telemetry cadence.
 
