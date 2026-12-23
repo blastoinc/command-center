@@ -35,6 +35,7 @@
   },
   "ai": {"model_id":"astra-6.3-ultra","env":"ASTRA_MODEL_ID","fallback":false,"gateway":"/api/chief-of-staff/turn"},
   "routes": [
+    "GET /api/auth/me","POST /api/auth/setup","POST /api/auth/login","POST /api/auth/logout",
     "GET /api/health","GET /api/capabilities","GET /api/home","GET /api/entitlements",
     "POST /api/entitlements/sync","POST /api/entitlements/dismiss","GET /api/bots",
     "POST /api/bots/telemetry","POST /api/bots/:botId/action","GET /api/standards",

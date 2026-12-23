@@ -10,6 +10,22 @@ Confirm that Blasto Admin supports the check-in protocol below and obtain the ba
 
 Copy [.env.example](../.env.example) to a private .env file. Set BLASTO_LICENSE_KEY (the secret issued by Admin), LICENSE_ED25519_PUBLIC_KEY and IDENTITY_URL. The latter is an HTTPS origin serving GET /session using the browser cookie or Authorization header. Provide sign-in through your identity service. The API forwards successful session cookies and does not issue identities. For Core bearer clients configure SSO_CLIENT_ID and optionally SSO_ISSUER_URL. See the [authentication and model settings](../README.md) for required claims, surface binding, ASTRA_URL and ADAPTERS_URL.
 
+## Browser sign-in on Workers
+
+The identity Worker in identity/ is the service that web/wrangler.toml binds as IDENTITY. Deploy it before the web Worker. From the web directory in CI:
+
+```sh
+npx wrangler deploy --config ../identity/wrangler.toml
+```
+
+1. Set LICENSE_TENANT_ID to the tenant in the signed license. The default is `default`. A different value results in HTTP 402.
+2. Set BLASTO_INVITE_SERVICE_SECRET as a Worker secret to require an invite. **Without it, the first visitor to reach the site can create the owner account.** Set it, or restrict access to the site, before you publish the domain.
+3. Open the site and create the owner. Setup closes permanently after that. There is no password reset.
+
+The Worker has no public route. It stores the owner, a salted PBKDF2 password hash and hashed session tokens in its own Durable Object. Sessions last 24 hours.
+
+On Node or Docker, the server forwards GET /session and /api/auth/* to IDENTITY_URL. An identity service without the /api/auth routes must provide its own sign-in page.
+
 ## Choose a database
 
 On Workers, choose Hyperdrive with MySQL (recommended) or D1. On Node or Docker, connect to MySQL directly.

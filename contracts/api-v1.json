@@ -40,6 +40,26 @@
   },
   "routes": [
     {
+      "method": "GET", "path": "/api/auth/me", "public": true,
+      "description": "Sign-in state from IDENTITY. The /api/auth routes return 401 without the IDENTITY binding and work before a session or license check.",
+      "request": null, "response": {"$ref": "#/$defs/AuthState"}
+    },
+    {
+      "method": "POST", "path": "/api/auth/setup", "public": true,
+      "description": "Create the first owner and a browser session. Returns 409 owner_exists afterwards. Errors use AuthFailed.",
+      "request": {"$ref": "#/$defs/AuthSetup"}, "response": {"$ref": "#/$defs/AuthSignedIn"}
+    },
+    {
+      "method": "POST", "path": "/api/auth/login", "public": true,
+      "description": "Match the username or email without case sensitivity and set the cc_session cookie. Returns 401 invalid_credentials on failure.",
+      "request": {"$ref": "#/$defs/AuthLogin"}, "response": {"$ref": "#/$defs/AuthSignedIn"}
+    },
+    {
+      "method": "POST", "path": "/api/auth/logout", "public": true,
+      "description": "Delete the current session, if any, and clear the cookie.",
+      "request": {"$ref": "#/$defs/Empty"}, "response": {"$ref": "#/$defs/Ok"}
+    },
+    {
       "method": "GET", "path": "/api/health", "public": true,
       "description": "Public without credentials. Requests with Authorization or Cookie must supply a valid surface-bound session.",
       "request": null, "response": {"$ref": "#/$defs/Health"}
@@ -248,6 +268,38 @@
     }
   ],
   "$defs": {
+    "AuthUser": {
+      "type": "object", "required": ["username", "email", "role"],
+      "properties": {"username": {"type": "string"}, "email": {"type": "string"}, "role": {"$ref": "#/$defs/Id"}}
+    },
+    "AuthState": {
+      "type": "object", "required": ["authenticated", "ownerNeeded", "inviteRequired", "user"],
+      "properties": {
+        "authenticated": {"type": "boolean"}, "ownerNeeded": {"type": "boolean"}, "inviteRequired": {"type": "boolean"},
+        "user": {"oneOf": [{"$ref": "#/$defs/AuthUser"}, {"type": "null"}]}
+      }
+    },
+    "AuthSetup": {
+      "type": "object", "required": ["password"], "anyOf": [{"required": ["username"]}, {"required": ["email"]}],
+      "properties": {
+        "username": {"type": "string", "maxLength": 100}, "email": {"type": "string", "maxLength": 254},
+        "password": {"type": "string", "minLength": 8, "maxLength": 1024},
+        "invite_code": {"type": "string", "description": "Required when AuthState.inviteRequired is true."}
+      }
+    },
+    "AuthLogin": {
+      "type": "object", "required": ["password"], "anyOf": [{"required": ["username"]}, {"required": ["email"]}],
+      "properties": {"username": {"type": "string"}, "email": {"type": "string"}, "password": {"type": "string"}}
+    },
+    "AuthSignedIn": {
+      "type": "object", "required": ["ok", "user"],
+      "properties": {"ok": {"const": true}, "user": {"$ref": "#/$defs/AuthUser"}}
+    },
+    "AuthFailed": {
+      "type": "object", "required": ["error"],
+      "properties": {"error": {"enum": ["invalid_request", "invalid_password", "invalid_credentials", "owner_exists",
+        "invite_required", "invite_rejected", "invite_unavailable", "identity_unavailable"]}}
+    },
     "LicenseSuspended": {
       "type":"object", "required":["error","code","renewUrl"],
       "properties":{

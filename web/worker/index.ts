@@ -97,6 +97,25 @@ async function authenticate(request:Request,env:Env,cookies:string[]):Promise<Da
     return null
   }
 }
+// Sign-in happens before a session exists. IDENTITY owns accounts, credentials and cookies.
+async function forwardAuth(binding:Binding,request:Request,pathname:string,cookies:string[]) {
+  if(request.method!=='GET'&&request.method!=='POST') return json({},404)
+  const body=request.method==='POST'?await request.text():undefined
+  if(body&&body.length>65536) return json({},413)
+  const headers=new Headers()
+  for(const key of ['authorization','cookie','content-type','accept-language']){
+    const value=request.headers.get(key)
+    if(value) headers.set(key,value)
+  }
+  try {
+    const response=await binding.fetch(new Request('https://identity'+pathname,{method:request.method,headers,body}))
+    cookies.push(...(response.headers.getSetCookie?.()??[]))
+    return new Response(response.body,{status:response.status,headers:{
+      'Content-Type':response.headers.get('content-type')||'application/json','Cache-Control':'no-store'}})
+  } catch {
+    return json({error:'identity_unavailable'},503)
+  }
+}
 export default {
   async fetch(request:Request,env:Env) {
     const url=new URL(request.url)
@@ -127,6 +146,8 @@ export default {
           return json({ok:true,model_id:ai.MODEL})
         if(request.method!=='GET' && (!request.headers.get('content-type')?.startsWith('application/json')
           || (!cors&&request.headers.has('origin')&&request.headers.get('origin')!==url.origin))) return json({},403)
+        if(env.IDENTITY&&url.pathname.startsWith('/api/auth/'))
+          return await forwardAuth(env.IDENTITY,request,url.pathname,cookies)
         const session=await authenticate(request,env,cookies)
         if(!session) return json({},401)
         const error=surfaceError(session)

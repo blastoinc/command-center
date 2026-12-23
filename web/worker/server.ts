@@ -13,7 +13,8 @@ const storage=await nativeState(config)
 const identity=config.IDENTITY_URL?new URL(config.IDENTITY_URL):null
 if(identity&&identity.protocol!=='https:') throw Error('HTTPS required for identity')
 const env=storage.bind({...config,OBJECTS:objects(config),SEND:smtp(config),ASTRA_MODEL_ID:config.ASTRA_MODEL_ID??'astra-6.3-ultra',
-  IDENTITY:identity?{fetch:req=>fetch(new URL('/session',identity),{headers:req.headers,redirect:'error'})}:undefined})
+  IDENTITY:identity?{fetch:async req=>fetch(new URL(new URL(req.url).pathname,identity),{
+    method:req.method,headers:req.headers,redirect:'error',body:req.method==='POST'?await req.text():undefined})}:undefined})
 const mime:Record<string,string>={'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg':'image/svg+xml','.png':'image/png','.woff2':'font/woff2'}
 const server=createServer(async(req,res)=>{
   try{

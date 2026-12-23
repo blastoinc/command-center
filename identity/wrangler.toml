@@ -1,0 +1,19 @@
+name = "command-center-identity"
+main = "index.mjs"
+compatibility_date = "2026-01-01"
+compatibility_flags = ["global_fetch_strictly_public", "fetch_redirect_error"]
+no_bundle = true
+upload_source_maps = false
+# Reach this Worker only through the IDENTITY service binding in web/wrangler.toml.
+workers_dev = false
+preview_urls = false
+# Set LICENSE_TENANT_ID to the tenant in the signed license. It defaults to "default".
+# Set BLASTO_INVITE_SERVICE_SECRET as a Worker secret to require an invite for owner setup.
+# Invites are redeemed at ADMIN_API_URL, ADMIN_PUBLIC_URL or BLASTO_ADMIN_URL, in that
+# order. The default is https://admin.blasto.dev.
+[[durable_objects.bindings]]
+name = "IDENTITY_STATE"
+class_name = "IdentityDO"
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["IdentityDO"]

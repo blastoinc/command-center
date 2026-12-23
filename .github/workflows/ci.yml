@@ -50,6 +50,17 @@ jobs:
           done
       - name: Verify compiled-only distribution
         run: node ../scripts/verify-compiled.mjs "$RUNNER_TEMP"/bundles/*
+      - name: Stage the D1 bundle and web assets
+        run: |
+          stage="$RUNNER_TEMP/command-center-d1-bundle"
+          mkdir -p "$stage"
+          cp "$RUNNER_TEMP/bundles/d1/index.js" "$stage/index.js"
+          cp -R dist "$stage/dist"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: command-center-d1-bundle
+          path: ${{ runner.temp }}/command-center-d1-bundle
+          if-no-files-found: error
       - run: npm test
         env:
           WORKER_BUNDLES: ${{ runner.temp }}/bundles

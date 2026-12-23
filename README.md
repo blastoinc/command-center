@@ -29,7 +29,7 @@ Use Node 22 for the dependency-free checks.
 ```sh
 node scripts/validate-repo.mjs
 node --test shared/test/*.test.js
-find shared web/src scripts -type f \( -name '*.js' -o -name '*.mjs' \) -exec node --check {} \;
+find shared identity web/src scripts -type f \( -name '*.js' -o -name '*.mjs' \) -exec node --check {} \;
 ```
 
 GitHub Actions runs the shared checks and handles dependency installation, web type checking, Vitest and the Vite build.
@@ -37,7 +37,7 @@ GitHub Actions runs the shared checks and handles dependency installation, web t
 ## Operation
 
 - The Worker serves the React application and routes authenticated requests to one Durable Object per tenant. Tenant state is stored in the configured database. SSE carries refresh signals. Clients fetch a new scoped view on a signal, reconnect and periodically refresh. The home projection includes up to 40 recent turns. Only the most recent turns and a compact prior context enter the assistant request.
-- Native clients send a bearer session in `Authorization` and their locale in `Accept-Language`. The browser uses a session cookie through IDENTITY. Only `GET /api/health` accepts requests without credentials. If a cookie or authorization header is present, the Worker checks the session there too.
+- Native clients send a bearer session in `Authorization` and their locale in `Accept-Language`. The browser uses a session cookie through IDENTITY. Only `GET /api/health` and the `/api/auth` sign-in routes accept requests without credentials. If a cookie or authorization header is present, the Worker checks the session there too.
 - Help Assistant opens the bundled [English](web/docs/en.md) or [Spanish](web/docs/es.md) guide without a model or API request. Command Center Web uses the saved language first, then Spanish for browsers reporting an `es` locale and English otherwise.
 - Tier 0 reads need no confirmation. Tier 1 writes return a revision-checked undo identifier. On CarPlay they require a brief spoken confirmation. Tier 2 always returns scope and impact for review or parks the command on CarPlay. POST /api/confirm consumes the server-issued id once within five minutes. A change to the resource invalidates approval. Review a parked item from a non-driving surface to request a fresh confirmation.
 - Each identity carries tenant_id, user_id, role and optional store_ids, team_ids and product_scopes. Owner and admin are account roles. Other roles require at least one store or team. A restricted principal must cover every target on every applicable dimension. A global or multi-location standard is visible only to a principal covering its full scope. Use separate store or team rules to delegate independently. The [role matrix](shared/rbac.js) accepts additional scoped roles from the trusted identity service.
@@ -86,6 +86,10 @@ At sign-in or session exchange, Blasto Core (`auth.blasto.dev`) signs the top-le
 - The browser uses `web`. IDENTITY must return top-level `surface: 'web'` for browser cookies.
 - The desktop app uses `desktop`.
 - Command Center Mobile uses `mobile`. When CarPlay connects, the app must obtain a dedicated `carplay` session from the issuer. The issuer must enforce driving state and prevent reuse of less restrictive sessions while connected. When CarPlay disconnects, the app must obtain a new `mobile` session.
+
+### Browser sign-in
+
+The [identity Worker](identity/index.mjs) provides sign-in for Command Center Web. The web Worker forwards `/api/auth/*` to its IDENTITY binding. The first visitor creates the owner account, then signs in with a password. See [Self-hosting](docs/self-hosting.md#browser-sign-in-on-workers) for deployment.
 
 ## Integration contracts
 
