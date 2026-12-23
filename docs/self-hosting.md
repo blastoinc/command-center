@@ -28,11 +28,22 @@ People sign in with their Blasto Core account. Command Center stores no password
    ```
 
 2. Set CORE_SSO_URL to the public HTTPS origin of Core. Set CORE_SSO_CLIENT_SECRET as a Worker secret, or in the private .env file on Node. Set CORE_SSO_CLIENT_ID if the ID is not `command-center`.
-3. In Core, give each person a `command_center` role. Core owners already have access. Set `tenant_id` in the scopes of `apps.command_center` to the tenant in the signed license. Core sends `default` without it, and a tenant that differs from the license results in HTTP 402.
+3. In Core, give each person a `command_center` role. Core owners already have access. Set `tenant_id` in the scopes of `apps.command_center` to the tenant in the signed license. Core sends `default` without it, and a tenant that differs from the license results in HTTP 402. For a single-tenant installation you can set LICENSE_TENANT_ID to the licensed tenant instead.
 4. List `store_ids` or `team_ids` for managers, operators and viewers. A manager needs at least one store. Command Center refuses `*`, so these people cannot sign in without a list. Owners and administrators need none.
 5. If both Workers run in the same Cloudflare account, bind Core as CORE in web/wrangler.toml to keep these requests off the public network. Read [Trust & Guardrails](../README.md#trust--guardrails) first, because the binding also enables those controls.
 
-An ended session or changed role takes effect in the browser within 15 seconds. Core access tokens held by native clients last up to five minutes.
+Allow and deny lists in Core apply to each person and take precedence over the role, including for owners and administrators:
+
+| Core permission | Allows in Command Center |
+| --- | --- |
+| `command_center:read` | View bots, standards, attention items and entitlements, and ask for tier 0 work |
+| `command_center:operate` | Act on attention items, direct and pause bots, and ask for tier 1 work |
+| `command_center:manage` | Approve bots, manage standards, read the audit history and ask for tier 2 work |
+| `command_center:admin` | Manage access and entitlements (`rbac:manage`) |
+
+No permission includes another. You can also allow a single name from the [role matrix](../shared/rbac.js), such as `audit:read`. To deny one, deny the `command_center:` permission that contains it and allow the others by name. A person with no permission left cannot sign in.
+
+An ended session, changed role or changed permission takes effect in the browser within 15 seconds. Core access tokens held by native clients last up to five minutes.
 
 If you deployed the earlier identity Worker, delete it after you switch and remove its IDENTITY binding. Its owner account is not moved to Core.
 
@@ -118,9 +129,9 @@ Run **one native process per database**, including on Kubernetes with one replic
 
 ## Admin protocol and recovery
 
-Command Center posts license_key and tenant_id as JSON to /api/v1/licenses/checkin at ADMIN_PUBLIC_URL (default https://admin.blasto.dev). The signed field contains a base64url JSON payload and a base64url Ed25519 signature separated by a dot. The signature covers the UTF-8 bytes of the encoded payload.
+Command Center posts license_key and tenant_id (LICENSE_TENANT_ID or, if empty, the tenant of the session) as JSON to /api/v1/licenses/checkin at ADMIN_PUBLIC_URL (default https://admin.blasto.dev). The signed field contains a base64url JSON payload and a base64url Ed25519 signature separated by a dot. The signature covers the UTF-8 bytes of the encoded payload.
 
-The signed tenant must match and entitlements.products must include command-center or *. Access requires active access, active or grace state, and an issuedAt no later than now. The ISO timestamp expires_at limits access unless null. Synchronize clocks.
+The signed tenant must match the posted tenant_id and entitlements.products must include command-center or *. Access requires active access, active or grace state, and an issuedAt no later than now. The ISO timestamp expires_at limits access unless null. Synchronize clocks.
 
 Reads refresh after one minute or at nextCheckInAt, whichever comes first. Writes, provisioning and queued execution check in before proceeding. During network failures or HTTP 5xx, a verified grant remains usable until expiry or the end of offlineGraceHours after nextCheckInAt, whichever comes first. LICENSE_OFFLINE_GRACE_HOURS caps grace locally (default 72). Zero requires online verification. A signed HTTP 402 suspension, other client errors and invalid responses clear cached access. There is no initial offline activation.
 

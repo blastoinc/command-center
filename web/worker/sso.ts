@@ -111,7 +111,8 @@ export async function verifyToken(token:string,config:SsoConfig,type?:string) {
 /** The Command Center session in claims that Core signed or returned from introspection. */
 export function project(claims:Claims) {
   const {tenant_id,sub,role,store_ids,team_ids,product_scopes}=claims
-  const identity={tenant_id,user_id:sub,role,store_ids,team_ids,product_scopes}
+  const permissions=claims.permissions===undefined?undefined:access.fromCore(claims.permissions)
+  const identity={tenant_id,user_id:sub,role,store_ids,team_ids,product_scopes,permissions}
   access.principal(identity)
   const manifest=entitlements.validateManifest(claims.manifest)
   requireValid(manifest.tenant_id===tenant_id)

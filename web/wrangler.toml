@@ -15,6 +15,7 @@ run_worker_first = ["/api/*"]
 STORAGE_BACKEND = "cloudflare"
 OBJECT_STORAGE_BACKEND = "r2"
 # Configure BLASTO_LICENSE_KEY as a secret and set LICENSE_ED25519_PUBLIC_KEY before deployment. See docs/self-hosting.md.
+# Set LICENSE_TENANT_ID if the license names another tenant than the sessions of a single-tenant installation.
 # Required model pin. The Worker rejects any other ASTRA_MODEL_ID.
 ASTRA_MODEL_ID = "astra-6.3-ultra"
 # Browser sign-in uses Blasto Core. Set CORE_SSO_URL to the public origin of Core and store

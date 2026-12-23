@@ -137,9 +137,32 @@ describe('browser sign-in through Core',()=>{
     state.allowed=false
     await denied()
     state.allowed=true
+    // An owner whose permissions were all denied.
+    user.permissions=[]
+    await denied()
+    expect((await sso.send('/api/auth/login',{username:'pat',password:sso.password})).status).toBe(403)
+    // The refused password sign-in also revoked the session.
+    Object.assign(state,{live:true})
+    user.permissions=['command_center:read']
     // Core sends "*" for a manager without a store list. Command Center needs explicit stores.
     Object.assign(user,{role:'store_manager',store_ids:['*']})
     await denied()
+  })
+  it('follows changed permissions within 15 seconds',async()=>{
+    vi.useFakeTimers({toFake:['Date']})
+    const {signIn,send,user}=sso
+    user.permissions=['command_center:read','command_center:admin']
+    const cookie=await signIn()
+    const sync=async()=>(await send('/api/entitlements/sync',{},{cookie})).status
+    expect(await sync()).toBe(200)
+    user.permissions=['command_center:read']
+    vi.setSystemTime(Date.now()+15001)
+    expect(await sync()).toBe(403)
+    expect(await (await send('/api/auth/session',undefined,{cookie})).json()).toMatchObject({user:{permissions:user.permissions}})
+    user.permissions=[]
+    vi.setSystemTime(Date.now()+15001)
+    expect((await send('/api/home',undefined,{cookie})).status).toBe(401)
+    expect(await (await send('/api/auth/session',undefined,{cookie})).json()).toMatchObject({authenticated:false,user:null})
   })
   it('rejects forged cookies before it asks Core',async()=>{
     const {signIn,send,calls,sid}=sso

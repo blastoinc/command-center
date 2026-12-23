@@ -4,9 +4,9 @@ This repository contains Command Center Web, the Cloudflare Worker API, the shar
 
 Follow AGENTS.md, README.md, the v5 specs in spec/ and the API contract in contracts/api-v1.json. Keep deterministic work independent of Astra. Treat the three official app names as literals in all locales.
 
-Keep the Worker and native server on the same Tenant handler. Keep Node imports out of the Worker bundle. Require Ed25519 licensing on all deployments, including local HTTP and alarm dispatch. Preserve snapshots, audit and pending work on suspension. Keep the v1 billing envelope, shared/license.js, spec/service.json, both catalogs and docs/self-hosting.md aligned. Use generated test keys.
+Keep the Worker and native server on the same Tenant handler. Keep Node imports out of the Worker bundle. Require Ed25519 licensing on all deployments, including local HTTP and alarm dispatch. LICENSE_TENANT_ID, when set, replaces the session tenant in license checks only. Preserve snapshots, audit and pending work on suspension. Keep the v1 billing envelope, shared/license.js, spec/service.json, both catalogs and docs/self-hosting.md aligned. Use generated test keys.
 
-Blasto Core is the only account store. Keep browser sign-in in web/worker/core-sso.ts aligned with cloudflare/src/idp.ts in blastoinc/core. Check cookies with Core introspection, fail closed when Core is unavailable and never store or log passwords, tokens or session IDs.
+Blasto Core is the only account store. Keep browser sign-in in web/worker/core-sso.ts aligned with cloudflare/src/idp.ts in blastoinc/core. Check cookies with Core introspection, fail closed when Core is unavailable and never store or log passwords, tokens or session IDs. Permissions from Core replace those of the role. Keep their mapping in shared/rbac.js aligned with rbac.core_permissions in spec/service.json, and refuse sessions that resolve to none.
 
 Distribute compiled output only. The Cloudflare Worker, web frontend and Docker image must be minified and must never contain raw application source, source maps or source map references. Keep `minify = true` and `upload_source_maps = false` in web/wrangler.toml, `sourcemap: false` in web/vite.config.ts, and only `dist` and `server.mjs` in the Docker runtime stage. CI enforces this with scripts/verify-compiled.mjs.
 
