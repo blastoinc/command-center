@@ -1,3 +1,4 @@
+import {generateKeyPairSync,sign as signPayload} from 'node:crypto'
 import worker,{Tenant} from '../worker/index.ts'
 
 const model='astra-6.3-ultra'
@@ -30,7 +31,7 @@ export async function coreFixture(alg='RS256',issuer='https://auth.blasto.dev'){
   const alarms:number[]=[]
   const ctx={storage:{sql:{exec:()=>[]},transactionSync:(fn:()=>void)=>fn(),
     setAlarm:async(at:number)=>{alarms.push(at)}},blockConcurrencyWhile:<T>(fn:()=>Promise<T>)=>fn()}
-  const env:Parameters<typeof worker.fetch>[1]={ASTRA_MODEL_ID:model,SSO_CLIENT_ID:client,
+  const env:Parameters<typeof worker.fetch>[1]={ASTRA_MODEL_ID:model,SSO_CLIENT_ID:client,BLASTO_LICENSE_KEY:testLicense,LICENSE_ED25519_PUBLIC_KEY:licenseKey,
     TENANTS:{idFromName:name=>name,get(id){
       const name=String(id)
       if(!tenants.has(name)) tenants.set(name,new Tenant(ctx,env))
@@ -46,6 +47,7 @@ export async function coreFixture(alg='RS256',issuer='https://auth.blasto.dev'){
   const calls:Request[]=[]
   const mockFetch=async(input:RequestInfo|URL,init?:RequestInit)=>{
     const req=new Request(input,init)
+    if(req.url.startsWith("https://admin.blasto.dev/")) return admin(req)
     calls.push(req)
     if(req.url===issuer+'/.well-known/openid-configuration') return Response.json(discovery)
     if(req.url===issuer+'/.well-known/jwks.json') return Response.json({keys:[jwk]})
@@ -54,4 +56,22 @@ export async function coreFixture(alg='RS256',issuer='https://auth.blasto.dev'){
     throw Error('Unexpected request')
   }
   return {sign,request,env,tenants,alarms,manifest,now,mockFetch,calls,discovery}
+}
+
+const keys=generateKeyPairSync('ed25519')
+export const licenseKey=keys.publicKey.export({format:'der',type:'spki'}).toString('base64url')
+export const testLicense=crypto.randomUUID()
+export function signed(overrides:object={}){
+  const manifest={tenant_id:'a',license_id:'test',plan:'base',entitlements:{products:['command-center']},
+    access:'active',state:'active',issuedAt:new Date().toISOString(),nextCheckInAt:new Date(Date.now()+3600000).toISOString(),
+    expires_at:null,offlineGraceHours:72,renewUrl:'https://admin.blasto.dev/billing',...overrides}
+  const payload=Buffer.from(JSON.stringify(manifest)).toString('base64url')
+  const signature=signPayload(null,Buffer.from(payload),keys.privateKey).toString('base64url')
+  return {...manifest,signed:payload+'.'+signature,api_version:'1',ok:manifest.access==='active'}
+}
+export async function admin(req:Request){
+  if(req.method!=='POST'||req.url!=='https://admin.blasto.dev/api/v1/licenses/checkin') throw Error('Unexpected request')
+  const {tenant_id,license_key}=await req.json() as Record<string,string>
+  if(license_key!==testLicense) throw Error()
+  return Response.json(signed({tenant_id}))
 }

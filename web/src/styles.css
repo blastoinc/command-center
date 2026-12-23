@@ -32,6 +32,9 @@ pre{white-space:pre-wrap;font-size:.86rem}
 fieldset{margin:.75rem 0;border:1px solid var(--line);border-radius:12px;padding:.75rem;min-width:0}
 fieldset fieldset{background:#08645906}
 input[type=checkbox]{display:inline-block;width:1.3rem;min-height:1.3rem;vertical-align:middle;margin-left:.75rem}
+section[role=alert]{padding:2rem;background:white;border:1px solid var(--line);border-radius:18px}
+section[role=alert] a{display:inline-block;background:var(--teal);color:white;padding:.7rem 1rem;border-radius:10px;margin:1rem 1rem 0 0}
+
 button.stop,button.stop:hover{background:#a22e1d;border-color:#a22e1d;color:white;font-weight:600}
 button.stop:hover{background:#812315}
 .trust nav{margin:1rem 0;gap:0}

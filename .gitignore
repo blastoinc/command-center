@@ -9,3 +9,9 @@ coverage/
 build/
 *.iml
 .idea/
+!.env.example
+/data/
+/objects/
+/web/data/
+/web/objects/
+/web/server.mjs

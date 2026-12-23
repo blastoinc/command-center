@@ -1,0 +1,15 @@
+services:
+  command-center:
+    image: ${COMMAND_CENTER_IMAGE:-blastoinc/command-center:latest}
+    build: .
+    env_file: .env
+    environment:
+      HOST: 0.0.0.0
+    ports:
+      - "127.0.0.1:${PORT:-8080}:${PORT:-8080}"
+    volumes:
+      - command-data:/data
+    restart: unless-stopped
+    stop_grace_period: 75s
+volumes:
+  command-data:

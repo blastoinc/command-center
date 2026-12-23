@@ -158,6 +158,11 @@ it('sends separate service credentials to HTTPS turn and dispatch endpoints',asy
   const review:any=await (await request(token,path,{})).json()
   expect((await request(token,'confirm',{id:review.confirmation.id})).status).toBe(200)
   expect(alarms.length).toBeGreaterThan(0)
+  const trustedKey=env.LICENSE_ED25519_PUBLIC_KEY
+  delete env.LICENSE_ED25519_PUBLIC_KEY
+  await tenants.get("a")!.alarm()
+  expect(calls.some(req=>req.url==="https://adapters.test/dispatch")).toBe(false)
+  env.LICENSE_ED25519_PUBLIC_KEY=trustedKey
   await tenants.get('a')!.alarm()
   const [turn,dispatch]=calls.filter(req=>req.method==='POST')
   expect(turn.url).toBe('https://astra.test/v1/turn')

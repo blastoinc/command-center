@@ -1,3 +1,4 @@
+import {Billing} from './billing'
 import {useEffect,useRef,useState} from 'react'
 import {createRoot} from 'react-dom/client'
 import en from '../../shared/locales/en.json'
@@ -29,6 +30,12 @@ const language=()=>preferredLanguage(localStorage.getItem('language'),navigator.
 async function request(method:string,path:string,body?:unknown){
   const result=await fetch('/api'+path,{method,headers:{'Content-Type':'application/json','Accept-Language':language()},
     body:method==='GET'?undefined:JSON.stringify(body)})
+  if(result.status===402){
+    const lock=await result.json().catch(()=>({}))
+    if(lock.code==="LICENSE_SUSPENDED"&&new URL(lock.renewUrl).protocol==="https:")
+      root.render(<Billing url={lock.renewUrl} lang={language()}/>)
+    throw lock
+  }
   if(!result.ok) throw await result.json().catch(()=>({}))
   if(result.headers.get('content-type')?.startsWith('text/csv')) return result.blob()
   return result.json()
@@ -120,4 +127,5 @@ function App(){
       lang={lang} t={t} request={request} screen={screen} open={open} />}
   </>
 }
-createRoot(document.getElementById('root')!).render(<App/>)
+const root=createRoot(document.getElementById('root')!)
+root.render(<App/>)

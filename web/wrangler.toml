@@ -1,3 +1,4 @@
+upload_source_maps = false
 name = "command-center"
 main = "worker/index.ts"
 compatibility_date = "2026-01-01"
@@ -5,6 +6,9 @@ compatibility_date = "2026-01-01"
 directory = "./dist"
 run_worker_first = ["/api/*"]
 [vars]
+STORAGE_BACKEND = "cloudflare"
+OBJECT_STORAGE_BACKEND = "r2"
+# Configure BLASTO_LICENSE_KEY as a secret and set LICENSE_ED25519_PUBLIC_KEY before deployment. See docs/self-hosting.md.
 # Required model pin. The Worker rejects any other ASTRA_MODEL_ID.
 ASTRA_MODEL_ID = "astra-6.3-ultra"
 # Set SSO_CLIENT_ID to the registered Blasto Core client ID to verify bearer JWTs.
