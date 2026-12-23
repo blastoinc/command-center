@@ -54,6 +54,31 @@ it('rejects invalid bearers before tenant lookup without falling back to IDENTIT
   expect((await request(token)).status).toBe(401)
 })
 
+it('enforces the permissions Core signs over the role',async()=>{
+  const {request,sign,tenants}=await setup()
+  const [read,operate,manage,admin]=['read','operate','manage','admin'].map(x=>'command_center:'+x)
+  expect((await request(await sign({permissions:[]}))).status).toBe(401)
+  expect((await request(await sign({permissions:['other:read']}))).status).toBe(401)
+  expect((await request(await sign({permissions:read}))).status).toBe(401)
+  expect(tenants.size).toBe(0)
+  const status=async(claims:Record<string,unknown>,path:string,body:unknown)=>
+    (await request(await sign(claims),path,body)).status
+  // Denied to an owner.
+  expect(await status({permissions:[read,operate,manage]},'entitlements/sync',{})).toBe(403)
+  expect(await status({permissions:[read,operate,admin]},'standards',rule)).toBe(403)
+  expect(await status({permissions:[read,operate,manage,admin]},'standards',rule)).toBe(200)
+  // Allowed to an operator and a viewer.
+  const scoped={store_ids:['4']}
+  expect(await status({...scoped,role:'operator',permissions:[read,operate]},'entitlements/sync',{})).toBe(403)
+  expect(await status({...scoped,role:'operator',permissions:[read,operate,admin]},'entitlements/sync',{})).toBe(200)
+  const me:any=await (await request(await sign({...scoped,role:'viewer',permissions:[read,operate]}),'rbac/me')).json()
+  expect(me).toMatchObject({role:'viewer',account:false})
+  expect(me.permissions).toEqual(expect.arrayContaining(['bots:read','bots:pause','attention:act']))
+  // Tokens without the claim keep the role.
+  expect(await status({},'entitlements/sync',{})).toBe(200)
+  expect(await status({...scoped,role:'viewer'},'standards',rule)).toBe(403)
+})
+
 it('routes only to the signed tenant despite query, header and body overrides',async()=>{
   const {request,sign,manifest,tenants}=await setup()
   const a=await sign()

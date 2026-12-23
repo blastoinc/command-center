@@ -254,5 +254,8 @@
   "trust_paused": "Esta acción está sujeta a una parada de emergencia.",
   "trust_breaker_open": "Un disyuntor abierto impide esta acción.",
   "trust_undo_unavailable": "Este evento ya no se puede deshacer.",
-  "trust_cap_exceeded": "Esta acción supera un límite o carece de un límite de consumo obligatorio."
+  "trust_cap_exceeded": "Esta acción supera un límite o carece de un límite de consumo obligatorio.",
+  "signIn": "Iniciar sesión",
+  "signOut": "Cerrar sesión",
+  "signInCore": "Iniciar sesión con Blasto Core"
 }

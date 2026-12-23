@@ -6,10 +6,10 @@ import ai from '../../shared/ai-gateway.js'
 import sync from '../../shared/sync-hub.js'
 import access from '../../shared/rbac.js'
 import trust from '../../shared/trust-guardrails.js'
-import {verifyBearer,type SsoConfig} from './sso.ts'
+import {verifyBearer,type Binding,type SsoConfig} from './sso.ts'
+import {backchannel,browserSession,handleAuth,ssoEnabled} from './core-sso.ts'
 
 type Data = Record<string, any>
-type Binding = {fetch(request: Request): Promise<Response>}
 export type Env = SsoConfig & LicenseEnv & {
   OBJECTS?:import("./adapters/bindings").Objects
   SEND?:import("./adapters/bindings").Sender
@@ -19,7 +19,6 @@ export type Env = SsoConfig & LicenseEnv & {
   BLASTO_LOCAL_MODE?:string
   ASTRA_MODEL_ID: string
   IDENTITY?: Binding
-  CORE?: Binding
   ASTRA?: Binding
   ASTRA_URL?: string
   ASTRA_TOKEN?: string
@@ -85,8 +84,10 @@ function service(env:Env,name:'ASTRA'|'ADAPTERS',data:unknown,signal?:AbortSigna
 async function authenticate(request:Request,env:Env,cookies:string[]):Promise<Data|null> {
   const authorization=request.headers.get('authorization')||''
   try {
-    if(/^Bearer\b/i.test(authorization) && (env.SSO_CLIENT_ID!==undefined||env.SSO_ISSUER_URL!==undefined))
+    if(/^Bearer\b/i.test(authorization) &&
+      (env.SSO_CLIENT_ID!==undefined||env.SSO_ISSUER_URL!==undefined||env.CORE_SSO_URL))
       return await verifyBearer(authorization,env)
+    if(ssoEnabled(env)) return await browserSession(request,env)
     if(!env.IDENTITY) return null
     const response=await env.IDENTITY.fetch(new Request('https://identity/session',{headers:{
       authorization,cookie:request.headers.get('cookie')||''
@@ -125,8 +126,11 @@ export default {
         const health=request.method==='GET'&&url.pathname==='/api/health'
         if(health&&!request.headers.has('authorization')&&!request.headers.has('cookie'))
           return json({ok:true,model_id:ai.MODEL})
-        if(request.method!=='GET' && (!request.headers.get('content-type')?.startsWith('application/json')
+        // Core posts its signed logout token as a form. Every other write must be same-origin JSON.
+        if(request.method!=='GET' && url.pathname!==backchannel && (!request.headers.get('content-type')?.startsWith('application/json')
           || (!cors&&request.headers.has('origin')&&request.headers.get('origin')!==url.origin))) return json({},403)
+        if(url.pathname.startsWith('/api/auth/'))
+          return await handleAuth(request,url,env,cookies,()=>authenticate(request,env,cookies))
         const session=await authenticate(request,env,cookies)
         if(!session) return json({},401)
         const error=surfaceError(session)

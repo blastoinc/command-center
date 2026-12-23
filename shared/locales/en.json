@@ -254,5 +254,8 @@
   "trust_paused": "An emergency stop applies to this action.",
   "trust_breaker_open": "An open circuit breaker blocks this action.",
   "trust_undo_unavailable": "This event can no longer be undone.",
-  "trust_cap_exceeded": "This action exceeds a limit or lacks a required usage bound."
+  "trust_cap_exceeded": "This action exceeds a limit or lacks a required usage bound.",
+  "signIn": "Sign in",
+  "signOut": "Sign out",
+  "signInCore": "Sign in with Blasto Core"
 }

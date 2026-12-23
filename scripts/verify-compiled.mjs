@@ -2,6 +2,7 @@
 // Pass directories as arguments to check more build output.
 import {mkdtempSync,readFileSync,readdirSync,rmSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
+import {createRequire} from 'node:module';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -10,6 +11,16 @@ import assert from 'node:assert/strict';
 const extra=process.argv.slice(2).map(path=>resolve(path));
 process.chdir(fileURLToPath(new URL('..',import.meta.url)));
 const read=file=>readFileSync(file,'utf8');
+const {transformSync}=createRequire(resolve('web/package.json'))('esbuild');
+
+// Minifying compiled output again saves almost nothing. Raw or unminified source shrinks well past 5%.
+// Count each escape as one character, because esbuild may escape text that the input did not.
+const size=code=>code.trim().replace(/\\(?:x[\da-f]{2}|u[\da-f]{4}|u\{[\da-f]+\})/gi,'.').length;
+function verifyMinified(file){
+  const code=read(file);
+  assert(code.trim(),file+' is empty');
+  assert(size(transformSync(code,{minify:true}).code)>=size(code)*0.95,file+' is not minified');
+}
 
 function verifyOutput(directory){
   const files=readdirSync(directory,{recursive:true,withFileTypes:true}).filter(entry=>entry.isFile());
@@ -18,6 +29,7 @@ function verifyOutput(directory){
     const file=join(entry.parentPath,entry.name);
     assert(!/\.(map|[cm]?tsx?)$/i.test(entry.name),file+' must not be distributed');
     assert(!read(file).includes('sourceMappingURL'),file+' references a source map');
+    if(/\.[cm]?js$/i.test(entry.name)) verifyMinified(file);
   }
 }
 
@@ -42,6 +54,7 @@ assert.match(read('web/vite.config.ts'),/\bsourcemap\s*:\s*false\b/,'Vite must s
 const wrangler=read('web/wrangler.toml').split(/^\s*\[/m)[0];
 assert.match(wrangler,/^upload_source_maps\s*=\s*false\s*(#.*)?$/m,'Wrangler must set upload_source_maps = false');
 assert.match(wrangler,/^minify\s*=\s*true\s*(#.*)?$/m,'Wrangler must set minify = true');
+assert.doesNotMatch(wrangler,/^no_bundle\s*=\s*true\b/m,'Wrangler must not set no_bundle, which uploads raw source');
 
 verifyOutput('web/dist');
 const output=mkdtempSync(join(tmpdir(),'command-center-worker-'));
