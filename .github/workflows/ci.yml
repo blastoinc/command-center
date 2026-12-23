@@ -48,6 +48,8 @@ jobs:
             test -s "$RUNNER_TEMP/bundles/$name/index.js"
             if grep -nE "(from|import|require\()[[:space:]]*[\"']node:" "$RUNNER_TEMP/bundles/$name/index.js"; then exit 1; fi
           done
+      - name: Verify compiled-only distribution
+        run: node ../scripts/verify-compiled.mjs "$RUNNER_TEMP"/bundles/*
       - run: npm test
         env:
           WORKER_BUNDLES: ${{ runner.temp }}/bundles
@@ -63,6 +65,7 @@ jobs:
             test "$(id -u)" != 0
             test ! -d node_modules
             test -z "$(find . -name "*.ts" -o -name "*.tsx" -o -name "*.map" -o -name test)"
+            if grep -rl sourceMappingURL dist server.mjs; then exit 1; fi
           '
           docker run -d --name command-center -p 127.0.0.1:8080:8080 command-center-ci
           trap 'docker logs command-center && docker rm -f command-center' EXIT

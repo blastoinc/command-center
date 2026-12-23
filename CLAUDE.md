@@ -4,6 +4,8 @@ This repository contains Command Center Web, the Cloudflare Worker API, the shar
 
 Follow AGENTS.md, README.md, the v5 specs in spec/ and the API contract in contracts/api-v1.json. Keep deterministic work independent of Astra. Treat the three official app names as literals in all locales.
 
-Keep the Worker and native server on the same Tenant handler. Keep Node imports out of the Worker bundle. Require Ed25519 licensing on all deployments, including local HTTP and alarm dispatch. Preserve snapshots, audit and pending work on suspension. Keep the v1 billing envelope, shared/license.js, spec/service.json, both catalogs and docs/self-hosting.md aligned. Use generated test keys. Never publish source maps or raw application source in runtime images.
+Keep the Worker and native server on the same Tenant handler. Keep Node imports out of the Worker bundle. Require Ed25519 licensing on all deployments, including local HTTP and alarm dispatch. Preserve snapshots, audit and pending work on suspension. Keep the v1 billing envelope, shared/license.js, spec/service.json, both catalogs and docs/self-hosting.md aligned. Use generated test keys.
+
+Distribute compiled output only. The Cloudflare Worker, web frontend and Docker image must be minified and must never contain raw application source, source maps or source map references. Keep `minify = true` and `upload_source_maps = false` in web/wrangler.toml, `sourcemap: false` in web/vite.config.ts, and only `dist` and `server.mjs` in the Docker runtime stage. CI enforces this with scripts/verify-compiled.mjs.
 
 For Trust & Guardrails, follow the v1 contract in blastoinc/core (spec/trust-guardrails.blasto.json). Preserve legacy behavior when discovery lacks support. Keep fleet authorization and remediation gates in shared code, use the caller's Core session and localize error codes in both catalogs. Never expose credentials to models or include them in persisted state.

@@ -1,4 +1,5 @@
 upload_source_maps = false
+minify = true
 name = "command-center"
 main = "worker/index.ts"
 compatibility_date = "2026-01-01"

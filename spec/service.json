@@ -1,6 +1,7 @@
 {
   "schema": "blasto.service.v5",
   "runtimes": ["cloudflare", "node", "docker"],
+  "distribution": {"compiled_only":true,"minified":true,"source_maps":false,"verify":"scripts/verify-compiled.mjs"},
   "storage": {
     "env":"STORAGE_BACKEND","setup":"scripts/setup.mjs",
     "compatibility_flags":{
