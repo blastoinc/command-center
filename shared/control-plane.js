@@ -5,6 +5,7 @@ const ent=require('./entitlements');
 const rules=require('./standards-engine');
 const bots=require('./bot-control');
 const safety=require('./safety-tiers');
+const trust=require('./trust-guardrails');
 const audit=require('./audit-log');
 const sync=require('./sync-hub');
 const presets=require('./presets/standards-presets');
@@ -59,10 +60,10 @@ class ControlPlane {
     s.bots.push({...bot,revision:revision()});
     this.changed({resource:bot});
   }
-  /** @param {{surface:string, locale?:string, custom?:object, adapter?:boolean}} options */
+  /** @param {{surface:string, locale?:string, custom?:object, adapter?:boolean, core?:Function}} options */
   session(identity,options) {
     check(options && surfaces.includes(options.surface),403);
-    const {surface,locale='en',custom={},adapter=false}=options;
+    const {surface,locale='en',custom={},adapter=false,core}=options;
     const s=this.#state;
     const p=principal(identity,custom);
     check(s.manifest.tenant_id===p.tenant_id,403);
@@ -128,6 +129,10 @@ class ControlPlane {
       requireGrant(p,map[action],r);
       if(action==='evaluate') check(adapter&&!chief,403);
       if(action==='remediate'||action==='exceptions') rules.target(r,input.target_id);
+      if(action==='remediate'){
+        if(input.revision!==undefined) check(input.revision===r.revision,409);
+        command.input={target_id:input.target_id};
+      }
       if(action==='publish') check(r.draft,409);
       if(action==='rollback') check(r.history.filter(v=>v.state==='published').length>1,409);
       if(action==='toggle') check(typeof input.enabled==='boolean');
@@ -242,15 +247,36 @@ class ControlPlane {
       this.changed({key});
       return {text,...result};
     };
+    const remediation=(id,target_id,consent)=>{
+      check(key===sync.contextKey(p,s.manifest),403);
+      const r=resource('standard',id);
+      check(r,403);
+      requireGrant(p,grants.remediate,r);
+      if(consent?.command.chief) requireGrant(p,'chief_of_staff:tier2',r);
+      if(consent) check(r.revision===consent.revision,409);
+      rules.target(r,target_id);
+      return trust.action(r,target_id,surface);
+    };
     const route=async(method,path,body={})=>{
       check(key===sync.contextKey(p,s.manifest),403);
       const input=structuredClone(body);
       check(input&&typeof input==='object'&&!Array.isArray(input));
       if(input.tenant_id!==undefined) check(input.tenant_id===p.tenant_id,403);
+      if(path.startsWith('/trust/')){
+        try {return await trust.route(core,p,surface,method,path.slice('/trust'.length),input,remediation);}
+        catch(e){
+          if(e instanceof trust.TrustError) throw e;
+          const status=e.status||400;
+          throw new trust.TrustError(status,status===403?'forbidden':status===404?'not_found':'invalid_request');
+        }
+      }
       if(method==='GET') switch(path) {
         case '/home':return home();
         case '/rbac/me':return p;
-        case '/capabilities':return {...modules(),tools:tools(),model_id:MODEL};
+        case '/capabilities':{
+          const block=await trust.available(core,p).catch(()=>undefined);
+          return {...modules(),tools:tools(),model_id:MODEL,...(block?{trust_guardrails:block}:{})};
+        }
         case '/entitlements':requireGrant(p,'entitlements:read');return {...modules(),package_tier:s.manifest.package_tier};
         case '/bots':requireGrant(p,'bots:read');return roster();
         case '/standards':requireGrant(p,'standards:read');return standards();
@@ -261,6 +287,17 @@ class ControlPlane {
         case '/chief-of-staff/turn':return turn(input);
         case '/confirm':{
           const item=safety.consume(s,key,input.id,surface,input.spoken,this.now());
+          if(item.command.kind==='standard'&&item.command.action==='remediate'){
+            const {command}=item;
+            const build=()=>remediation(command.id,command.input.target_id,item);
+            const approval=await trust.gate(core,build,item.approval_id);
+            build();
+            if(approval){
+              const r=resource('standard',command.id);
+              const review=safety.challenge(s,key,command,r,2,surface,this.now(),approval.id);
+              throw new trust.TrustError(409,'approval_required',{approval,...review});
+            }
+          }
           return execute(item.command,item);
         }
         case '/undo':return undo(input.id);

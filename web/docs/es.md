@@ -21,3 +21,17 @@ Compruebe los destinos y el impacto antes de seleccionar Confirmar. Seleccione C
 ## Cambie el idioma
 
 Seleccione English en la parte superior. Este navegador recordará su elección.
+
+## Utilice Confianza y controles
+
+Si Core admite estos controles, abra Confianza y controles para revisar las aprobaciones pendientes, consultar el consumo o buscar en el registro de auditoría. Compruebe el responsable, el riesgo y la vista previa con datos ocultos antes de aprobar o denegar la solicitud. Aplique los filtros antes de exportar. Deshacer aparece en los eventos reversibles que admiten esta operación.
+
+Al guardar se sustituyen tanto los límites diarios como los mensuales. Deje el campo vacío para permitir el consumo sin límite. El valor cero bloquea el ámbito seleccionado de inmediato. Para consultar un bot, cargue primero su ID. El consumo genera avisos al alcanzar el 75 % y el 90 % y se bloquea al llegar al 100 %.
+
+En Permisos de conectores, los propietarios pueden emitir autorizaciones breves para un bot y una tarea. Introduzca permisos específicos como email:read. Copie el secreto de forma segura antes de salir de la página. Esta pestaña solo muestra las autorizaciones que ha emitido y puede verificar. Puede revocar otras autorizaciones por ID.
+
+## Detenga el trabajo o pruebe una corrección
+
+Abra Parada de emergencia, seleccione el ámbito y elija Pausar todo. Compruebe las cantidades de trabajos detenidos, aprobaciones canceladas y autorizaciones revocadas. Si recibe una alerta de un disyuntor, restablezca cada regla abierta del bot y luego reanude la actividad del bot indicando el motivo. Al reanudar no se recuperan los trabajos cancelados.
+
+Para obtener una vista previa sin realizar cambios, abra la norma y seleccione Simular la corrección junto al destino. Para continuar, seleccione Aplicar norma y revise el impacto. Si Core solicita una aprobación, revise la solicitud, apruébela y vuelva a seleccionar Aplicar norma.

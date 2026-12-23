@@ -9,9 +9,16 @@
     "exchange": "At sign-in or session exchange, Blasto Core (auth.blasto.dev) signs surface or cc_surface, or IDENTITY returns a top-level surface. The Worker does not mint sessions. The browser uses web (IDENTITY must return top-level surface set to web for browser cookies). The desktop app uses desktop. Command Center Mobile uses mobile and must obtain a dedicated carplay session when CarPlay connects and a new mobile session when it disconnects. The issuer must prevent reuse of less restrictive sessions while driving."
   },
   "help-assistant": "Command Center Web bundles English and Spanish help in a local panel. There is no help API call.",
+  "trust_guardrails": {
+    "provider": "Optional Core v1 session or bearer with fleet:manage. The Worker passes the verified surface. No identity overrides are accepted.",
+    "discovery": "GET /api/capabilities includes an optional trust_guardrails object derived from Core capabilities.trust_guardrails. Require api_version v1, base /api/trust and explicit true for the corresponding flag. Ignore unknown fields.",
+    "access": "Fleet operations require unrestricted account access. Lease issuance and global stops require owner. Core enforces MFA, installation ownership and CarPlay restrictions. Simulations require access to the standard, target and standards:remediate.",
+    "errors": {"$ref": "#/$defs/TrustFailure", "description": "Core codes and HTTP status, including 429. A 503 unavailable may indicate an uncertain outcome. Do not retry writes automatically. Existing Worker authentication and validation errors still apply."},
+    "ids": "Encode each opaque path ID as a single URL segment. Do not place credentials in queries."
+  },
   "headers": {
     "type": "object",
-    "description": "For authenticated native clients, including stream connections. Browser sessions can use cookies via IDENTITY. Send application/json for POST and PATCH, including empty objects. If supplied, Origin must match the request origin. The Worker limits body text to 65536 UTF-16 code units.",
+    "description": "For authenticated native clients, including stream connections. Browser sessions can use cookies via IDENTITY. Send application/json for POST, PUT and PATCH, including empty objects. If supplied, Origin must match the request origin. The Worker limits body text to 65536 UTF-16 code units.",
     "required": ["Authorization", "Accept-Language"],
     "properties": {
       "Authorization": {"type": "string", "pattern": "^Bearer .+$", "description": "Blasto Core bearer token or IDENTITY session when SSO is disabled."},
@@ -21,13 +28,14 @@
     }
   },
   "errors": {
-    "400": {"$ref": "#/$defs/RequestFailed", "description": "Invalid JSON or invalid request."},
-    "401": {"$ref": "#/$defs/Empty", "description": "Session rejected."},
-    "403": {"oneOf": [{"$ref": "#/$defs/Empty"}, {"$ref": "#/$defs/RequestFailed"}, {"$ref": "#/$defs/SurfaceRequired"}], "description": "Missing session surface or failed origin, media type, identity, scope, permission or consent check."},
-    "404": {"$ref": "#/$defs/RequestFailed", "description": "Unknown API route."},
-    "409": {"oneOf": [{"$ref": "#/$defs/Empty"}, {"$ref": "#/$defs/RequestFailed"}], "description": "Stale manifest, revision conflict or invalid resource state. Refresh before retrying."},
+    "400": {"oneOf": [{"$ref": "#/$defs/RequestFailed"}, {"$ref": "#/$defs/TrustFailure"}], "description": "Invalid JSON or invalid request."},
+    "401": {"oneOf": [{"$ref": "#/$defs/Empty"}, {"$ref": "#/$defs/TrustFailure"}], "description": "Session rejected."},
+    "403": {"oneOf": [{"$ref": "#/$defs/Empty"}, {"$ref": "#/$defs/RequestFailed"}, {"$ref": "#/$defs/SurfaceRequired"}, {"$ref": "#/$defs/TrustFailure"}], "description": "Missing session surface or failed origin, media type, identity, scope, permission or consent check."},
+    "404": {"oneOf": [{"$ref": "#/$defs/RequestFailed"}, {"$ref": "#/$defs/TrustFailure"}], "description": "Unknown API route."},
+    "409": {"oneOf": [{"$ref": "#/$defs/Empty"}, {"$ref": "#/$defs/RequestFailed"}, {"$ref": "#/$defs/TrustFailure"}], "description": "Stale manifest, revision conflict or invalid resource state. Refresh before retrying."},
     "413": {"$ref": "#/$defs/Empty", "description": "Request body too large."},
-    "503": {"type": "object", "required": ["error"], "properties": {"error": {"const": "model_unavailable"}}}
+    "429": {"$ref": "#/$defs/TrustFailure"},
+    "503": {"oneOf": [{"type": "object", "required": ["error"], "properties": {"error": {"const": "model_unavailable"}}}, {"$ref": "#/$defs/TrustFailure"}]}
   },
   "routes": [
     {
@@ -108,7 +116,7 @@
     },
     {
       "method": "POST", "path": "/api/standards/:id/remediate",
-      "request": {"$ref": "#/$defs/Target"}, "response": {"$ref": "#/$defs/Review"}
+      "request": {"$ref": "#/$defs/RemediationTarget"}, "response": {"$ref": "#/$defs/Review"}
     },
     {
       "method": "GET", "path": "/api/attention",
@@ -148,16 +156,380 @@
     },
     {
       "method": "POST", "path": "/api/confirm",
-      "description": "Use the server-issued confirmation ID once within five minutes, on the same surface and with the same identity and resource revision.",
+      "description": "Use the server-issued confirmation ID once within five minutes, on the same surface and with the same identity and resource revision. With Core approvals, remediation may return 409 approval_required with an approval and a fresh confirmation. After approval, confirm that new ID once. Core must allow the commit before enqueueing.",
       "request": {"$ref": "#/$defs/Confirm"}, "response": {"$ref": "#/$defs/Saved"}
     },
     {
       "method": "POST", "path": "/api/undo",
       "description": "Supply the undo ID from a tier 1 write. Requires the original actor and unchanged resource. Unavailable on CarPlay.",
       "request": {"$ref": "#/$defs/IdRequest"}, "response": {"$ref": "#/$defs/UndoResponse"}
+    },
+    {
+      "method": "GET", "path": "/api/trust/approvals", "flag": "approvals",
+      "query": {"$ref": "#/$defs/ApprovalQuery"},
+      "request": null, "response": {"$ref": "#/$defs/TrustApprovals"}
+    },
+    {
+      "method": "POST", "path": "/api/trust/approvals/:id/approve", "flag": "approvals",
+      "request": {"$ref": "#/$defs/DecisionInput"}, "response": {"$ref": "#/$defs/TrustApprovalResult"}
+    },
+    {
+      "method": "POST", "path": "/api/trust/approvals/:id/deny", "flag": "approvals",
+      "request": {"$ref": "#/$defs/TrustReason"}, "response": {"$ref": "#/$defs/TrustApprovalResult"}
+    },
+    {
+      "method": "GET", "path": "/api/trust/caps", "flag": "hard_caps",
+      "request": null, "response": {"$ref": "#/$defs/TrustCaps"}
+    },
+    {
+      "method": "PUT", "path": "/api/trust/caps", "flag": "hard_caps",
+      "description": "Replace both UTC periods for one scope. Omitted metrics are unlimited. Zero freezes the scope.",
+      "request": {"$ref": "#/$defs/PolicyInput"}, "response": {"$ref": "#/$defs/TrustPolicyResult"}
+    },
+    {
+      "method": "GET", "path": "/api/trust/usage", "flag": "hard_caps",
+      "query": {"$ref": "#/$defs/UsageQuery"},
+      "request": null, "response": {"$ref": "#/$defs/TrustUsage"}
+    },
+    {
+      "method": "GET", "path": "/api/trust/audit", "flag": "audit",
+      "query": {"$ref": "#/$defs/AuditQuery"},
+      "request": null, "response": {"$ref": "#/$defs/TrustAudit"}
+    },
+    {
+      "method": "GET", "path": "/api/trust/audit/export", "flag": "audit",
+      "description": "Use the same applied filters. format=csv returns text/csv.",
+      "query": {"$ref": "#/$defs/AuditExportQuery"},
+      "request": null, "response": {"$ref": "#/$defs/TrustExport"}
+    },
+    {
+      "method": "POST", "path": "/api/trust/audit/:id/undo", "flag": "undo",
+      "description": "Requires audit and undo. Only reversible entries with an undo hook are eligible.",
+      "request": {"$ref": "#/$defs/TrustReason"}, "response": {"$ref": "#/$defs/TrustUndo"}
+    },
+    {
+      "method": "POST", "path": "/api/trust/leases", "flag": "scoped_leases",
+      "description": "Owner only. Keep the one-time bearer secret.",
+      "request": {"$ref": "#/$defs/LeaseInput"}, "response": {"$ref": "#/$defs/TrustIssued"}
+    },
+    {
+      "method": "POST", "path": "/api/trust/leases/verify", "flag": "scoped_leases",
+      "request": {"$ref": "#/$defs/VerifyInput"}, "response": {"$ref": "#/$defs/TrustVerified"}
+    },
+    {
+      "method": "POST", "path": "/api/trust/leases/:id/revoke", "flag": "scoped_leases",
+      "request": {"$ref": "#/$defs/TrustReason"}, "response": {"$ref": "#/$defs/TrustRevoked"}
+    },
+    {
+      "method": "GET", "path": "/api/trust/kill-switch", "flag": "kill_switch",
+      "request": null, "response": {"$ref": "#/$defs/TrustStops"}
+    },
+    {
+      "method": "POST", "path": "/api/trust/kill-switch/pause", "flag": "kill_switch",
+      "request": {"$ref": "#/$defs/StopInput"}, "response": {"$ref": "#/$defs/TrustPaused"}
+    },
+    {
+      "method": "POST", "path": "/api/trust/kill-switch/resume", "flag": "kill_switch",
+      "request": {"$ref": "#/$defs/ResumeInput"}, "response": {"$ref": "#/$defs/TrustResumed"}
+    },
+    {
+      "method": "POST", "path": "/api/trust/dry-run", "flag": "dry_run",
+      "description": "The control plane binds the revision, target, surface, high risk tier and usage. No approval, reservation or dispatch.",
+      "request": {"$ref": "#/$defs/RemediationPreview"}, "response": {"$ref": "#/$defs/TrustDecision"}
+    },
+    {
+      "method": "GET", "path": "/api/trust/breakers", "flag": "circuit_breakers",
+      "request": null, "response": {"$ref": "#/$defs/TrustBreakers"}
+    },
+    {
+      "method": "POST", "path": "/api/trust/breakers/:id/reset", "flag": "circuit_breakers",
+      "request": {"$ref": "#/$defs/RequiredReason"}, "response": {"$ref": "#/$defs/TrustReset"}
     }
   ],
   "$defs": {
+    "TrustCapabilities": {
+      "type": "object", "required": ["api_version", "base"],
+      "properties": {
+        "api_version": {"const": "v1"}, "base": {"const": "/api/trust"}, "risk_tiers": {"type": "boolean"}, "approvals": {"type": "boolean"},
+        "hard_caps": {"type": "boolean"}, "audit": {"type": "boolean"}, "undo": {"type": "boolean"}, "scoped_leases": {"type": "boolean"},
+        "secret_redaction": {"type": "boolean"}, "kill_switch": {"type": "boolean"}, "dry_run": {"type": "boolean"},
+        "circuit_breakers": {"type": "boolean"}
+      }
+    },
+    "TrustFailure": {
+      "type": "object", "required": ["ok", "api_version", "code", "error"],
+      "properties": {
+        "ok": {"const": false}, "api_version": {"const": "v1"}, "code": {"type": "string"}, "error": {"type": "string"},
+        "approval": {"$ref": "#/$defs/TrustApproval"}, "metric": {"enum": ["spend_usd", "tokens", "tool_calls", "outbound_actions"]},
+        "frozen": {"type": "boolean"}, "headroom": {"type": "array", "items": {"$ref": "#/$defs/Headroom"}},
+        "alerts": {"type": "array", "items": {"$ref": "#/$defs/UsageAlert"}}, "mfa": {}
+      },
+      "if": {"required": ["confirmation"]}, "then": {"$ref": "#/$defs/Challenge"}
+    },
+    "RiskTier": {"enum": ["read", "write_reversible", "high_risk"]},
+    "TrustSurface": {"enum": ["api", "web", "desktop", "mobile", "admin", "carplay", "worker", "pulse", "vibe"]},
+    "TrustReason": {"type": "object", "properties": {"reason": {"type": "string", "maxLength": 1000}}, "additionalProperties": false},
+    "RequiredReason": {"type": "object", "required": ["reason"], "properties": {"reason": {"$ref": "#/$defs/Brief"}}},
+    "ApprovalQuery": {
+      "type": "object",
+      "properties": {
+        "status": {"enum": ["pending", "approved", "denied", "consumed", "cancelled"]}, "bot": {"type": "string", "minLength": 1},
+        "user": {"type": "string", "minLength": 1}, "risk_tier": {"$ref": "#/$defs/RiskTier"}
+      },
+      "additionalProperties": false
+    },
+    "DecisionInput": {
+      "type": "object", "properties": {"reason": {"type": "string", "maxLength": 1000}, "spoken_confirmation": {"type": "boolean"}},
+      "additionalProperties": false
+    },
+    "TrustApproval": {
+      "type": "object", "required": ["id", "user", "action", "risk_tier", "surface", "status", "created_at", "preview"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1}, "user": {"type": "string", "minLength": 1}, "action": {"type": "string"},
+        "risk_tier": {"$ref": "#/$defs/RiskTier"}, "status": {"enum": ["pending", "approved", "denied", "consumed", "cancelled"]},
+        "created_at": {"$ref": "#/$defs/Timestamp"}, "preview": {}, "actor": {"type": "string"}, "reason": {"type": "string", "maxLength": 1000},
+        "decision_surface": {"$ref": "#/$defs/TrustSurface"}, "decided_at": {"$ref": "#/$defs/Timestamp"},
+        "spoken_confirmation": {"type": "boolean"}, "direct_consent": {"type": "boolean"}, "bot_id": {"type": "string", "minLength": 1},
+        "task_id": {"type": "string", "minLength": 1}, "store_id": {"type": "string", "minLength": 1},
+        "org_id": {"type": "string", "minLength": 1}, "surface": {"$ref": "#/$defs/TrustSurface"}
+      }
+    },
+    "TrustApprovals": {
+      "type": "object", "required": ["ok", "api_version", "approvals"],
+      "properties": {"ok": {"const": true}, "api_version": {"const": "v1"}, "approvals": {"type": "array", "items": {"$ref": "#/$defs/TrustApproval"}}}
+    },
+    "TrustApprovalResult": {
+      "type": "object", "required": ["ok", "api_version", "approval"],
+      "properties": {"ok": {"const": true}, "api_version": {"const": "v1"}, "approval": {"$ref": "#/$defs/TrustApproval"}}
+    },
+    "TrustMetrics": {
+      "type": "object",
+      "properties": {
+        "spend_usd": {"type": "number", "minimum": 0, "multipleOf": 1e-06},
+        "tokens": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
+        "tool_calls": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
+        "outbound_actions": {"type": "integer", "minimum": 0, "maximum": 9007199254740991}
+      },
+      "additionalProperties": false
+    },
+    "PolicyInput": {
+      "type": "object", "required": ["scope"],
+      "properties": {
+        "scope": {"enum": ["bot", "user", "tenant"]}, "bot_id": {"type": "string", "minLength": 1}, "daily": {"$ref": "#/$defs/TrustMetrics"},
+        "monthly": {"$ref": "#/$defs/TrustMetrics"}
+      },
+      "if": {"properties": {"scope": {"const": "bot"}}}, "then": {"required": ["bot_id"]}, "else": {"not": {"required": ["bot_id"]}},
+      "additionalProperties": false
+    },
+    "TrustPolicy": {
+      "type": "object", "required": ["id", "revision", "scope", "daily", "monthly"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1}, "revision": {"type": "string"}, "scope": {"enum": ["bot", "user", "tenant"]},
+        "bot_id": {"type": "string", "minLength": 1}, "daily": {"$ref": "#/$defs/TrustMetrics"}, "monthly": {"$ref": "#/$defs/TrustMetrics"}
+      }
+    },
+    "TrustCaps": {
+      "type": "object", "required": ["ok", "api_version", "policies"],
+      "properties": {"ok": {"const": true}, "api_version": {"const": "v1"}, "policies": {"type": "array", "items": {"$ref": "#/$defs/TrustPolicy"}}}
+    },
+    "TrustPolicyResult": {
+      "type": "object", "required": ["ok", "api_version", "policy", "audit_id"],
+      "properties": {
+        "ok": {"const": true}, "api_version": {"const": "v1"}, "policy": {"$ref": "#/$defs/TrustPolicy"},
+        "audit_id": {"type": "string", "minLength": 1}
+      }
+    },
+    "UsageQuery": {"type": "object", "properties": {"bot_id": {"type": "string", "minLength": 1}}, "additionalProperties": false},
+    "Headroom": {
+      "type": "object", "required": ["scope", "period", "date", "metric", "used", "limit", "remaining"],
+      "properties": {
+        "scope": {"enum": ["bot", "user", "tenant"]}, "bot_id": {"type": "string", "minLength": 1}, "period": {"enum": ["daily", "monthly"]},
+        "date": {"type": "string"}, "metric": {"enum": ["spend_usd", "tokens", "tool_calls", "outbound_actions"]}, "used": {"type": "number"},
+        "limit": {"type": ["number", "null"]}, "remaining": {"type": ["number", "null"]}
+      }
+    },
+    "UsageAlert": {"allOf": [{"$ref": "#/$defs/Headroom"}, {"type": "object", "required": ["threshold"], "properties": {"threshold": {"enum": [75, 90]}}}]},
+    "TrustUsage": {
+      "type": "object", "required": ["ok", "api_version", "headroom", "alerts", "frozen"],
+      "properties": {
+        "ok": {"const": true}, "api_version": {"const": "v1"}, "headroom": {"type": "array", "items": {"$ref": "#/$defs/Headroom"}},
+        "alerts": {"type": "array", "items": {"$ref": "#/$defs/UsageAlert"}}, "frozen": {"type": "boolean"}
+      }
+    },
+    "AuditQuery": {
+      "type": "object",
+      "properties": {
+        "actor": {"type": "string"}, "bot": {"type": "string", "minLength": 1}, "tenant": {"type": "string"}, "action": {"type": "string"},
+        "risk_tier": {"$ref": "#/$defs/RiskTier"}, "surface": {"$ref": "#/$defs/TrustSurface"}, "from": {"$ref": "#/$defs/Timestamp"},
+        "to": {"$ref": "#/$defs/Timestamp"}, "q": {"type": "string"}, "limit": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 100}
+      },
+      "additionalProperties": false
+    },
+    "AuditExportQuery": {
+      "type": "object",
+      "properties": {
+        "actor": {"type": "string"}, "bot": {"type": "string", "minLength": 1}, "tenant": {"type": "string"}, "action": {"type": "string"},
+        "risk_tier": {"$ref": "#/$defs/RiskTier"}, "surface": {"$ref": "#/$defs/TrustSurface"}, "from": {"$ref": "#/$defs/Timestamp"},
+        "to": {"$ref": "#/$defs/Timestamp"}, "q": {"type": "string"}, "limit": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 100},
+        "format": {"enum": ["json", "csv"]}
+      },
+      "additionalProperties": false
+    },
+    "TrustEntry": {
+      "type": "object", "required": ["id", "at", "actor", "tenant", "action", "risk_tier", "surface", "decision", "inputs", "outputs"],
+      "properties": {
+        "bot_id": {"type": "string", "minLength": 1}, "task_id": {"type": "string", "minLength": 1},
+        "store_id": {"type": "string", "minLength": 1}, "org_id": {"type": "string", "minLength": 1}, "surface": {"$ref": "#/$defs/TrustSurface"},
+        "id": {"type": "string", "minLength": 1}, "at": {"$ref": "#/$defs/Timestamp"}, "action": {"type": "string"}, "actor": {"type": "string"},
+        "risk_tier": {"$ref": "#/$defs/RiskTier"}, "tenant": {"type": "string"}, "decision": {"type": "string"}, "inputs": {}, "outputs": {},
+        "undo": {"type": "object"}
+      }
+    },
+    "TrustAudit": {
+      "type": "object", "required": ["ok", "api_version", "entries"],
+      "properties": {"ok": {"const": true}, "api_version": {"const": "v1"}, "entries": {"type": "array", "items": {"$ref": "#/$defs/TrustEntry"}}}
+    },
+    "TrustExport": {"oneOf": [{"$ref": "#/$defs/TrustAudit"}, {"type": "string", "contentMediaType": "text/csv"}]},
+    "TrustUndo": {
+      "type": "object", "required": ["ok", "api_version", "undone", "audit_id"],
+      "properties": {"ok": {"const": true}, "api_version": {"const": "v1"}, "undone": {"const": true}, "audit_id": {"type": "string", "minLength": 1}}
+    },
+    "LeaseInput": {
+      "type": "object", "required": ["bot_id", "task_id", "scopes"],
+      "properties": {
+        "bot_id": {"type": "string", "minLength": 1}, "task_id": {"type": "string", "minLength": 1},
+        "store_id": {"type": "string", "minLength": 1}, "org_id": {"type": "string", "minLength": 1},
+        "scopes": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "^[a-z_]+:[a-z_]+$"}},
+        "ttl_seconds": {"type": "integer", "minimum": 1, "maximum": 900, "default": 300}
+      },
+      "additionalProperties": false
+    },
+    "VerifyInput": {
+      "type": "object", "required": ["bot_id", "task_id", "scopes", "lease_token"],
+      "properties": {
+        "bot_id": {"type": "string", "minLength": 1}, "task_id": {"type": "string", "minLength": 1},
+        "store_id": {"type": "string", "minLength": 1}, "org_id": {"type": "string", "minLength": 1},
+        "scopes": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "^[a-z_]+:[a-z_]+$"}},
+        "lease_token": {"type": "string", "minLength": 1, "writeOnly": true}
+      },
+      "additionalProperties": false
+    },
+    "TrustLease": {
+      "type": "object", "required": ["id", "bot_id", "task_id", "user", "scopes", "expires_at", "revoked", "surface"],
+      "properties": {
+        "bot_id": {"type": "string", "minLength": 1}, "task_id": {"type": "string", "minLength": 1},
+        "store_id": {"type": "string", "minLength": 1}, "org_id": {"type": "string", "minLength": 1},
+        "scopes": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "^[a-z_]+:[a-z_]+$"}},
+        "id": {"type": "string", "minLength": 1}, "user": {"type": "string", "minLength": 1},
+        "expires_at": {"type": "integer", "minimum": 0, "description": "Unix seconds"}, "revoked": {"type": "boolean"},
+        "surface": {"$ref": "#/$defs/TrustSurface"}
+      }
+    },
+    "TrustIssued": {
+      "type": "object", "required": ["ok", "api_version", "lease", "lease_token", "audit_id"],
+      "properties": {
+        "ok": {"const": true}, "api_version": {"const": "v1"}, "lease": {"$ref": "#/$defs/TrustLease"},
+        "lease_token": {"type": "string", "minLength": 1}, "audit_id": {"type": "string", "minLength": 1}
+      }
+    },
+    "TrustVerified": {
+      "type": "object", "required": ["ok", "api_version", "lease", "valid"],
+      "properties": {"ok": {"const": true}, "api_version": {"const": "v1"}, "lease": {"$ref": "#/$defs/TrustLease"}, "valid": {"const": true}}
+    },
+    "TrustRevoked": {
+      "type": "object", "required": ["ok", "api_version", "lease"],
+      "properties": {"ok": {"const": true}, "api_version": {"const": "v1"}, "lease": {"$ref": "#/$defs/TrustLease"}}
+    },
+    "StopInput": {
+      "type": "object", "required": ["scope"],
+      "properties": {
+        "scope": {"enum": ["bot", "user", "tenant", "org", "store", "global"]}, "scope_id": {"type": "string", "minLength": 1},
+        "reason": {"type": "string", "maxLength": 1000}
+      },
+      "if": {"properties": {"scope": {"enum": ["bot", "store", "org"]}}}, "then": {"required": ["scope_id"]},
+      "else": {"not": {"required": ["scope_id"]}}, "additionalProperties": false
+    },
+    "ResumeInput": {"allOf": [{"$ref": "#/$defs/StopInput"}, {"$ref": "#/$defs/RequiredReason"}]},
+    "TrustStop": {
+      "type": "object", "required": ["id", "scope", "scope_id"],
+      "properties": {
+        "scope": {"enum": ["bot", "user", "tenant", "org", "store", "global"]}, "scope_id": {"type": "string", "minLength": 1},
+        "reason": {"type": "string", "maxLength": 1000}, "id": {"type": "string", "minLength": 1}, "actor": {"type": "string"},
+        "at": {"$ref": "#/$defs/Timestamp"}, "surface": {"$ref": "#/$defs/TrustSurface"}
+      }
+    },
+    "TrustStops": {
+      "type": "object", "required": ["ok", "api_version", "paused", "stops"],
+      "properties": {
+        "ok": {"const": true}, "api_version": {"const": "v1"}, "paused": {"type": "boolean"},
+        "stops": {"type": "array", "items": {"$ref": "#/$defs/TrustStop"}}
+      }
+    },
+    "TrustPaused": {
+      "type": "object", "required": ["ok", "api_version", "stop", "drained"],
+      "properties": {
+        "ok": {"const": true}, "api_version": {"const": "v1"}, "stop": {"$ref": "#/$defs/TrustStop"},
+        "drained": {
+          "type": "object", "required": ["jobs", "approvals", "leases"],
+          "properties": {"jobs": {"type": "integer", "minimum": 0}, "approvals": {"type": "integer", "minimum": 0}, "leases": {"type": "integer", "minimum": 0}}
+        }
+      }
+    },
+    "TrustResumed": {
+      "type": "object", "required": ["ok", "api_version", "resumed"],
+      "properties": {"ok": {"const": true}, "api_version": {"const": "v1"}, "resumed": {"const": true}}
+    },
+    "RemediationTarget": {
+      "allOf": [{"$ref": "#/$defs/Target"}],
+      "type": "object", "properties": {"revision": {"$ref": "#/$defs/Id", "description": "Reject a stale simulation before review."}}
+    },
+    "RemediationPreview": {
+      "type": "object", "required": ["action", "payload"],
+      "properties": {
+        "action": {"const": "standards.remediate"},
+        "payload": {
+          "type": "object", "required": ["standard_id", "target_id"],
+          "properties": {"standard_id": {"$ref": "#/$defs/Id"}, "target_id": {"$ref": "#/$defs/Id"}, "revision": {"$ref": "#/$defs/Id"}}
+        }
+      },
+      "additionalProperties": false
+    },
+    "TrustDecision": {
+      "type": "object", "required": ["ok", "api_version", "action", "risk_tier", "decision", "headroom", "preview", "side_effects"],
+      "properties": {
+        "ok": {"const": true}, "api_version": {"const": "v1"}, "action": {"type": "string"}, "risk_tier": {"$ref": "#/$defs/RiskTier"},
+        "decision": {"enum": ["allow", "approval_required", "deny"]}, "code": {"type": "string"},
+        "headroom": {"type": "array", "items": {"$ref": "#/$defs/Headroom"}}, "preview": {}, "side_effects": {"$ref": "#/$defs/Strings"},
+        "approval": {"$ref": "#/$defs/TrustApproval"}
+      }
+    },
+    "TrustRule": {
+      "type": "object", "required": ["id", "bot_id", "service", "signal", "threshold", "open", "window_seconds"],
+      "properties": {
+        "bot_id": {"type": "string", "minLength": 1}, "service": {"type": "string"}, "signal": {"enum": ["error", "invariant"]},
+        "id": {"type": "string", "minLength": 1}, "threshold": {"type": "integer", "minimum": 1, "maximum": 10000}, "open": {"type": "boolean"},
+        "window_seconds": {"type": "integer", "minimum": 1, "maximum": 86400}
+      }
+    },
+    "BreakerAlert": {
+      "type": "object", "required": ["id", "at", "rule_id", "bot_id", "service", "signal", "source"],
+      "properties": {
+        "bot_id": {"type": "string", "minLength": 1}, "service": {"type": "string"}, "signal": {"enum": ["error", "invariant"]},
+        "id": {"type": "string", "minLength": 1}, "at": {"$ref": "#/$defs/Timestamp"}, "rule_id": {"type": "string", "minLength": 1},
+        "source": {"enum": ["pulse", "vibe"]}
+      }
+    },
+    "TrustBreakers": {
+      "type": "object", "required": ["ok", "api_version", "rules", "alerts"],
+      "properties": {
+        "ok": {"const": true}, "api_version": {"const": "v1"}, "rules": {"type": "array", "items": {"$ref": "#/$defs/TrustRule"}},
+        "alerts": {"type": "array", "items": {"$ref": "#/$defs/BreakerAlert"}}
+      }
+    },
+    "TrustReset": {
+      "type": "object", "required": ["ok", "api_version", "rule"],
+      "properties": {"ok": {"const": true}, "api_version": {"const": "v1"}, "rule": {"$ref": "#/$defs/TrustRule"}}
+    },
     "Empty": {"type": "object", "maxProperties": 0},
     "RequestFailed": {"type": "object", "required": ["error"], "properties": {"error": {"const": "request_failed"}}},
     "SurfaceRequired": {"type": "object", "required": ["error"], "properties": {"error": {"const": "surface_required"}}},
@@ -199,6 +571,7 @@
       "type": "object", "required": ["tools", "model_id"],
       "properties": {
         "model_id": {"$ref": "#/$defs/ModelId"},
+        "trust_guardrails": {"$ref": "#/$defs/TrustCapabilities"},
         "tools": {"type": "object", "properties": {"bot": {"$ref": "#/$defs/Strings"}, "standard": {"$ref": "#/$defs/Strings"}}}
       }
     },

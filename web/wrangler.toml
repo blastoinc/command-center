@@ -20,6 +20,11 @@ tag = "v1"
 new_sqlite_classes = ["Tenant"]
 # Remove unused service blocks. Keep IDENTITY for cookies or non-SSO sessions.
 # ASTRA and ADAPTERS bindings take precedence over their HTTPS base URLs.
+# Optional Trust & Guardrails provider. Bind the Core installation that
+# authenticates these same sessions and accepts the application origin.
+# [[services]]
+# binding = "CORE"
+# service = "blasto-core"
 [[services]]
 binding = "IDENTITY"
 service = "command-center-identity"
