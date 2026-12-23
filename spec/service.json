@@ -3,9 +3,13 @@
   "runtimes": ["cloudflare", "node", "docker"],
   "storage": {
     "env":"STORAGE_BACKEND","setup":"scripts/setup.mjs",
+    "compatibility_flags":{
+      "fetch_redirect_error":{"options":["hyperdrive","d1"],"default_from":"2026-12-22"},
+      "nodejs_compat":{"options":["hyperdrive"],"default_from":"2026-08-04"}
+    },
     "recommended":{"cloudflare":"hyperdrive","node":"mysql"},
     "cloudflare":{
-      "hyperdrive":{"engine":"mysql","main":"worker/hyperdrive.ts","table":"hyperdrive","binding":"HYPERDRIVE","id":"id","compatibility_flags":["nodejs_compat"]},
+      "hyperdrive":{"engine":"mysql","main":"worker/hyperdrive.ts","table":"hyperdrive","binding":"HYPERDRIVE","id":"id"},
       "d1":{"main":"worker/index.ts","table":"d1_databases","binding":"DB","id":"database_id"}
     },
     "node":{"mysql":{"url":"DATABASE_URL"},"sqlite":{"path":"SQLITE_PATH"},"postgres":{"url":"DATABASE_URL"}},

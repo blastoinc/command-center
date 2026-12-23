@@ -103,7 +103,7 @@ describe.each<{name:string,skip:boolean,connect:()=>Promise<{db:Database,close:(
     const conflict=await first.send('POST','/standards',{...rule,name:'Unsaved'})
     expect(conflict.status).toBe(503)
     expect(await conflict.json()).toEqual({error:'storage_unavailable'})
-    const names=(await (await first.send('GET','/standards')).json() as Row[]).map(r=>r.name)
+    const names=(await (await first.send('GET','/standards')).json() as Row[]).map(r=>r.draft.name)
     expect(names.sort()).toEqual(['Second',rule.name].sort())
   })
   run('orders concurrent writes and keeps every audit entry',async(db,tenant)=>{

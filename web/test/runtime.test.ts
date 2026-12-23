@@ -18,7 +18,7 @@ async function start(backend:Backend,tenant:string,root:string,name='command-cen
   const runtime=new Miniflare(convertV4MiniflareOptions({
     name,resourcePersistencePath:root,
     modules:[{type:'ESModule',path:file,contents:await readFile(file,'utf8')}],modulesRoot:join(bundles!,backend),
-    compatibilityDate:'2026-01-01',compatibilityFlags:backend==='hyperdrive'?['nodejs_compat']:[],
+    compatibilityDate:'2026-01-01',compatibilityFlags:['fetch_redirect_error',...(backend==='hyperdrive'?['nodejs_compat']:[])],
     durableObjects:{TENANTS:{className:'Tenant',useSQLite:true}},
     bindings:{STORAGE_BACKEND:backend,ASTRA_MODEL_ID:'astra-6.3-ultra',BLASTO_LICENSE_KEY:testLicense,
       LICENSE_ED25519_PUBLIC_KEY:licenseKey},
@@ -38,7 +38,7 @@ async function start(backend:Backend,tenant:string,root:string,name='command-cen
 async function names(request:Awaited<ReturnType<typeof start>>['request']){
   const response=await request()
   expect(response.status).toBe(200)
-  return (await response.json() as {name:string}[]).map(r=>r.name).sort()
+  return (await response.json() as {draft:{name:string}}[]).map(r=>r.draft.name).sort()
 }
 
 describe.skipIf(!bundles)('Worker bundles',()=>{

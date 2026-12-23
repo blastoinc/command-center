@@ -32,7 +32,9 @@ export function configureWorker(source,database,id){
   source=replace(source,/^main\s*=.*$/m,`main = "${option.main}"`,fail('main'));
   source=replace(source,/^STORAGE_BACKEND\s*=.*$/m,`STORAGE_BACKEND = "${database}"`,
     s=>replace(s,/^\[vars\][^\n]*$/m,`[vars]\nSTORAGE_BACKEND = "${database}"`,fail('[vars]')));
-  for(const flag of option.compatibility_flags||[]){
+  const date=/^compatibility_date\s*=\s*["']([\d-]+)/m.exec(source)?.[1]||'';
+  for(const [flag,{options,default_from}] of Object.entries(storage.compatibility_flags)){
+    if(!options.includes(database)||date>=default_from) continue;
     const flags=/^compatibility_flags\s*=\s*\[([^\]]*)\]/m;
     const current=flags.exec(source)?.[1].match(/"[^"]*"|'[^']*'/g)?.map(s=>s.slice(1,-1))||[];
     if(current.includes(flag)) continue;

@@ -18,13 +18,15 @@ Setup asks where Command Center Web will run, then which database to use. It edi
 
 | Runtime | Option | STORAGE_BACKEND | Other configuration |
 | --- | --- | --- | --- |
-| Workers | Hyperdrive with MySQL (recommended) | `hyperdrive` | `[[hyperdrive]]` with `binding = "HYPERDRIVE"` and `id`, `main = "worker/hyperdrive.ts"`, `compatibility_flags = ["nodejs_compat"]` |
+| Workers | Hyperdrive with MySQL (recommended) | `hyperdrive` | `[[hyperdrive]]` with `binding = "HYPERDRIVE"` and `id`, `main = "worker/hyperdrive.ts"`, `nodejs_compat` in `compatibility_flags` |
 | Workers | D1 | `d1` | `[[d1_databases]]` with `binding = "DB"`, `database_name` and `database_id`, `main = "worker/index.ts"` |
 | Node or Docker | MySQL (recommended) | `mysql` | `DATABASE_URL` |
 | Node or Docker | SQLite | `sqlite` | `SQLITE_PATH` |
 | Node or Docker | PostgreSQL | `postgres` | `DATABASE_URL` |
 
 Hyperdrive with MySQL is recommended because it is more reliable than D1. D1 suits many installations and needs no database server. Hyperdrive and D1 are Cloudflare bindings. On Node, connect to MySQL directly.
+
+Workers also need `fetch_redirect_error` in `compatibility_flags`. Without it authenticated requests return HTTP 400. Setup adds each flag unless `compatibility_date` already enables it: 2026-08-04 for `nodejs_compat` and 2026-12-22 for `fetch_redirect_error`.
 
 For a scripted setup, pass the answers as options:
 
