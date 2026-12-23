@@ -1,6 +1,6 @@
 import {afterEach,describe,it,expect,vi} from 'vitest'
 import worker,{Tenant} from '../worker'
-import {rule,admin,licenseKey} from './core-fixture'
+import {rule,admin,licenseKey,testLicense} from './core-fixture'
 const model='astra-6.3-ultra'
 afterEach(()=>{vi.unstubAllGlobals()})
 function fixture(){
@@ -9,7 +9,7 @@ function fixture(){
     package_tier:'base',monthly_allowance:20,rpm:10,tpm:20000,revision:1}
   const session={identity:{tenant_id:'a',user_id:'u',role:'owner',store_ids:[] as string[]},manifest,adapter:true,surface:'web'}
   const ctx:any={storage:{sql:{exec:()=>[]},transactionSync:(f:()=>void)=>f(),setAlarm:async()=>{}}}
-  const env:any={LICENSE_ED25519_PUBLIC_KEY:licenseKey,ASTRA_MODEL_ID:model,IDENTITY:{fetch:async()=>Response.json(session)},
+  const env:any={BLASTO_LICENSE_KEY:testLicense,LICENSE_ED25519_PUBLIC_KEY:licenseKey,ASTRA_MODEL_ID:model,IDENTITY:{fetch:async()=>Response.json(session)},
     ASTRA:{fetch:async(req:Request)=>Response.json({model_id:(await req.json() as any).model_id,text:'OK'})}}
   const tenant=new Tenant(ctx,env)
   env.TENANTS={get:()=>tenant,idFromName:(id:string)=>id}

@@ -2,9 +2,9 @@
 
 ## Before rollout
 
-Confirm that Blasto Admin supports the check-in protocol below and obtain the raw Ed25519 public key through a trusted channel. This repository contains the client side only. An incompatible endpoint or missing key will lock tenant access. Back up storage before deploying. Configure the same key and Admin origin on existing Workers. Durable Objects retain their existing snapshot and audit tables.
+Confirm that Blasto Admin supports the check-in protocol below and obtain the base64url-encoded SPKI DER Ed25519 public key through a trusted channel. This repository contains the client side only. An incompatible endpoint or missing key will lock tenant access. Back up storage before deploying. Configure the same key and Admin origin on existing Workers. Durable Objects retain their existing snapshot and audit tables.
 
-Copy [.env.example](../.env.example) to a private .env file. Set LICENSE_ED25519_PUBLIC_KEY and IDENTITY_URL. The latter is an HTTPS origin serving GET /session using the browser cookie or Authorization header. Provide sign-in through your identity service. The API forwards successful session cookies and does not issue identities. For Core bearer clients configure SSO_CLIENT_ID and optionally SSO_ISSUER_URL. See the [authentication and model settings](../README.md) for required claims, surface binding, ASTRA_URL and ADAPTERS_URL.
+Copy [.env.example](../.env.example) to a private .env file. Set BLASTO_LICENSE_KEY (the secret issued by Admin), LICENSE_ED25519_PUBLIC_KEY and IDENTITY_URL. The latter is an HTTPS origin serving GET /session using the browser cookie or Authorization header. Provide sign-in through your identity service. The API forwards successful session cookies and does not issue identities. For Core bearer clients configure SSO_CLIENT_ID and optionally SSO_ISSUER_URL. See the [authentication and model settings](../README.md) for required claims, surface binding, ASTRA_URL and ADAPTERS_URL.
 
 ## Deployment
 
@@ -25,10 +25,10 @@ Run **one native process per database**, including on Kubernetes with one replic
 
 ## Admin protocol and recovery
 
-Command Center posts JSON containing tenant_id and a fresh nonce to /api/licenses/check-in at ADMIN_PUBLIC_URL (default https://admin.blasto.dev). Admin returns JSON with payload and signature in standard Base64. Sign the exact decoded UTF-8 payload bytes using Ed25519. LICENSE_ED25519_PUBLIC_KEY is standard Base64 of the 32 public key bytes. Keep the signing key exclusively in Admin.
+Command Center posts license_key and tenant_id as JSON to /api/v1/licenses/checkin at ADMIN_PUBLIC_URL (default https://admin.blasto.dev). The signed field contains a base64url JSON payload and a base64url Ed25519 signature separated by a dot. The signature covers the UTF-8 bytes of the encoded payload.
 
-The signed JSON contains tenant_id, nonce, issuedAt and expiresAt in Unix milliseconds, and status. Only active grants access. Synchronize clocks. The issue time must be within the preceding minute. Admin should return a signed non-active status for unpaid or revoked accounts. Renewal opens /billing at the configured HTTPS origin.
+The signed tenant must match and entitlements.products must include command-center or *. Access requires active access, active or grace state, and an issuedAt no later than now. The ISO timestamp expires_at limits access unless null. Synchronize clocks.
 
-Reads refresh on demand after one minute. Writes, provisioning and queued execution check in before proceeding. Network failures and HTTP 5xx permit a previously verified active grant only until the earlier of expiresAt or issuedAt plus LICENSE_OFFLINE_GRACE_HOURS (default 72). Zero requires online verification. Invalid responses and denials invalidate offline access. There is no initial offline activation.
+Reads refresh after one minute or at nextCheckInAt, whichever comes first. Writes, provisioning and queued execution check in before proceeding. During network failures or HTTP 5xx, a verified grant remains usable until expiry or the end of offlineGraceHours after nextCheckInAt, whichever comes first. LICENSE_OFFLINE_GRACE_HOURS caps grace locally (default 72). Zero requires online verification. A signed HTTP 402 suspension, other client errors and invalid responses clear cached access. There is no initial offline activation.
 
 On suspension the API returns HTTP 402 with error suspended_unpaid, code LICENSE_SUSPENDED and renewUrl. Clients should stop actions and show the renewal link. Health checks remain available. No tenant records are deleted. Retry after payment to obtain a new grant. Pending dispatch retries after one minute.
