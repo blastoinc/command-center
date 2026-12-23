@@ -17,7 +17,10 @@ OBJECT_STORAGE_BACKEND = "r2"
 # Configure BLASTO_LICENSE_KEY as a secret and set LICENSE_ED25519_PUBLIC_KEY before deployment. See docs/self-hosting.md.
 # Required model pin. The Worker rejects any other ASTRA_MODEL_ID.
 ASTRA_MODEL_ID = "astra-6.3-ultra"
-# Set SSO_CLIENT_ID to the registered Blasto Core client ID to verify bearer JWTs.
+# Browser sign-in uses Blasto Core. Set CORE_SSO_URL to the public origin of Core and store
+# CORE_SSO_CLIENT_SECRET as a Worker secret. CORE_SSO_CLIENT_ID defaults to command-center.
+# CORE_SSO_URL = "https://core.example.com"
+# Set SSO_CLIENT_ID to verify bearer JWTs for another registered client. Without CORE_SSO_URL,
 # SSO_ISSUER_URL defaults to https://auth.blasto.dev and must match iss exactly.
 # Without each service binding, set ASTRA_URL or ADAPTERS_URL to an HTTPS base
 # URL. The Worker appends /turn or /dispatch. Configure optional ASTRA_TOKEN
@@ -28,16 +31,13 @@ class_name = "Tenant"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["Tenant"]
-# Remove unused service blocks. Keep IDENTITY for cookies or non-SSO sessions.
+# Remove unused service blocks.
 # ASTRA and ADAPTERS bindings take precedence over their HTTPS base URLs.
-# Optional Trust & Guardrails provider. Bind the Core installation that
-# authenticates these same sessions and accepts the application origin.
+# Optional Core binding. With CORE_SSO_URL set, sign-in requests from this Worker to Core use it.
+# It also enables Trust & Guardrails, for which Core must accept the caller's own credential.
 # [[services]]
 # binding = "CORE"
 # service = "blasto-core"
-[[services]]
-binding = "IDENTITY"
-service = "command-center-identity"
 [[services]]
 binding = "ASTRA"
 service = "command-center-astra"

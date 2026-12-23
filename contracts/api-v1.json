@@ -3,10 +3,11 @@
   "description": "Command Center Web API for desktop, mobile and CarPlay clients. Substitute path parameters beginning with a colon. Request and response schemas use JSON Schema 2020-12 with local references. A null request means no body. Responses describe HTTP 200 JSON unless a route specifies another content type.",
   "authentication": {
     "bearer": "With SSO configured, the Worker verifies Blasto Core ID or access JWTs using RS256 or ES256 and the issuer's discovered JWKS. A failed verification returns 401 without IDENTITY fallback. The issuer defaults to https://auth.blasto.dev.",
-    "claims": "Require iss equal to SSO_ISSUER_URL, aud containing SSO_CLIENT_ID and matching azp when present or required by multiple audiences. Require exp and iat. Validate optional nbf with the same 30 seconds of clock tolerance. The signed tenant_id, sub (user_id), role and matching tenant manifest are required. store_ids, team_ids and product_scopes are optional arrays of IDs.",
-    "binding": "When SSO is unset or no bearer is supplied, the optional IDENTITY binding authenticates the session. Missing authentication returns 401.",
+    "claims": "Require iss equal to CORE_SSO_URL or, without it, SSO_ISSUER_URL. Require aud containing CORE_SSO_CLIENT_ID or SSO_CLIENT_ID and matching azp when present or required by multiple audiences. Require exp and iat. Validate optional nbf with the same 30 seconds of clock tolerance. The signed tenant_id, sub (user_id), role and matching tenant manifest are required. store_ids, team_ids and product_scopes are optional arrays of IDs.",
+    "browser": "Blasto Core is the account store. The cc_session cookie holds a signed Core session ID. The Worker checks it with Core /introspect for the command_center app and caches the answer for at most 15 seconds.",
+    "binding": "Without browser sign-in through Core, an optional custom IDENTITY binding can authenticate requests that carry no Core bearer. Missing authentication returns 401.",
     "surface": "Every session must be bound to exactly one surface. There is no default surface. The Worker rejects unbound sessions with HTTP 403 (surface_required) on every API route, including reads, writes and GET /api/sync/stream. Unknown or conflicting values are rejected. X-Surface is ignored. CarPlay requires spoken consent for tier 1, parks tier 2 and denies undo.",
-    "exchange": "At sign-in or session exchange, Blasto Core (auth.blasto.dev) signs surface or cc_surface, or IDENTITY returns a top-level surface. The Worker does not mint sessions. The browser uses web (IDENTITY must return top-level surface set to web for browser cookies). The desktop app uses desktop. Command Center Mobile uses mobile and must obtain a dedicated carplay session when CarPlay connects and a new mobile session when it disconnects. The issuer must prevent reuse of less restrictive sessions while driving."
+    "exchange": "At sign-in or session exchange, Blasto Core signs surface or cc_surface and returns surface from introspection. A custom IDENTITY service returns a top-level surface. The Worker does not mint sessions. The browser uses web. The desktop app uses desktop. Command Center Mobile uses mobile and must obtain a dedicated carplay session when CarPlay connects and a new mobile session when it disconnects. The issuer must prevent reuse of less restrictive sessions while driving."
   },
   "help-assistant": "Command Center Web bundles English and Spanish help in a local panel. There is no help API call.",
   "trust_guardrails": {
@@ -18,10 +19,10 @@
   },
   "headers": {
     "type": "object",
-    "description": "For authenticated native clients, including stream connections. Browser sessions can use cookies via IDENTITY. Send application/json for POST, PUT and PATCH, including empty objects. If supplied, Origin must match the request origin. The Worker limits body text to 65536 UTF-16 code units.",
+    "description": "For authenticated native clients, including stream connections. Browser sessions use the cc_session cookie. Send application/json for POST, PUT and PATCH, including empty objects. If supplied, Origin must match the request origin. The Worker limits body text to 65536 UTF-16 code units.",
     "required": ["Authorization", "Accept-Language"],
     "properties": {
-      "Authorization": {"type": "string", "pattern": "^Bearer .+$", "description": "Blasto Core bearer token or IDENTITY session when SSO is disabled."},
+      "Authorization": {"type": "string", "pattern": "^Bearer .+$", "description": "Blasto Core bearer token, or a custom IDENTITY session when SSO is disabled."},
       "X-Surface": {"$ref": "#/$defs/Surface", "deprecated": true, "description": "Ignored. Only a trusted session can bind the surface."},
       "Accept-Language": {"type": "string", "description": "A value starting with es selects Spanish. Other values select English.", "examples": ["en-US", "es-ES"]},
       "Content-Type": {"const": "application/json"}
@@ -40,24 +41,35 @@
   },
   "routes": [
     {
-      "method": "GET", "path": "/api/auth/me", "public": true,
-      "description": "Sign-in state from IDENTITY. The /api/auth routes return 401 without the IDENTITY binding and work before a session or license check.",
+      "method": "GET", "path": "/api/auth/session", "public": true,
+      "description": "State of the browser cookie or bearer token. The /api/auth routes work before a session or license check. sso_enabled is false until the Core URL and client secret are set.",
       "request": null, "response": {"$ref": "#/$defs/AuthState"}
     },
     {
-      "method": "POST", "path": "/api/auth/setup", "public": true,
-      "description": "Create the first owner and a browser session. Returns 409 owner_exists afterwards. Errors use AuthFailed.",
-      "request": {"$ref": "#/$defs/AuthSetup"}, "response": {"$ref": "#/$defs/AuthSignedIn"}
+      "method": "GET", "path": "/api/auth/sso/login", "public": true,
+      "description": "Open in a browser. Returns 302 to Core /authorize with state, nonce and an S256 challenge.",
+      "request": null, "response": {"$ref": "#/$defs/Empty"}
+    },
+    {
+      "method": "GET", "path": "/api/auth/sso/callback", "public": true,
+      "description": "Redirect URI to register in Core. Sets the cc_session cookie and returns 302 to /. Returns 403 access_denied without access to Command Center. Errors use AuthFailed.",
+      "request": null, "response": {"$ref": "#/$defs/Empty"}
+    },
+    {
+      "method": "POST", "path": "/api/auth/sso/backchannel-logout", "public": true,
+      "contentType": "application/x-www-form-urlencoded",
+      "description": "Core posts logout_token, a signed logout+jwt, when a session ends.",
+      "request": {"$ref": "#/$defs/BackchannelLogout"}, "response": {"$ref": "#/$defs/Ok"}
     },
     {
       "method": "POST", "path": "/api/auth/login", "public": true,
-      "description": "Match the username or email without case sensitivity and set the cc_session cookie. Returns 401 invalid_credentials on failure.",
+      "description": "Password sign-in for existing clients. Core checks the account. token is a Core access token that expires after five minutes. The cc_session cookie is set only for the web surface. Errors use AuthFailed.",
       "request": {"$ref": "#/$defs/AuthLogin"}, "response": {"$ref": "#/$defs/AuthSignedIn"}
     },
     {
       "method": "POST", "path": "/api/auth/logout", "public": true,
-      "description": "Delete the current session, if any, and clear the cookie.",
-      "request": {"$ref": "#/$defs/Empty"}, "response": {"$ref": "#/$defs/Ok"}
+      "description": "End the Core session and clear the cookie. Browsers must then open logout_url to sign out of Core and every other app.",
+      "request": {"$ref": "#/$defs/Empty"}, "response": {"$ref": "#/$defs/AuthSignedOut"}
     },
     {
       "method": "GET", "path": "/api/health", "public": true,
@@ -269,36 +281,44 @@
   ],
   "$defs": {
     "AuthUser": {
-      "type": "object", "required": ["username", "email", "role"],
-      "properties": {"username": {"type": "string"}, "email": {"type": "string"}, "role": {"$ref": "#/$defs/Id"}}
-    },
-    "AuthState": {
-      "type": "object", "required": ["authenticated", "ownerNeeded", "inviteRequired", "user"],
+      "type": "object", "required": ["id", "username", "email", "role", "permissions"],
       "properties": {
-        "authenticated": {"type": "boolean"}, "ownerNeeded": {"type": "boolean"}, "inviteRequired": {"type": "boolean"},
-        "user": {"oneOf": [{"$ref": "#/$defs/AuthUser"}, {"type": "null"}]}
+        "id": {"$ref": "#/$defs/Id"}, "username": {"type": ["string", "null"]}, "email": {"type": ["string", "null"]},
+        "role": {"$ref": "#/$defs/Id"},
+        "permissions": {"type": "array", "items": {"type": "string"}, "description": "Core permissions for the command_center app. Use GET /api/rbac/me for resource permissions."}
       }
     },
-    "AuthSetup": {
-      "type": "object", "required": ["password"], "anyOf": [{"required": ["username"]}, {"required": ["email"]}],
+    "AuthState": {
+      "type": "object", "required": ["authenticated", "sso_enabled", "sso_login_url", "user"],
       "properties": {
-        "username": {"type": "string", "maxLength": 100}, "email": {"type": "string", "maxLength": 254},
-        "password": {"type": "string", "minLength": 8, "maxLength": 1024},
-        "invite_code": {"type": "string", "description": "Required when AuthState.inviteRequired is true."}
+        "authenticated": {"type": "boolean"}, "sso_enabled": {"type": "boolean"},
+        "sso_login_url": {"const": "/api/auth/sso/login"},
+        "user": {"oneOf": [{"$ref": "#/$defs/AuthUser"}, {"type": "null"}]}
       }
     },
     "AuthLogin": {
       "type": "object", "required": ["password"], "anyOf": [{"required": ["username"]}, {"required": ["email"]}],
-      "properties": {"username": {"type": "string"}, "email": {"type": "string"}, "password": {"type": "string"}}
+      "properties": {
+        "username": {"type": "string"}, "email": {"type": "string"}, "password": {"type": "string"},
+        "surface": {"$ref": "#/$defs/Surface", "description": "Surface to sign into the token. Core uses web if it is absent."},
+        "mfa_code": {"type": "string", "description": "Send after mfa_required."}
+      }
     },
     "AuthSignedIn": {
-      "type": "object", "required": ["ok", "user"],
-      "properties": {"ok": {"const": true}, "user": {"$ref": "#/$defs/AuthUser"}}
+      "type": "object", "required": ["ok", "user", "token"],
+      "properties": {"ok": {"const": true}, "user": {"$ref": "#/$defs/AuthUser"}, "token": {"type": "string"}}
+    },
+    "AuthSignedOut": {
+      "type": "object", "required": ["ok", "logout_url"],
+      "properties": {"ok": {"const": true}, "logout_url": {"type": "string", "format": "uri"}}
+    },
+    "BackchannelLogout": {
+      "type": "object", "required": ["logout_token"], "properties": {"logout_token": {"type": "string"}}
     },
     "AuthFailed": {
       "type": "object", "required": ["error"],
-      "properties": {"error": {"enum": ["invalid_request", "invalid_password", "invalid_credentials", "owner_exists",
-        "invite_required", "invite_rejected", "invite_unavailable", "identity_unavailable"]}}
+      "properties": {"error": {"enum": ["invalid_request", "invalid_credentials", "invalid_state", "sign_in_failed",
+        "access_denied", "mfa_required", "identity_unavailable", "sso_not_configured"]}}
     },
     "LicenseSuspended": {
       "type":"object", "required":["error","code","renewUrl"],
