@@ -6,7 +6,7 @@ const path=require('node:path');
 const {ControlPlane}=require('../control-plane');
 const rules=require('../standards-engine');
 const {categories}=require('../bot-control');
-const {principal,can}=require('../rbac');
+const {principal,fromCore,can,roles}=require('../rbac');
 const {MODEL}=require('../ai-gateway');
 const {sse,websocket}=require('../sync-hub');
 const manifest={tenant_id:'a',products:['pulse','vibe'],standards:['pulse','vibe'],bots:categories,
@@ -176,6 +176,39 @@ test('tenant, store, team, product, audit and tool isolation',async()=>{
   await assert.rejects(limited('GET','/attention'),forbidden);
   assert.throws(()=>principal({...manager,role:'unknown'}),forbidden);
   assert.equal(can(principal(manager),'rbac:manage'),false);
+});
+test('Core permissions replace the role, so a person can hold less or more than it',async()=>{
+  const [read,operate,manage,admin]=['read','operate','manage','admin'].map(x=>'command_center:'+x);
+  const as=(identity,...names)=>principal({...identity,permissions:fromCore(names)});
+  // Undisturbed roles keep their exact permissions and order, which also identify a person's history.
+  const viewer={...manager,role:'viewer'}, operator={...manager,role:'operator'};
+  for(const [identity,names] of [[owner,[admin,manage,operate,read]],[manager,[read,operate,manage]],
+    [operator,[read,operate]],[viewer,[read]]])
+    assert.deepEqual(as(identity,...names),principal(identity));
+
+  for(const role of ['owner','admin']){
+    const account={...owner,role};
+    assert.deepEqual(as(account,read,operate,manage).permissions,roles.store_manager);
+    const p=as(account,read,operate,admin);
+    for(const permission of ['standards:publish','bots:approve','audit:read']) assert.equal(can(p,permission),false);
+    assert.equal(can(p,'rbac:manage'),true);
+  }
+  assert.deepEqual(as(viewer,read,operate).permissions,roles.operator);
+  assert.equal(can(as(operator,read,operate,admin),'rbac:manage'),true);
+  assert.deepEqual(as(viewer,read,'audit:read','other:read').permissions,[...roles.viewer,'audit:read']);
+  // Core sends the role "none" for a person who has only an allow list.
+  assert.deepEqual(as({...manager,role:'none'},read).permissions,roles.viewer);
+  assert.throws(()=>as({...viewer,store_ids:[]},read,admin),forbidden);
+
+  for(const names of [[],['other:read'],['__proto__'],null,read]) assert.throws(()=>fromCore(names),forbidden);
+  for(const permissions of [[],null,'bots:read',[read]]) assert.throws(()=>principal({...owner,permissions}),forbidden);
+  assert.deepEqual(principal({...owner,permissions:undefined}),principal(owner));
+
+  const c=plane();
+  const restricted=c.session({...owner,permissions:fromCore([read,operate])},{surface:'web'});
+  assert.deepEqual((await restricted('GET','/home')).me.permissions,roles.operator);
+  await assert.rejects(restricted('POST','/standards',draft()),forbidden);
+  await assert.rejects(restricted('GET','/audit'),forbidden);
 });
 test('AC-5.1 AC-5.2 AC-5.3 AC-5.4 AC-5.5 AC-5.6 adaptive modules, activation and tool gating',async()=>{
   for(const products of [[],['pulse'],['vibe'],['pulse','vibe']]){

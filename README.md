@@ -37,10 +37,10 @@ GitHub Actions runs the shared checks and handles dependency installation, web t
 ## Operation
 
 - The Worker serves the React application and routes authenticated requests to one Durable Object per tenant. Tenant state is stored in the configured database. SSE carries refresh signals. Clients fetch a new scoped view on a signal, reconnect and periodically refresh. The home projection includes up to 40 recent turns. Only the most recent turns and a compact prior context enter the assistant request.
-- Native clients send a bearer session in `Authorization` and their locale in `Accept-Language`. The browser uses a session cookie through IDENTITY. Only `GET /api/health` accepts requests without credentials. If a cookie or authorization header is present, the Worker checks the session there too.
+- Native clients send a bearer session in `Authorization` and their locale in `Accept-Language`. The browser uses a session cookie that the Worker checks with Blasto Core. Only `GET /api/health` and the `/api/auth` sign-in routes accept requests without credentials. If a cookie or authorization header is present, the Worker checks the session there too.
 - Help Assistant opens the bundled [English](web/docs/en.md) or [Spanish](web/docs/es.md) guide without a model or API request. Command Center Web uses the saved language first, then Spanish for browsers reporting an `es` locale and English otherwise.
 - Tier 0 reads need no confirmation. Tier 1 writes return a revision-checked undo identifier. On CarPlay they require a brief spoken confirmation. Tier 2 always returns scope and impact for review or parks the command on CarPlay. POST /api/confirm consumes the server-issued id once within five minutes. A change to the resource invalidates approval. Review a parked item from a non-driving surface to request a fresh confirmation.
-- Each identity carries tenant_id, user_id, role and optional store_ids, team_ids and product_scopes. Owner and admin are account roles. Other roles require at least one store or team. A restricted principal must cover every target on every applicable dimension. A global or multi-location standard is visible only to a principal covering its full scope. Use separate store or team rules to delegate independently. The [role matrix](shared/rbac.js) accepts additional scoped roles from the trusted identity service.
+- Each identity carries tenant_id, user_id, role and optional store_ids, team_ids and product_scopes. Owner and admin are account roles. Other roles require at least one store or team. A restricted principal must cover every target on every applicable dimension. A global or multi-location standard is visible only to a principal covering its full scope. Use separate store or team rules to delegate independently. The [role matrix](shared/rbac.js) accepts additional scoped roles from the trusted identity service. When Core sends `permissions`, they replace those of the role. See [Browser sign-in](docs/self-hosting.md#browser-sign-in).
 - Standards use immutable scope and product per history. Create another standard to target a different scope. Editing appends a draft. Publication and rollback append new heads. Archive retires a standard while preserving audit history. The editor supports nested conditions, JSON scalar or array operands, and optional examples. Regex patterns have bounded length and complexity. The default telemetry freshness window is five minutes. Exceptions expire on the server clock. Remediation remains queued until the adapter reports fresh compliance.
 
 ## Worker configuration
@@ -51,10 +51,14 @@ Set the following variables in the deployment environment. Keep bearer secrets i
 | --- | --- |
 | `STORAGE_BACKEND` | Tenant database: `hyperdrive`, `d1`, or `cloudflare` for existing Durable Object storage. Use setup to change it. |
 | `HYPERDRIVE`, `DB` | Hyperdrive or D1 binding for the selected database. |
-| `SSO_CLIENT_ID` | Registered Blasto Core OIDC client ID. Set it to enable bearer verification. |
-| `SSO_ISSUER_URL` | Exact HTTPS issuer, default `https://auth.blasto.dev`. Configure an override only alongside the client ID. |
+| `CORE_SSO_URL` | Public HTTPS origin of Blasto Core, which is also its token issuer. `SSO_ISSUER_URL` is used if this is absent. |
+| `CORE_SSO_CLIENT_ID` | Client ID registered in Core for the `command_center` app. Falls back to `SSO_CLIENT_ID`, then `command-center`. |
+| `CORE_SSO_CLIENT_SECRET` | Client secret from Core. Together with the URL it enables browser sign-in. It also signs the session cookie, so rotating it signs browsers out. |
+| `SSO_CLIENT_ID` | Client ID accepted for bearer tokens, in addition to `CORE_SSO_CLIENT_ID`. |
+| `SSO_ISSUER_URL` | Exact HTTPS issuer when `CORE_SSO_URL` is absent, default `https://auth.blasto.dev`. Configure an override only alongside the client ID. |
+| `LICENSE_TENANT_ID` | Optional tenant in the signed license, for a single-tenant installation. Without it, the tenant of each session must match the license. |
 | `ASTRA_MODEL_ID` | Required model pin, `astra-6.3-ultra`. |
-| `CORE` | Optional service binding to the Core installation that authenticates the same session cookie or bearer at the application origin. Enable the commented service block in wrangler.toml with the deployed service name. |
+| `CORE` | Optional service binding to Core. With `CORE_SSO_URL` set, token, introspection, revocation and key requests use it instead of HTTPS. It also enables Trust & Guardrails. Enable the commented service block in wrangler.toml with the deployed service name. |
 | `ASTRA_URL`, `ADAPTERS_URL` | HTTPS base URLs when the corresponding binding is absent. The Worker appends `/turn` or `/dispatch` and rejects redirects. |
 | `ASTRA_TOKEN`, `ADAPTERS_TOKEN` | Optional, separate bearer secrets for the respective HTTPS calls. Service bindings take precedence and receive no HTTP secret. |
 
@@ -62,7 +66,7 @@ Set the following variables in the deployment environment. Keep bearer secrets i
 
 The Worker reads public `GET /api/capabilities` through CORE without credentials. The authenticated Command Center capabilities response exposes an optional `trust_guardrails` block for the caller. Each control requires its v1 flag and the fixed `/api/trust` base. An unbound or older Core keeps the existing interface. A discovery outage hides these controls and blocks guarded remediation until discovery succeeds.
 
-Use a Core session or bearer with `fleet:manage` and complete Core MFA. Configure IDENTITY and Core to resolve the same principal and tenant. The binding receives the original credential, origin and verified surface for Trust calls. There is no shared management credential or user selection header. Fleet records lack the store, team and product dimensions needed for filtering, so only unrestricted owners and administrators can manage them. Core checks installation ownership for global stops. Only owners can issue task leases.
+Use a Core session or bearer with `fleet:manage` and complete Core MFA. Core must resolve the caller's own credential to the same principal and tenant. The `/api` routes of Core do not currently accept the `cc_session` cookie or the tokens it issues to apps, so it refuses Trust calls from those sessions. Leave CORE unbound until Core accepts them if you need remediation in the browser. The binding receives the original credential, origin and verified surface for Trust calls. There is no shared management credential or user selection header. Fleet records lack the store, team and product dimensions needed for filtering, so only unrestricted owners and administrators can manage them. Core checks installation ownership for global stops. Only owners can issue task leases.
 
 Core owns approvals, UTC spending and usage windows, immutable audit and undo, execution leases, stops and breaker alerts. The web drawer polls open views. Core v1 has no lease listing operation. The drawer verifies leases issued in the current tab, keeps secrets in memory and supports revocation by ID. Existing Command Center resource history and undo remain available separately.
 
@@ -70,28 +74,38 @@ Users with remediation access can simulate an authorized target. The control pla
 
 ### Blasto Core sessions
 
+Open-source [core-safety](https://github.com/blastoinc/core-safety) is always on in front of every Blasto Core deployment. It runs in enforce mode, blocks serious public safety harms and fails closed on content requests. Clients should show the reason returned with `safety_blocked` and display the supportive S4 `safe_response` with its crisis resources when present.
+
 Send the ID or access token as `Authorization: Bearer <JWT>`. The Worker reads `/.well-known/openid-configuration` beneath the issuer and requires its issuer and `jwks_uri` to match that issuer and its `/.well-known/jwks.json`. The JWT must identify a signing key by `kid` and use RS256 (at least 2048 bits) or ES256 (P-256).
 
 - Set `iss` to the exact issuer. Include the client ID in `aud`. For multiple audiences, include `azp`. Whenever present, `azp` must equal the client ID. Send `iat`, `exp` and optional `nbf` as Unix seconds. Clock tolerance is 30 seconds.
 - Core must issue trusted top-level `tenant_id`, `sub` (user ID), built-in `role` and a `manifest` object for the same tenant. Include `store_ids`, `team_ids` and `product_scopes` as applicable. Reserve `adapter: true` for trusted telemetry services. Provision these claims from server records and prevent users from editing them.
 - Only the verified tenant selects the Durable Object. The subject owns undo and private conversations and handoffs, and supplies the audit actor. Audit readers still see authorized resource history.
-- A failed Core bearer check returns 401 without retrying IDENTITY. For cookie requests or when both SSO settings are absent, the Worker can use IDENTITY if bound. Without an authentication path it returns 401. Keep IDENTITY for the browser's cookie session and EventSource stream.
+- A failed Core bearer check returns 401 without another attempt. With browser sign-in configured, cookies are checked only with Core. Otherwise an existing deployment can keep a custom IDENTITY binding (IDENTITY_URL on Node) that authenticates `GET /session`. Without an authentication path the Worker returns 401.
 
 ### Surface-bound sessions
 
 Every session must be bound to exactly one surface. There is no default surface. The Worker rejects unbound sessions with HTTP 403 and `{"error":"surface_required"}` on all API routes, including reads, writes and `GET /api/sync/stream`. It rejects unknown or conflicting values and ignores `X-Surface`.
 
-At sign-in or session exchange, Blasto Core (`auth.blasto.dev`) signs the top-level `surface` or `cc_surface` claim, or IDENTITY returns a top-level `surface`. The Worker does not mint or exchange sessions.
+At sign-in or session exchange, Blasto Core signs the top-level `surface` or `cc_surface` claim and returns `surface` from introspection. A custom IDENTITY service must return a top-level `surface`. The Worker does not mint or exchange sessions.
 
-- The browser uses `web`. IDENTITY must return top-level `surface: 'web'` for browser cookies.
+- The browser uses `web`.
 - The desktop app uses `desktop`.
 - Command Center Mobile uses `mobile`. When CarPlay connects, the app must obtain a dedicated `carplay` session from the issuer. The issuer must enforce driving state and prevent reuse of less restrictive sessions while connected. When CarPlay disconnects, the app must obtain a new `mobile` session.
+
+### Browser sign-in
+
+Blasto Core is the only account store. `GET /api/auth/sso/login` starts an authorization code flow with PKCE and the callback sets the HttpOnly `cc_session` cookie. It holds the Core session ID, its expiry and an HMAC. The Worker checks the session and the current `command_center` role with Core `/introspect` and keeps the answer in memory for up to 15 seconds. If Core is unavailable, browser sessions are refused.
+
+Sign-out revokes the Core session and then opens Core `/logout`, which signs the user out of every app. Core also reports ended sessions to `/api/auth/sso/backchannel-logout`. Existing clients can still post a username or email and password to `/api/auth/login`, which passes them to Core. See [Self-hosting](docs/self-hosting.md#browser-sign-in) for setup.
+
+Core can allow or deny individual `command_center` permissions. The Worker reports these in `/api/auth/session` but authorizes resources by role and scope. To restrict someone, change their role in Core.
 
 ## Integration contracts
 
 Both authentication paths require a verified manifest with tenant_id, increasing revision, products, standards, bots (IDs or categories), package_tier, monthly_allowance, policy, rpm and tpm. Only provisioned pack_turns count for usage_pack. A provisioning webhook can refresh through /api/entitlements/sync with an account service identity.
 
-1. IDENTITY receives the request cookie or authorization header at /session. It must authenticate the user, verify the billing manifest signature and return identity, manifest, surface, optional custom role map and the trusted adapter flag.
+1. An optional custom IDENTITY service receives the request cookie or authorization header at /session. It must authenticate the user, verify the billing manifest signature and return identity, manifest, surface, optional custom role map and the trusted adapter flag.
 2. ASTRA receives /turn with the pinned model_id, stable prefix, scoped context, prompt, locale and max_output_tokens. It returns the same model_id, text, input_tokens, cached_tokens, output_tokens and optionally one proposed tool with kind, action, id and input. Only the control plane can authorize and execute it. Use HTTP 429 for capacity. Monthly billing uses successful turns. The usage pack policy depends on the provisioning service buying and crediting packs. No automatic charge is issued here.
 3. ADAPTERS receives /dispatch with the outbox entry and corresponding audit record. Deduplicate on entry.id and acknowledge only after durable receipt. Report telemetry at /api/bots/telemetry and /api/standards/:id/evaluate with an authenticated adapter session. Evaluation takes target_id, observed_at, reachable and data. A scoped target ID must belong to the standard. The adapters own downstream execution, product-specific validation and telemetry cadence.
 

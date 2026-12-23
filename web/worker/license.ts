@@ -3,6 +3,7 @@ import type {StorageContext} from './index'
 
 export type LicenseEnv={
   BLASTO_LICENSE_KEY?:string
+  LICENSE_TENANT_ID?:string
   ADMIN_PUBLIC_URL?:string
   LICENSE_ED25519_PUBLIC_KEY?:string
   LICENSE_OFFLINE_GRACE_HOURS?:string
@@ -64,20 +65,22 @@ export async function check(env:LicenseEnv,cache:LicenseCache,tenant:string,forc
     status:402,headers:{'Cache-Control':'no-store'}})
   const cached=cache.get()
   const license_key=env.BLASTO_LICENSE_KEY
+  // A single-tenant installation can hold a license for a tenant that its sessions do not name.
+  const licenseTenant=env.LICENSE_TENANT_ID?.trim()||tenant
   if(!license_key) return deny()
   const fingerprint=btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest('SHA-256',utf8.encode(license_key)))))
   let previous:Awaited<ReturnType<typeof verify>>|undefined
   try{
     if(cached&&Number(env.LICENSE_OFFLINE_GRACE_HOURS??72)>0){
       const entry=JSON.parse(cached)
-      if(entry.fingerprint===fingerprint) previous=await verify(env,tenant,entry.signed)
+      if(entry.fingerprint===fingerprint) previous=await verify(env,licenseTenant,entry.signed)
       if(!force&&previous?.(Date.now())==='active'&&Date.now()-entry.checkedAt<60000) return
     }
   }catch{}
   let response
   try{
     response=await fetch(admin.origin+'/api/v1/licenses/checkin',{method:'POST',redirect:'error',
-      headers:{'Content-Type':'application/json'},body:JSON.stringify({license_key,tenant_id:tenant||undefined}),
+      headers:{'Content-Type':'application/json'},body:JSON.stringify({license_key,tenant_id:licenseTenant||undefined}),
       signal:AbortSignal.timeout(5000)})
   }catch{}
   if(!response||response.status>=500)
@@ -86,7 +89,7 @@ export async function check(env:LicenseEnv,cache:LicenseCache,tenant:string,forc
   try{
     if(response.status!==200&&response.status!==402) throw Error()
     const {signed}=await response.json() as {signed:string}
-    const evaluate=await verify(env,tenant,signed)
+    const evaluate=await verify(env,licenseTenant,signed)
     const checkedAt=Date.now()
     const state=evaluate(checkedAt)
     if(response.status===200&&state!=='suspended_unpaid') grant=JSON.stringify({signed,fingerprint,checkedAt})

@@ -7,6 +7,7 @@ import helpEn from '../docs/en.md?raw'
 import helpEs from '../docs/es.md?raw'
 import {preferredLanguage} from './locale'
 import {Guardrails,discoverTrust,type Flags,type Screen} from './trust'
+import {SignIn,type Auth} from './signin'
 import './panels.js'
 import './styles.css'
 
@@ -36,13 +37,14 @@ async function request(method:string,path:string,body?:unknown){
       root.render(<Billing url={lock.renewUrl} lang={language()}/>)
     throw lock
   }
-  if(!result.ok) throw await result.json().catch(()=>({}))
+  if(!result.ok) throw Object.assign(await result.json().catch(()=>({})),{status:result.status})
   if(result.headers.get('content-type')?.startsWith('text/csv')) return result.blob()
   return result.json()
 }
 function App(){
   const [home,setHome]=useState<Home|null>(null)
   const [failed,setFailed]=useState(false)
+  const [auth,setAuth]=useState<Auth|null>(null)
   const [prompt,setPrompt]=useState('')
   const [screen,setScreen]=useState<Screen|null>(null)
   const current=useRef<Home|null>(null)
@@ -55,6 +57,11 @@ function App(){
     if(screen) panels.current?.close()
     setScreen(screen)
   }
+  function clear(){
+    if(current.current){panels.current?.close();setScreen(null)}
+    current.current=null
+    setHome(null)
+  }
   async function refresh(){
     const id=++sequence.current
     try{
@@ -66,34 +73,57 @@ function App(){
         setScreen(null)
       } else h.trust=current.current?.trust
       current.current=h
-      setHome(h);setFailed(false)
+      setHome(h);setFailed(false);setAuth(null)
       void request('GET','/capabilities').then(discoverTrust).catch(()=>undefined).then(trust=>{
         if(id!==sequence.current||JSON.stringify(trust)===JSON.stringify(h.trust))return
         setScreen(null)
         current.current={...h,trust}
         setHome(current.current)
       })
-    }catch{
-      if(id===sequence.current){panels.current?.close();setScreen(null);current.current=null;setHome(null);setFailed(true)}
+    }catch(e){
+      if(id!==sequence.current)return
+      clear()
+      const me=(e as {status?:number}|undefined)?.status===401?
+        await request('GET','/auth/session').catch(()=>null) as Auth|null:null
+      if(id!==sequence.current)return
+      const signedOut=me?.authenticated===false&&me.sso_enabled
+      setAuth(signedOut?me:null)
+      setFailed(!signedOut)
     }
+  }
+  async function signOut(){
+    let logout:{logout_url:string}
+    try{logout=await request('POST','/auth/logout',{})}catch{setFailed(true);return}
+    sequence.current++
+    clear()
+    // Core ends its own session and every other app's, then returns here.
+    location.assign(logout.logout_url)
   }
   useEffect(()=>{
     document.documentElement.lang=lang
     panels.current=factory(drawer.current!,request,refresh,()=>current.current,t,open)
     void refresh()
+    const timer=setInterval(refresh,30000)
+    return ()=>clearInterval(timer)
+  },[])
+  const signedIn=home!==null
+  useEffect(()=>{
+    // A stream that receives 401 never reconnects, so open one per signed-in period.
+    if(!signedIn)return
     const stream=new EventSource('/api/sync/stream')
     stream.onmessage=refresh
-    const timer=setInterval(refresh,30000)
-    return ()=>{stream.close();clearInterval(timer)}
-  },[])
+    return ()=>stream.close()
+  },[signedIn])
   const count=(status:string)=>home?.bots.filter(b=>b.status===status).length
   return <><main>
     <header><strong>Command Center Web</strong>
       {home&&<small>{[t(home.me.role),...home.me.store_ids,...home.me.team_ids].join(' · ')}</small>}
       <button type="button" onClick={()=>panels.current?.help(lang==='es'?helpEs:helpEn)}>{t('help')}</button>
       <button onClick={()=>{localStorage.setItem('language',lang==='es'?'en':'es');location.reload()}}>
-        {lang==='es'?'English':'Español'}</button></header>
+        {lang==='es'?'English':'Español'}</button>
+      {home&&<button type="button" onClick={signOut}>{t('signOut')}</button>}</header>
     {failed&&<button onClick={refresh}>{t('invalid')} · {t('retry')}</button>}
+    {auth&&!home&&<SignIn auth={auth} t={t}/>}
     {home&&<>
       {home.modules.chief&&<form onSubmit={e=>{
         e.preventDefault()

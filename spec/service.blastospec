@@ -16,7 +16,7 @@
     "node":{"mysql":{"url":"DATABASE_URL"},"sqlite":{"path":"SQLITE_PATH"},"postgres":{"url":"DATABASE_URL"}},
     "existing":{"cloudflare":"Durable Object storage. Supported for current installations and not offered by setup."}
   },
-  "licensing": {"algorithm":"Ed25519","offlineGraceHours":72,"suspended":"suspended_unpaid","httpStatus":402,"contract":"contracts/api-v1.json#/$defs/LicenseSuspended"},
+  "licensing": {"algorithm":"Ed25519","tenant":{"env":"LICENSE_TENANT_ID","default":"session tenant_id"},"offlineGraceHours":72,"suspended":"suspended_unpaid","httpStatus":402,"contract":"contracts/api-v1.json#/$defs/LicenseSuspended"},
   "version": 5,
   "id": "command-center",
   "repository": "blastoinc/command-center",
@@ -34,7 +34,15 @@
     "web": {"name":"Command Center Web","platforms":["Browser"],"runtime":"Cloudflare Workers"}
   },
   "ai": {"model_id":"astra-6.3-ultra","env":"ASTRA_MODEL_ID","fallback":false,"gateway":"/api/chief-of-staff/turn"},
+  "authentication": {
+    "provider":"blastoinc/core/spec/sso-broker.blasto.json","protocol":"oidc","pkce":"S256","app":"command_center",
+    "env":{"url":"CORE_SSO_URL","client_id":"CORE_SSO_CLIENT_ID","client_secret":"CORE_SSO_CLIENT_SECRET"},
+    "aliases":{"url":"SSO_ISSUER_URL","client_id":"SSO_CLIENT_ID"},"default_client_id":"command-center",
+    "binding":"CORE","cookie":"cc_session","introspection_cache_seconds":15
+  },
   "routes": [
+    "GET /api/auth/session","POST /api/auth/login","POST /api/auth/logout",
+    "GET /api/auth/sso/login","GET /api/auth/sso/callback","POST /api/auth/sso/backchannel-logout",
     "GET /api/health","GET /api/capabilities","GET /api/home","GET /api/entitlements",
     "POST /api/entitlements/sync","POST /api/entitlements/dismiss","GET /api/bots",
     "POST /api/bots/telemetry","POST /api/bots/:botId/action","GET /api/standards",
@@ -54,6 +62,13 @@
   "rbac": {
     "roles":["owner","admin","store_manager","team_lead","operator","viewer"],
     "customRoles":true,"dimensions":["tenant_id","store_ids","team_ids","product_scopes"],
+    "core_permissions": {
+      "claim":"permissions","precedence":"Replaces the role permissions when present. Also accepts any name in permissions. Refuses a session without a known name.",
+      "command_center:read":["bots:read","standards:read","attention:read","chief_of_staff:tier0","entitlements:read"],
+      "command_center:operate":["attention:act","bots:direct","bots:pause","chief_of_staff:tier1"],
+      "command_center:manage":["bots:approve","chief_of_staff:tier2","audit:read","standards:author","standards:remediate","standards:exception","standards:publish","standards:rollback"],
+      "command_center:admin":["rbac:manage"]
+    },
     "permissions":["bots:read","bots:direct","bots:approve","bots:pause","standards:read","standards:author","standards:publish","standards:rollback","standards:remediate","standards:exception","attention:read","attention:act","chief_of_staff:tier0","chief_of_staff:tier1","chief_of_staff:tier2","audit:read","rbac:manage","entitlements:read"]
   },
   "standards": {
