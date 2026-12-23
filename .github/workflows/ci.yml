@@ -35,7 +35,7 @@ jobs:
       - run: npm install --no-audit --no-fund
       - run: npm run typecheck
       - run: npm run build
-      - name: Bundle the identity Worker and the Worker for each database that setup offers
+      - name: Bundle the Worker for each database that setup offers
         run: |
           bundle() { npx wrangler deploy --dry-run --outdir "$RUNNER_TEMP/bundles/$1"; }
           bundle cloudflare
@@ -44,25 +44,12 @@ jobs:
           node ../scripts/setup.mjs --runtime cloudflare --database hyperdrive --id 00000000000000000000000000000000
           bundle hyperdrive
           git diff wrangler.toml
-          npx wrangler deploy --dry-run --minify --config ../identity/wrangler.toml --outdir "$RUNNER_TEMP/bundles/identity"
-          for name in cloudflare d1 identity; do
+          for name in cloudflare d1; do
             test -s "$RUNNER_TEMP/bundles/$name/index.js"
             if grep -nE "(from|import|require\()[[:space:]]*[\"']node:" "$RUNNER_TEMP/bundles/$name/index.js"; then exit 1; fi
           done
       - name: Verify compiled-only distribution
         run: node ../scripts/verify-compiled.mjs "$RUNNER_TEMP"/bundles/*
-      - name: Stage the D1 bundle, identity bundle and web assets
-        run: |
-          stage="$RUNNER_TEMP/command-center-d1-bundle"
-          mkdir -p "$stage/identity"
-          cp "$RUNNER_TEMP/bundles/d1/index.js" "$stage/index.js"
-          cp "$RUNNER_TEMP/bundles/identity/index.js" "$stage/identity/index.js"
-          cp -R dist "$stage/dist"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: command-center-d1-bundle
-          path: ${{ runner.temp }}/command-center-d1-bundle
-          if-no-files-found: error
       - run: npm test
         env:
           WORKER_BUNDLES: ${{ runner.temp }}/bundles

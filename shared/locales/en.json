@@ -257,21 +257,5 @@
   "trust_cap_exceeded": "This action exceeds a limit or lacks a required usage bound.",
   "signIn": "Sign in",
   "signOut": "Sign out",
-  "ownerSetup": "Create the owner account",
-  "ownerSetupHint": "This installation has no owner yet. The owner manages access and settings.",
-  "createOwner": "Create account",
-  "username": "Username",
-  "email": "Email",
-  "usernameOrEmail": "Username or email",
-  "password": "Password",
-  "passwordHint": "Use at least 8 characters.",
-  "inviteCode": "Invite code",
-  "auth_invalid_credentials": "The account or password is incorrect.",
-  "auth_invalid_password": "Use a password with 8 to 1024 characters.",
-  "auth_invalid_request": "Check the username and email.",
-  "auth_owner_exists": "An owner already exists. Sign in instead.",
-  "auth_invite_required": "Enter an invite code.",
-  "auth_invite_rejected": "This invite code is invalid or has already been used.",
-  "auth_invite_unavailable": "The invite could not be verified. Try again later.",
-  "auth_unavailable": "Sign-in is unavailable. Try again later."
+  "signInCore": "Sign in with Blasto Core"
 }

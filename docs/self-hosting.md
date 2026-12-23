@@ -8,25 +8,44 @@ The [stack installer](https://github.com/blastoinc/stack-installer) is intended 
 
 Confirm that Blasto Admin supports the check-in protocol below and obtain the base64url-encoded SPKI DER Ed25519 public key through a trusted channel. This repository contains the client side only. An incompatible endpoint or missing key will lock tenant access. Back up storage before deploying. Configure the same key and Admin origin on existing Workers. Durable Objects retain their existing snapshot and audit tables.
 
-Copy [.env.example](../.env.example) to a private .env file. Set BLASTO_LICENSE_KEY (the secret issued by Admin), LICENSE_ED25519_PUBLIC_KEY and IDENTITY_URL. The latter is an HTTPS origin serving GET /session using the browser cookie or Authorization header. Provide sign-in through your identity service. The API forwards successful session cookies and does not issue identities. For Core bearer clients configure SSO_CLIENT_ID and optionally SSO_ISSUER_URL. See the [authentication and model settings](../README.md) for required claims, surface binding, ASTRA_URL and ADAPTERS_URL.
+Copy [.env.example](../.env.example) to a private .env file. Set BLASTO_LICENSE_KEY (the secret issued by Admin), LICENSE_ED25519_PUBLIC_KEY, CORE_SSO_URL and CORE_SSO_CLIENT_SECRET, as described in [Browser sign-in](#browser-sign-in). For bearer clients with their own client ID, also set SSO_CLIENT_ID. An existing deployment without Core sign-in can keep IDENTITY_URL, an HTTPS origin serving GET /session using the browser cookie or Authorization header. See the [authentication and model settings](../README.md) for required claims, surface binding, ASTRA_URL and ADAPTERS_URL.
 
-## Browser sign-in on Workers
+## Browser sign-in
 
-The identity Worker in identity/ is the service that web/wrangler.toml binds as IDENTITY. Deploy it before the web Worker. From the web directory in CI:
+People sign in with their Blasto Core account. Command Center stores no passwords or accounts.
 
-```sh
-npx wrangler deploy --config ../identity/wrangler.toml
-```
+1. As a Core owner or administrator, register the app with `POST /api/admin/sso/clients`. Core returns `client_secret` once.
 
-Wrangler bundles and minifies this Worker without source maps. The `command-center-d1-bundle` CI artifact includes the same build as identity/index.js. To deploy that file without rebuilding it, pass its path to `wrangler deploy` with `--no-bundle` and the same `--config`.
+   ```json
+   {
+     "client_id": "command-center",
+     "app": "command_center",
+     "name": "Command Center Web",
+     "redirect_uris": ["https://command.example.com/api/auth/sso/callback"],
+     "post_logout_redirect_uris": ["https://command.example.com/"],
+     "backchannel_logout_uri": "https://command.example.com/api/auth/sso/backchannel-logout"
+   }
+   ```
 
-1. Set LICENSE_TENANT_ID to the tenant in the signed license. The default is `default`. A different value results in HTTP 402.
-2. Set BLASTO_INVITE_SERVICE_SECRET as a Worker secret to require an invite. **Without it, the first visitor to reach the site can create the owner account.** Set it, or restrict access to the site, before you publish the domain.
-3. Open the site and create the owner. Setup closes permanently after that. There is no password reset.
+2. Set CORE_SSO_URL to the public HTTPS origin of Core. Set CORE_SSO_CLIENT_SECRET as a Worker secret, or in the private .env file on Node. Set CORE_SSO_CLIENT_ID if the ID is not `command-center`.
+3. In Core, give each person a `command_center` role. Core owners already have access. Set `tenant_id` in the scopes of `apps.command_center` to the tenant in the signed license. Core sends `default` without it, and a tenant that differs from the license results in HTTP 402. For a single-tenant installation you can set LICENSE_TENANT_ID to the licensed tenant instead.
+4. List `store_ids` or `team_ids` for managers, operators and viewers. A manager needs at least one store. Command Center refuses `*`, so these people cannot sign in without a list. Owners and administrators need none.
+5. If both Workers run in the same Cloudflare account, bind Core as CORE in web/wrangler.toml to keep these requests off the public network. Read [Trust & Guardrails](../README.md#trust--guardrails) first, because the binding also enables those controls.
 
-The Worker has no public route. It stores the owner, a salted PBKDF2 password hash and hashed session tokens in its own Durable Object. Sessions last 24 hours.
+Allow and deny lists in Core apply to each person and take precedence over the role, including for owners and administrators:
 
-On Node or Docker, the server forwards GET /session and /api/auth/* to IDENTITY_URL. An identity service without the /api/auth routes must provide its own sign-in page.
+| Core permission | Allows in Command Center |
+| --- | --- |
+| `command_center:read` | View bots, standards, attention items and entitlements, and ask for tier 0 work |
+| `command_center:operate` | Act on attention items, direct and pause bots, and ask for tier 1 work |
+| `command_center:manage` | Approve bots, manage standards, read the audit history and ask for tier 2 work |
+| `command_center:admin` | Manage access and entitlements (`rbac:manage`) |
+
+No permission includes another. You can also allow a single name from the [role matrix](../shared/rbac.js), such as `audit:read`. To deny one, deny the `command_center:` permission that contains it and allow the others by name. A person with no permission left cannot sign in.
+
+An ended session, changed role or changed permission takes effect in the browser within 15 seconds. Core access tokens held by native clients last up to five minutes.
+
+If you deployed the earlier identity Worker, delete it after you switch and remove its IDENTITY binding. Its owner account is not moved to Core.
 
 ## Choose a database
 
@@ -77,7 +96,7 @@ An installer should ask the end user only for the database choice and, when need
 
 1. Create the database resource. For Hyperdrive, disable caching.
 2. Run `scripts/setup.mjs` with `--runtime`, `--database` and, on Workers, `--id`. Setup never accepts a connection string or another secret.
-3. Set the license key, the trusted Admin public key and the identity settings described in [Before rollout](#before-rollout). On Workers, store secrets in the Worker secret store. On Node, keep them in a private .env file. On Node with MySQL or PostgreSQL, also set DATABASE_URL.
+3. Set the license key, the trusted Admin public key and the Core settings described in [Browser sign-in](#browser-sign-in). On Workers, store secrets in the Worker secret store. On Node, keep them in a private .env file. On Node with MySQL or PostgreSQL, also set DATABASE_URL.
 4. Keep secrets out of command output and logs.
 5. For an existing installation, keep the current STORAGE_BACKEND unless the user asks to change it. Follow [Change the database of an existing installation](#change-the-database-of-an-existing-installation).
 
@@ -86,7 +105,7 @@ An installer should ask the end user only for the database choice and, when need
 * For a private Docker Hub image, authenticate to the registry, set COMMAND_CENTER_IMAGE to the approved image tag or digest, then use `docker compose pull` and `docker compose up -d --no-build`. To build from a checkout in CI, use `docker compose up -d --build --pull never` with the base image available. The service publishes port 8080 on loopback. Preserve the named /data volume. Never distribute the build stage. Minification and disabled source maps reduce exposure, but executable JavaScript remains inspectable.
 * For native deployment, use Node 22.13 or newer in the 22 series. In CI, use the web dependencies and the Vite and esbuild commands in the Dockerfile. Deploy server.mjs and dist together. Run `node --env-file=.env server.mjs` from their directory as an unprivileged user. Set SQLITE_PATH and OBJECT_PATH to writable directories. Postgres also needs psql on PATH.
 * On a VPS, AWS or Kubernetes, terminate TLS at a trusted reverse proxy, preserve the public Host header, disable buffering for SSE, and restrict direct access to the HTTP listener. Set HOST to the internal bind address. Use GET /healthz for process liveness. It does not test licensing. Allow at least 75 seconds for SIGTERM shutdown.
-* For local HTTP, set BLASTO_LOCAL_MODE=true and use localhost, a .localhost subdomain, 127.0.0.1 or [::1]. Keep the listener private. Only loopback HTTP may omit Secure on forwarded cookies. Cross-origin browser access requires both origins to be loopback. Local mode retains identity, surface, authorization and billing checks. Identity must supply cookies compatible with HTTP. Secure cookie prefixes still require HTTPS.
+* For local HTTP, set BLASTO_LOCAL_MODE=true and use localhost, a .localhost subdomain, 127.0.0.1 or [::1]. Keep the listener private. Only loopback HTTP may omit Secure on forwarded cookies. Cross-origin browser access requires both origins to be loopback. Local mode retains identity, surface, authorization and billing checks. CORE_SSO_URL must still use HTTPS. A custom identity service must supply cookies compatible with HTTP. Secure cookie prefixes still require HTTPS.
 * On Cloudflare use the Worker entry and TENANTS binding in web/wrangler.toml. A Durable Object coordinates each tenant for every STORAGE_BACKEND, so keep the TENANTS binding and its migration. R2 and send_email wrappers in worker/adapters/bindings.ts accept a bucket and a sender binding with the platform EmailMessage constructor. No current v1 operation stores blobs or sends email.
 
 ## Storage and mail
@@ -110,9 +129,9 @@ Run **one native process per database**, including on Kubernetes with one replic
 
 ## Admin protocol and recovery
 
-Command Center posts license_key and tenant_id as JSON to /api/v1/licenses/checkin at ADMIN_PUBLIC_URL (default https://admin.blasto.dev). The signed field contains a base64url JSON payload and a base64url Ed25519 signature separated by a dot. The signature covers the UTF-8 bytes of the encoded payload.
+Command Center posts license_key and tenant_id (LICENSE_TENANT_ID or, if empty, the tenant of the session) as JSON to /api/v1/licenses/checkin at ADMIN_PUBLIC_URL (default https://admin.blasto.dev). The signed field contains a base64url JSON payload and a base64url Ed25519 signature separated by a dot. The signature covers the UTF-8 bytes of the encoded payload.
 
-The signed tenant must match and entitlements.products must include command-center or *. Access requires active access, active or grace state, and an issuedAt no later than now. The ISO timestamp expires_at limits access unless null. Synchronize clocks.
+The signed tenant must match the posted tenant_id and entitlements.products must include command-center or *. Access requires active access, active or grace state, and an issuedAt no later than now. The ISO timestamp expires_at limits access unless null. Synchronize clocks.
 
 Reads refresh after one minute or at nextCheckInAt, whichever comes first. Writes, provisioning and queued execution check in before proceeding. During network failures or HTTP 5xx, a verified grant remains usable until expiry or the end of offlineGraceHours after nextCheckInAt, whichever comes first. LICENSE_OFFLINE_GRACE_HOURS caps grace locally (default 72). Zero requires online verification. A signed HTTP 402 suspension, other client errors and invalid responses clear cached access. There is no initial offline activation.
 

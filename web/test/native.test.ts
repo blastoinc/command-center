@@ -10,7 +10,7 @@ import {nativeState} from '../worker/adapters/state'
 import {disk,s3} from '../worker/adapters/objects'
 import {smtp} from '../worker/adapters/smtp'
 import {cookie,local} from '../worker/local'
-import {verify} from '../worker/license'
+import {check,verify} from '../worker/license'
 import {rule,signed,licenseKey as key,testLicense} from './core-fixture'
 
 afterEach(()=>{vi.unstubAllGlobals();vi.useRealTimers()})
@@ -86,6 +86,28 @@ it('rejects tampered, unentitled or cross-tenant grants',async()=>{
   }
   const wildcard=await verify(env,'a',signed({entitlements:{products:['*']},state:'grace'}).signed)
   expect(wildcard(Date.now())).toBe('active')
+})
+it('licenses LICENSE_TENANT_ID instead of the identity tenant when it is set',async()=>{
+  const checkin=vi.fn(async(_url:string,_init:RequestInit)=>Response.json(signed({tenant_id:'licensed'})))
+  vi.stubGlobal('fetch',checkin)
+  const attempt=async(LICENSE_TENANT_ID?:string)=>{
+    let saved:string|undefined
+    const env={BLASTO_LICENSE_KEY:testLicense,LICENSE_ED25519_PUBLIC_KEY:key,LICENSE_TENANT_ID}
+    const cache={get:()=>saved,set:(value?:string)=>{saved=value}}
+    const denied=await check(env,cache,'default',true)
+    expect(JSON.parse(String(checkin.mock.lastCall![1].body)).tenant_id).toBe(LICENSE_TENANT_ID?.trim()||'default')
+    if(!denied){
+      // The cached grant is verified against the same tenant.
+      const count=checkin.mock.calls.length
+      expect(await check(env,cache,'default')).toBeUndefined()
+      expect(checkin).toHaveBeenCalledTimes(count)
+    }
+    return denied?.status
+  }
+  expect(await attempt(' licensed ')).toBeUndefined()
+  expect(await attempt()).toBe(402)
+  expect(await attempt(' ')).toBe(402)
+  expect(await attempt('other')).toBe(402)
 })
 const [major,minor]=process.versions.node.split('.').map(Number)
 it.skipIf(major<22||(major===22&&minor<5))('locks local SQLite across restart and restores saved state on renewal',async()=>{

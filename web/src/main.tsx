@@ -84,27 +84,20 @@ function App(){
       if(id!==sequence.current)return
       clear()
       const me=(e as {status?:number}|undefined)?.status===401?
-        await request('GET','/auth/me').catch(()=>null) as Auth&{authenticated:boolean}|null:null
+        await request('GET','/auth/session').catch(()=>null) as Auth|null:null
       if(id!==sequence.current)return
-      const signedOut=me?.authenticated===false
+      const signedOut=me?.authenticated===false&&me.sso_enabled
       setAuth(signedOut?me:null)
       setFailed(!signedOut)
     }
   }
-  async function signIn(path:string,body:Record<string,string>){
-    try{await request('POST',path,body)}
-    catch(e){
-      if((e as {error?:string}|undefined)?.error==='owner_exists') await refresh()
-      throw e
-    }
-    await refresh()
-  }
   async function signOut(){
-    try{await request('POST','/auth/logout',{})}catch{setFailed(true);return}
+    let logout:{logout_url:string}
+    try{logout=await request('POST','/auth/logout',{})}catch{setFailed(true);return}
     sequence.current++
     clear()
-    setFailed(false)
-    setAuth({ownerNeeded:false,inviteRequired:false})
+    // Core ends its own session and every other app's, then returns here.
+    location.assign(logout.logout_url)
   }
   useEffect(()=>{
     document.documentElement.lang=lang
@@ -130,7 +123,7 @@ function App(){
         {lang==='es'?'English':'Español'}</button>
       {home&&<button type="button" onClick={signOut}>{t('signOut')}</button>}</header>
     {failed&&<button onClick={refresh}>{t('invalid')} · {t('retry')}</button>}
-    {auth&&!home&&<SignIn auth={auth} t={t} submit={signIn}/>}
+    {auth&&!home&&<SignIn auth={auth} t={t}/>}
     {home&&<>
       {home.modules.chief&&<form onSubmit={e=>{
         e.preventDefault()

@@ -51,23 +51,17 @@ assert.deepEqual(runtime.match(/^(COPY|ADD)\s.*$/gim)?.map(line=>line.trim().rep
 ],'The runtime stage must copy only dist and server.mjs');
 
 assert.match(read('web/vite.config.ts'),/\bsourcemap\s*:\s*false\b/,'Vite must set sourcemap: false');
-const workers=['web/wrangler.toml','identity/wrangler.toml'];
-for(const config of workers){
-  const wrangler=read(config).split(/^\s*\[/m)[0];
-  assert.match(wrangler,/^upload_source_maps\s*=\s*false\s*(#.*)?$/m,config+' must set upload_source_maps = false');
-  assert.match(wrangler,/^minify\s*=\s*true\s*(#.*)?$/m,config+' must set minify = true');
-  assert.doesNotMatch(wrangler,/^no_bundle\s*=\s*true\b/m,config+' must not set no_bundle, which uploads raw source');
-}
+const wrangler=read('web/wrangler.toml').split(/^\s*\[/m)[0];
+assert.match(wrangler,/^upload_source_maps\s*=\s*false\s*(#.*)?$/m,'Wrangler must set upload_source_maps = false');
+assert.match(wrangler,/^minify\s*=\s*true\s*(#.*)?$/m,'Wrangler must set minify = true');
+assert.doesNotMatch(wrangler,/^no_bundle\s*=\s*true\b/m,'Wrangler must not set no_bundle, which uploads raw source');
 
 verifyOutput('web/dist');
-for(const config of workers){
-  const output=mkdtempSync(join(tmpdir(),'command-center-worker-'));
-  try{
-    // Wrangler is installed in web/.
-    execFileSync('npx',['wrangler','deploy','--dry-run','--minify','--config',resolve(config),'--outdir',output],
-      {cwd:'web',stdio:'inherit',env:{...process.env,WRANGLER_SEND_METRICS:'false'}});
-    verifyOutput(output);
-  }finally{rmSync(output,{recursive:true,force:true});}
-}
+const output=mkdtempSync(join(tmpdir(),'command-center-worker-'));
+try{
+  execFileSync('npx',['wrangler','deploy','--dry-run','--minify','--outdir',output],
+    {cwd:'web',stdio:'inherit',env:{...process.env,WRANGLER_SEND_METRICS:'false'}});
+  verifyOutput(output);
+}finally{rmSync(output,{recursive:true,force:true});}
 extra.forEach(verifyOutput);
-console.log('Verified compiled-only output for the web and identity Workers, web frontend and Docker image definition.');
+console.log('Verified compiled-only output for the Worker, web frontend and Docker image definition.');

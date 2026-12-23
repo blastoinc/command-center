@@ -1,0 +1,317 @@
+import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest'
+import {createHash} from 'node:crypto'
+import {readFileSync} from 'node:fs'
+import {renderToStaticMarkup} from 'react-dom/server'
+import worker from '../worker'
+import {SignIn} from '../src/signin'
+import {admin,coreFixture} from './core-fixture'
+
+const core='https://core.example.test'
+const origin='https://example.test'
+const client='command-center'
+const event='http://schemas.openid.net/event/backchannel-logout'
+afterEach(()=>{vi.unstubAllGlobals();vi.useRealTimers()})
+
+// A Core that follows cloudflare/src/idp.ts in blastoinc/core.
+async function setup(){
+  const fixture=await coreFixture('RS256',core)
+  const {env,sign,manifest,now}=fixture
+  const secret=crypto.randomUUID(),password=crypto.randomUUID(),sid=crypto.randomUUID()
+  delete env.SSO_CLIENT_ID
+  Object.assign(env,{CORE_SSO_URL:core+'/',CORE_SSO_CLIENT_SECRET:secret})
+  const user={sub:'x',sid,username:'pat',email:'pat@example.test',tenant_id:'a',role:'owner',store_ids:[] as string[],
+    team_ids:[],product_scopes:['pulse'],permissions:['command_center:read'],surface:'web',manifest}
+  const state={live:true,allowed:true,down:false,nonce:'',challenge:'',code:crypto.randomUUID()}
+  const calls:{path:string,data:Record<string,string>}[]=[]
+  const answer=async(request:Request)=>{
+    const {pathname}=new URL(request.url)
+    if(request.method==='GET') return fixture.mockFetch(request)
+    const data=Object.fromEntries(new URLSearchParams(await request.text()))
+    calls.push({path:pathname,data})
+    if(state.down) return Response.json({},{status:503})
+    if(pathname==='/revoke'){
+      if(data.token===sid) state.live=false
+      return Response.json({ok:true})
+    }
+    if(data.client_id!==client||data.client_secret!==secret) return Response.json({error:'invalid_client'},{status:401})
+    if(pathname==='/introspect') return Response.json(state.live&&state.allowed&&data.token===sid&&data.app==='command_center'?
+      {active:true,...user,exp:now+86400}:{active:false})
+    if(pathname!=='/token') throw Error('Unexpected request')
+    const token=(extra:object)=>sign({...user,aud:client,azp:client,...extra})
+    if(data.grant_type==='password'){
+      if(data.password!==password||![user.username,user.email].includes(data.username))
+        return Response.json({error:'invalid_grant'},{status:400})
+      return state.allowed?Response.json({sid,access_token:await token({token_use:'access',surface:data.surface||'web'})}):
+        Response.json({error:'access_denied'},{status:403})
+    }
+    const challenge=createHash('sha256').update(data.code_verifier).digest('base64url')
+    if(data.code!==state.code||challenge!==state.challenge||data.redirect_uri!==origin+'/api/auth/sso/callback')
+      return Response.json({error:'invalid_grant'},{status:400})
+    return Response.json({id_token:await token({token_use:'id',nonce:state.nonce})})
+  }
+  const network=vi.fn(async(input:RequestInfo|URL,init?:RequestInit)=>{
+    const request=new Request(input,init)
+    return request.url.startsWith(core)?answer(request):admin(request)
+  })
+  vi.stubGlobal('fetch',network)
+  const send=(path:string,body?:unknown,headers:Record<string,string>={})=>
+    worker.fetch(new Request(origin+path,{method:body?'POST':'GET',headers:{'content-type':'application/json',...headers},
+      body:body?JSON.stringify(body):undefined}),env)
+  const start=async()=>{
+    const response=await send('/api/auth/sso/login')
+    const target=new URL(response.headers.get('location')!)
+    state.nonce=target.searchParams.get('nonce')!
+    state.challenge=target.searchParams.get('code_challenge')!
+    return {response,target,cookie:response.headers.get('set-cookie')!.split(';')[0]}
+  }
+  const finish=(started:Awaited<ReturnType<typeof start>>,query:Record<string,string>={},cookie=started.cookie)=>
+    send('/api/auth/sso/callback?'+new URLSearchParams({code:state.code,
+      state:started.target.searchParams.get('state')!,...query}),undefined,{cookie})
+  const signIn=async()=>cookieOf(await finish(await start()))
+  const backchannel=(token:string)=>worker.fetch(new Request(origin+'/api/auth/sso/backchannel-logout',{method:'POST',
+    body:new URLSearchParams({logout_token:token})}),env)
+  const logoutToken=(claims:object={},typ='logout+jwt')=>sign({aud:client,azp:client,sid,surface:undefined,
+    tenant_id:undefined,role:undefined,manifest:undefined,events:{[event]:{}},...claims},{typ})
+  return {env,sign,state,user,sid,secret,password,calls,network,answer,send,start,finish,signIn,backchannel,logoutToken}
+}
+const cookieOf=(response:Response)=>response.headers.getSetCookie().find(x=>/^cc_session=[^;]/.test(x))?.split(';')[0]??''
+const account={id:'x',username:'pat',email:'pat@example.test',role:'owner',permissions:['command_center:read']}
+let sso:Awaited<ReturnType<typeof setup>>
+beforeEach(async()=>{sso=await setup()})
+
+describe('browser sign-in through Core',()=>{
+  it('starts an authorization code flow with S256',async()=>{
+    const {response,target}=await sso.start()
+    expect(response.status).toBe(302)
+    expect(target.origin+target.pathname).toBe(core+'/authorize')
+    expect(Object.fromEntries(target.searchParams)).toMatchObject({response_type:'code',client_id:client,
+      redirect_uri:origin+'/api/auth/sso/callback',scope:'openid profile email',code_challenge_method:'S256'})
+    expect(target.searchParams.get('code_challenge')).toMatch(/^[\w-]{43}$/)
+    const cookie=response.headers.get('set-cookie')!
+    expect(cookie).toMatch(/^blasto_sso_state=.+; Path=\/api\/auth\/sso; HttpOnly; SameSite=Lax; Max-Age=600; Secure$/)
+    // The verifier must never leave the cookie.
+    expect(target.href).not.toContain(cookie.split(';')[0].split('.')[2])
+  })
+  it('exchanges the code, introspects the session and opens home',async()=>{
+    const {start,finish,send,calls,sid,secret}=sso
+    const response=await finish(await start())
+    expect(response.status).toBe(302)
+    expect(response.headers.get('location')).toBe('/')
+    const cookies=response.headers.getSetCookie()
+    expect(cookies).toHaveLength(2)
+    expect(cookies[0]).toMatch(/^blasto_sso_state=; .*Max-Age=0/)
+    expect(cookies[1]).toMatch(/^cc_session=[^;]+; Path=\/; HttpOnly; SameSite=Lax; Max-Age=\d+; Secure$/)
+    expect(calls.map(x=>x.path)).toEqual(['/token','/introspect'])
+    expect(calls[1].data).toEqual({token:sid,app:'command_center',client_id:client,client_secret:secret})
+    const cookie=cookieOf(response)
+    const home=await send('/api/home',undefined,{cookie})
+    expect(home.status).toBe(200)
+    expect(await home.json()).toMatchObject({me:{tenant_id:'a',user_id:'x',role:'owner'}})
+    expect(await (await send('/api/auth/session',undefined,{cookie})).json()).toEqual(
+      {authenticated:true,sso_enabled:true,sso_login_url:'/api/auth/sso/login',user:account})
+  })
+  it('rejects a wrong state, code, nonce or missing cookie without a session',async()=>{
+    const {start,finish,state}=sso
+    const attempt=async(query:Record<string,string>,error:string,cookie?:string)=>{
+      const response=await finish(await start(),query,cookie)
+      expect(response.status).toBe(400)
+      expect(await response.json()).toEqual({error})
+      expect(cookieOf(response)).toBe('')
+    }
+    await attempt({state:'other'},'invalid_state')
+    await attempt({},'invalid_state','')
+    await attempt({code:'other'},'sign_in_failed')
+    const started=await start()
+    state.nonce='other'
+    expect((await finish(started)).status).toBe(400)
+  })
+  it('returns 403 when Core denies Command Center',async()=>{
+    const {start,finish,state,user}=sso
+    const denied=async(query={})=>{
+      const response=await finish(await start(),query)
+      expect(response.status).toBe(403)
+      expect(await response.json()).toEqual({error:'access_denied'})
+      expect(cookieOf(response)).toBe('')
+    }
+    await denied({error:'access_denied'})
+    state.allowed=false
+    await denied()
+    state.allowed=true
+    // An owner whose permissions were all denied.
+    user.permissions=[]
+    await denied()
+    expect((await sso.send('/api/auth/login',{username:'pat',password:sso.password})).status).toBe(403)
+    // The refused password sign-in also revoked the session.
+    Object.assign(state,{live:true})
+    user.permissions=['command_center:read']
+    // Core sends "*" for a manager without a store list. Command Center needs explicit stores.
+    Object.assign(user,{role:'store_manager',store_ids:['*']})
+    await denied()
+  })
+  it('follows changed permissions within 15 seconds',async()=>{
+    vi.useFakeTimers({toFake:['Date']})
+    const {signIn,send,user}=sso
+    user.permissions=['command_center:read','command_center:admin']
+    const cookie=await signIn()
+    const sync=async()=>(await send('/api/entitlements/sync',{},{cookie})).status
+    expect(await sync()).toBe(200)
+    user.permissions=['command_center:read']
+    vi.setSystemTime(Date.now()+15001)
+    expect(await sync()).toBe(403)
+    expect(await (await send('/api/auth/session',undefined,{cookie})).json()).toMatchObject({user:{permissions:user.permissions}})
+    user.permissions=[]
+    vi.setSystemTime(Date.now()+15001)
+    expect((await send('/api/home',undefined,{cookie})).status).toBe(401)
+    expect(await (await send('/api/auth/session',undefined,{cookie})).json()).toMatchObject({authenticated:false,user:null})
+  })
+  it('rejects forged cookies before it asks Core',async()=>{
+    const {signIn,send,calls,sid}=sso
+    const cookie=await signIn()
+    const count=calls.length
+    const [,exp,signature]=cookie.split('.')
+    for(const value of [`cc_session=${sid}`,`cc_session=${sid}.${exp}.`,`cc_session=${sid}.${Number(exp)+1}.${signature}`,
+      `cc_session=other.${exp}.${signature}`,cookie+'.x'])
+      expect((await send('/api/home',undefined,{cookie:value})).status).toBe(401)
+    expect(calls).toHaveLength(count)
+  })
+  it('caches introspection for 15 seconds, then follows Core and fails closed',async()=>{
+    vi.useFakeTimers({toFake:['Date']})
+    const {signIn,send,calls,state}=sso
+    const cookie=await signIn()
+    const checks=()=>calls.filter(x=>x.path==='/introspect').length
+    await send('/api/home',undefined,{cookie})
+    expect(checks()).toBe(1)
+    vi.setSystemTime(Date.now()+15001)
+    state.down=true
+    expect((await send('/api/home',undefined,{cookie})).status).toBe(401)
+    const session=await send('/api/auth/session',undefined,{cookie})
+    expect(session.status).toBe(503)
+    expect(await session.json()).toEqual({error:'identity_unavailable'})
+    state.down=false
+    expect((await send('/api/home',undefined,{cookie})).status).toBe(200)
+    vi.setSystemTime(Date.now()+15001)
+    state.allowed=false
+    expect((await send('/api/home',undefined,{cookie})).status).toBe(401)
+  })
+  it('uses the CORE binding instead of the network',async()=>{
+    const {env,signIn,network,answer}=sso
+    const binding=vi.fn(answer)
+    env.CORE={fetch:binding}
+    expect(await signIn()).not.toBe('')
+    expect(binding.mock.calls.map(([request])=>new URL(request.url).pathname)).toEqual(['/token',
+      '/.well-known/openid-configuration','/.well-known/jwks.json','/introspect'])
+    expect(network).not.toHaveBeenCalled()
+  })
+})
+
+describe('password sign-in for existing clients',()=>{
+  it('delegates to Core and returns a usable token and cookie',async()=>{
+    const {send,password,calls}=sso
+    const response=await send('/api/auth/login',{email:'pat@example.test',password})
+    expect(response.status).toBe(200)
+    const {token,...body}=await response.json() as {token:string}
+    expect(body).toEqual({ok:true,user:account})
+    expect(calls[0].data).toMatchObject({grant_type:'password',username:'pat@example.test',scope:'openid profile email'})
+    expect((await send('/api/home',undefined,{cookie:cookieOf(response)})).status).toBe(200)
+    const Authorization='Bearer '+token
+    expect((await send('/api/home',undefined,{Authorization})).status).toBe(200)
+    expect(await (await send('/api/auth/session',undefined,{Authorization})).json()).toMatchObject({authenticated:true,user:account})
+  })
+  it('signs a native surface into the token and sets no web cookie',async()=>{
+    const {send,password,calls}=sso
+    const response=await send('/api/auth/login',{username:'pat',password,surface:'carplay'})
+    expect(response.status).toBe(200)
+    expect(calls[0].data.surface).toBe('carplay')
+    expect(response.headers.has('set-cookie')).toBe(false)
+  })
+  it('reports refusals without a session',async()=>{
+    const {send,password,state}=sso
+    const attempt=async(body:unknown,status:number,error:string)=>{
+      const response=await send('/api/auth/login',body)
+      expect(response.status).toBe(status)
+      expect(await response.json()).toEqual({error})
+      expect(response.headers.has('set-cookie')).toBe(false)
+    }
+    await attempt({username:'pat',password:password+'x'},401,'invalid_credentials')
+    await attempt({username:'pat'},400,'invalid_request')
+    await attempt({username:'pat',password:1},400,'invalid_request')
+    state.allowed=false
+    await attempt({username:'pat',password},403,'access_denied')
+    state.down=true
+    await attempt({username:'pat',password},503,'identity_unavailable')
+  })
+})
+
+describe('sign-out',()=>{
+  it('revokes the Core session and returns the global sign-out URL',async()=>{
+    const {signIn,send,calls,sid}=sso
+    const cookie=await signIn()
+    const response=await send('/api/auth/logout',{},{cookie})
+    expect(await response.json()).toEqual({ok:true,
+      logout_url:core+'/logout?post_logout_redirect_uri='+encodeURIComponent(origin+'/')})
+    expect(response.headers.get('set-cookie')).toMatch(/^cc_session=; .*Max-Age=0/)
+    expect(calls.at(-1)).toMatchObject({path:'/revoke',data:{token:sid}})
+    expect((await send('/api/home',undefined,{cookie})).status).toBe(401)
+    expect(await (await send('/api/auth/session',undefined,{cookie})).json()).toMatchObject({authenticated:false,user:null})
+  })
+  it('still signs out here when Core cannot be reached',async()=>{
+    const {signIn,send,state}=sso
+    const cookie=await signIn()
+    state.down=true
+    expect((await send('/api/auth/logout',{},{cookie})).status).toBe(200)
+    expect((await send('/api/home',undefined,{cookie})).status).toBe(401)
+  })
+  it('ends cookies and bearers at once on a signed backchannel logout',async()=>{
+    const {signIn,send,sign,backchannel,logoutToken,sid}=sso
+    const cookie=await signIn()
+    const Authorization='Bearer '+await sign({aud:client,sid})
+    const status=async(headers:Record<string,string>)=>(await send('/api/home',undefined,headers)).status
+    const token=await logoutToken()
+    for(const invalid of ['',token.slice(0,-8)+'AAAAAAAA',await logoutToken({},'JWT'),await logoutToken({events:{}}),
+      await logoutToken({aud:'other',azp:'other'}),await logoutToken({sid:undefined}),await logoutToken({nonce:'n'})])
+      expect((await backchannel(invalid)).status).toBe(400)
+    expect(await status({cookie})).toBe(200)
+    expect(await status({Authorization})).toBe(200)
+    const response=await backchannel(token)
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ok:true})
+    expect(await status({cookie})).toBe(401)
+    expect(await status({Authorization})).toBe(401)
+  })
+})
+
+it('keeps the origin, content type, size and route checks',async()=>{
+  const {send,password,calls}=sso
+  const body={username:'pat',password}
+  expect((await send('/api/auth/login',body,{origin:'https://other.test'})).status).toBe(403)
+  expect((await send('/api/auth/login',body,{'content-type':'text/plain'})).status).toBe(403)
+  expect((await send('/api/auth/login',{password:'x'.repeat(65536)})).status).toBe(413)
+  expect((await send('/api/auth/setup',body)).status).toBe(404)
+  expect(calls).toHaveLength(0)
+})
+it('reports that sign-in is off without a client secret and keeps a custom IDENTITY session',async()=>{
+  const {env,send,user}=sso
+  delete env.CORE_SSO_CLIENT_SECRET
+  expect(await (await send('/api/auth/session')).json()).toEqual(
+    {authenticated:false,sso_enabled:false,sso_login_url:'/api/auth/sso/login',user:null})
+  expect((await send('/api/auth/sso/login')).status).toBe(503)
+  const {manifest}=user
+  env.IDENTITY={fetch:async()=>Response.json({identity:{tenant_id:'a',user_id:'u',role:'owner'},manifest,surface:'web'})}
+  expect(await (await send('/api/auth/session')).json()).toMatchObject({authenticated:true,user:{id:'u',role:'owner'}})
+})
+it('accepts a native client ID next to the browser client',async()=>{
+  const {env,send,sign}=sso
+  Object.assign(env,{SSO_CLIENT_ID:'command-center-native',CORE_SSO_CLIENT_ID:client})
+  for(const [aud,status] of [['command-center-native',200],[client,200],['vibe-web',401]] as const)
+    expect((await send('/api/home',undefined,{Authorization:'Bearer '+await sign({aud,azp:aud})})).status).toBe(status)
+})
+it('renders a localized Core sign-in link',()=>{
+  for(const lang of ['en','es']){
+    const catalog=JSON.parse(readFileSync(new URL('../../shared/locales/'+lang+'.json',import.meta.url),'utf8')) as Record<string,string>
+    const html=renderToStaticMarkup(<SignIn auth={{authenticated:false,sso_enabled:true,sso_login_url:'/api/auth/sso/login'}}
+      t={key=>catalog[key]}/>)
+    expect(html).toContain('href="/api/auth/sso/login"')
+    expect(html).toContain(catalog.signInCore)
+    expect(html).not.toContain('<input')
+  }
+})

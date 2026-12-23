@@ -1,16 +1,21 @@
 import access from '../../shared/rbac.js'
 import entitlements from '../../shared/entitlements.js'
 
-export type SsoConfig = {SSO_CLIENT_ID?:string, SSO_ISSUER_URL?:string}
-type Claims = Record<string,unknown>
+export type Binding = {fetch(request:Request):Promise<Response>}
+export type SsoConfig = {
+  SSO_CLIENT_ID?:string, SSO_ISSUER_URL?:string
+  CORE_SSO_URL?:string, CORE_SSO_CLIENT_ID?:string, CORE_SSO_CLIENT_SECRET?:string
+  CORE?:Binding
+}
+export type Claims = Record<string,unknown>
 type SigningKey = JsonWebKey & {kid?:string}
 const skew=30
 
-function requireValid(condition:unknown):asserts condition {
+export function requireValid(condition:unknown):asserts condition {
   if(!condition) throw new Error('Invalid SSO session')
 }
 
-function decode(segment:string) {
+export function decode(segment:string) {
   requireValid(/^[A-Za-z0-9_-]+$/.test(segment))
   const bytes=atob(segment.replace(/-/g,'+').replace(/_/g,'/'))
   // Reject noncanonical encodings, including unused bits in a signature.
@@ -24,27 +29,48 @@ function parse(segment:string):Claims {
   return value
 }
 
-async function metadata(url:string) {
-  const response=await fetch(url,{redirect:'error'})
+export function issuerOf(config:SsoConfig) {
+  return config.CORE_SSO_URL?.replace(/\/+$/,'')||(config.SSO_ISSUER_URL??'https://auth.blasto.dev')
+}
+export function clientOf(config:SsoConfig) {
+  return config.CORE_SSO_CLIENT_ID||config.SSO_CLIENT_ID||
+    (config.CORE_SSO_URL||config.CORE_SSO_CLIENT_SECRET?'command-center':undefined)
+}
+// CORE can also be bound for Trust while another issuer signs tokens, so it needs CORE_SSO_URL here.
+export function coreFetch(config:SsoConfig,request:Request) {
+  return config.CORE_SSO_URL&&config.CORE?config.CORE.fetch(request):fetch(request)
+}
+
+// Sessions that Core reported as ended. Entries outlive every token and cached check of the session.
+const ended=new Map<string,number>()
+export function revoke(sid:string) {
+  const now=Date.now()
+  for(const [key,until] of ended) if(until<=now) ended.delete(key)
+  ended.set(sid,now+600000)
+}
+export const revoked=(sid:unknown)=>typeof sid==='string' && ended.has(sid)
+
+async function metadata(config:SsoConfig,url:string) {
+  const response=await coreFetch(config,new Request(url,{redirect:'error',signal:AbortSignal.timeout(10000)}))
   requireValid(response.ok)
   return await response.json() as Claims
 }
 
-async function verifySignature(issuer:string,token:string) {
+async function verifySignature(config:SsoConfig,issuer:string,token:string,type?:string) {
   const parts=token.split('.')
   requireValid(parts.length===3)
   const [header,payload,signature]=parts
-  const {alg,kid,crit,b64}=parse(header)
+  const {alg,kid,crit,b64,typ}=parse(header)
   requireValid((alg==='RS256'||alg==='ES256') && typeof kid==='string' && kid.length &&
-    crit===undefined && b64===undefined)
+    crit===undefined && b64===undefined && (type===undefined||typ===type))
   const rsa=alg==='RS256'
   const bytes=decode(signature)
   const base=issuer.replace(/\/$/,'')+'/.well-known/'
-  const discovery=await metadata(base+'openid-configuration')
+  const discovery=await metadata(config,base+'openid-configuration')
   const jwks=base+'jwks.json'
   // Neither token headers nor discovery can redirect key retrieval to another host.
   requireValid(discovery.issuer===issuer && discovery.jwks_uri===jwks)
-  const {keys}=await metadata(jwks)
+  const {keys}=await metadata(config,jwks)
   requireValid(Array.isArray(keys))
   const matches=keys.filter((key:SigningKey)=>key.kid===kid)
   requireValid(matches.length===1)
@@ -63,26 +89,46 @@ function timestamp(value:unknown):value is number {
   return typeof value==='number' && Number.isSafeInteger(value) && value>=0
 }
 
-export async function verifyBearer(authorization:string,config:SsoConfig) {
-  const issuer=config.SSO_ISSUER_URL??'https://auth.blasto.dev'
-  const client=config.SSO_CLIENT_ID
+/** The claims of a current token that the issuer signed for this app. */
+export async function verifyToken(token:string,config:SsoConfig,type?:string) {
+  const issuer=issuerOf(config)
+  // A native client can keep its own SSO_CLIENT_ID next to the browser's client.
+  const clients=[config.SSO_CLIENT_ID,clientOf(config)].filter(client=>client?.trim())
   const url=new URL(issuer)
-  const bearer=/^Bearer +([^\s,]+)$/i.exec(authorization)
-  requireValid(bearer && client?.trim() && url.protocol==='https:' && !url.username &&
+  requireValid(clients.length && url.protocol==='https:' && !url.username &&
     !url.password && !url.search && !url.hash)
-  const claims=await verifySignature(issuer,bearer[1])
-  const {iss,aud,azp,exp,nbf,iat,tenant_id,sub,role,store_ids,team_ids,product_scopes}=claims
+  const claims=await verifySignature(config,issuer,token,type)
+  const {iss,aud,azp,exp,nbf,iat}=claims
   const audiences=Array.isArray(aud)?aud:[aud]
   requireValid(iss===issuer && audiences.every(x=>typeof x==='string' && x.length) &&
-    audiences.includes(client) && (azp===client || (azp===undefined && audiences.length===1)))
+    clients.some(client=>audiences.includes(client) && (azp===client || (azp===undefined && audiences.length===1))))
   const now=Math.floor(Date.now()/1000)
   requireValid(timestamp(exp) && exp>now-skew && timestamp(iat) && iat<=now+skew && iat<exp &&
     (nbf===undefined || (timestamp(nbf) && nbf<=now+skew && nbf<exp)))
-  const identity={tenant_id,user_id:sub,role,store_ids,team_ids,product_scopes}
+  return claims
+}
+
+/** The Command Center session in claims that Core signed or returned from introspection. */
+export function project(claims:Claims) {
+  const {tenant_id,sub,role,store_ids,team_ids,product_scopes}=claims
+  const permissions=claims.permissions===undefined?undefined:access.fromCore(claims.permissions)
+  const identity={tenant_id,user_id:sub,role,store_ids,team_ids,product_scopes,permissions}
   access.principal(identity)
   const manifest=entitlements.validateManifest(claims.manifest)
   requireValid(manifest.tenant_id===tenant_id)
   const {surface,cc_surface}=claims
   requireValid(surface===undefined || cc_surface===undefined || surface===cc_surface)
   return {identity,manifest,surface:surface===undefined?cc_surface:surface,adapter:claims.adapter===true}
+}
+
+export async function bearerClaims(authorization:string,config:SsoConfig) {
+  const bearer=/^Bearer +([^\s,]+)$/i.exec(authorization)
+  requireValid(bearer)
+  const claims=await verifyToken(bearer[1],config)
+  requireValid(!revoked(claims.sid))
+  return claims
+}
+
+export async function verifyBearer(authorization:string,config:SsoConfig) {
+  return project(await bearerClaims(authorization,config))
 }
