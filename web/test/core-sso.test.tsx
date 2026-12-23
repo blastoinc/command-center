@@ -3,6 +3,7 @@ import {createHash} from 'node:crypto'
 import {readFileSync} from 'node:fs'
 import {renderToStaticMarkup} from 'react-dom/server'
 import worker from '../worker'
+import {nativeClients} from '../worker/sso'
 import {SignIn} from '../src/signin'
 import {admin,coreFixture} from './core-fixture'
 
@@ -268,7 +269,7 @@ describe('sign-out',()=>{
     const status=async(headers:Record<string,string>)=>(await send('/api/home',undefined,headers)).status
     const token=await logoutToken()
     for(const invalid of ['',token.slice(0,-8)+'AAAAAAAA',await logoutToken({},'JWT'),await logoutToken({events:{}}),
-      await logoutToken({aud:'other',azp:'other'}),await logoutToken({sid:undefined}),await logoutToken({nonce:'n'})])
+      await logoutToken({aud:'other',azp:'other'}),...await Promise.all(nativeClients.map(aud=>logoutToken({aud,azp:aud}))),await logoutToken({sid:undefined}),await logoutToken({nonce:'n'})])
       expect((await backchannel(invalid)).status).toBe(400)
     expect(await status({cookie})).toBe(200)
     expect(await status({Authorization})).toBe(200)
@@ -304,6 +305,40 @@ it('accepts a native client ID next to the browser client',async()=>{
   Object.assign(env,{SSO_CLIENT_ID:'command-center-native',CORE_SSO_CLIENT_ID:client})
   for(const [aud,status] of [['command-center-native',200],[client,200],['vibe-web',401]] as const)
     expect((await send('/api/home',undefined,{Authorization:'Bearer '+await sign({aud,azp:aud})})).status).toBe(status)
+})
+it.each([undefined,'command-center-native'])('accepts the desktop and mobile clients with SSO_CLIENT_ID %s',async extra=>{
+  const {env,send,sign,user}=sso
+  if(extra) Object.assign(env,{SSO_CLIENT_ID:extra,CORE_SSO_CLIENT_ID:client})
+  const spec=JSON.parse(readFileSync(new URL('../../spec/service.blastospec',import.meta.url),'utf8'))
+  expect(nativeClients).toEqual(['command-center-desktop','command-center-mobile'])
+  expect(spec.authentication.native_client_ids).toEqual(nativeClients)
+  const check=async(claims:object,header={})=>{
+    const headers={Authorization:'Bearer '+await sign({...user,...claims},header)}
+    const session:any=await (await send('/api/auth/session',undefined,headers)).json()
+    const {status}=await send('/api/home',undefined,headers)
+    expect(session.authenticated).toBe(status===200)
+    return status
+  }
+  for(const aud of [...nativeClients,client,...(extra?[extra]:[])]) expect(await check({aud,azp:aud})).toBe(200)
+  for(const aud of nativeClients){
+    expect(await check({aud:[aud,'api'],azp:aud})).toBe(200)
+    for(const invalid of [{azp:'other'},{azp:client},{aud:[aud,'api']},{iss:'https://other.test'},{exp:1}])
+      expect(await check({aud,...invalid})).toBe(401)
+    expect(await check({aud,azp:aud},{alg:'none'})).toBe(401)
+    expect(await check({aud,azp:aud},{kid:'unknown'})).toBe(401)
+  }
+  for(const aud of ['vibe-web','command-center-other']) expect(await check({aud,azp:aud})).toBe(401)
+})
+it('refuses an ID token for a native client in the browser sign-in',async()=>{
+  const {start,finish,answer,network,sign,user,state}=sso
+  const started=await start()
+  network.mockImplementation(async(input,init)=>{
+    const request=new Request(input,init)
+    return new URL(request.url).pathname==='/token'?Response.json({id_token:await sign({...user,
+      aud:nativeClients[0],azp:nativeClients[0],nonce:state.nonce})}):answer(request)
+  })
+  const response=await finish(started)
+  expect(cookieOf(response)).toBe('')
 })
 it('renders a localized Core sign-in link',()=>{
   for(const lang of ['en','es']){

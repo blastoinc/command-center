@@ -38,6 +38,7 @@
     "provider":"blastoinc/core/spec/sso-broker.blasto.json","protocol":"oidc","pkce":"S256","app":"command_center",
     "env":{"url":"CORE_SSO_URL","client_id":"CORE_SSO_CLIENT_ID","client_secret":"CORE_SSO_CLIENT_SECRET"},
     "aliases":{"url":"SSO_ISSUER_URL","client_id":"SSO_CLIENT_ID"},"default_client_id":"command-center",
+    "native_client_ids":["command-center-desktop","command-center-mobile"],
     "binding":"CORE","cookie":"cc_session","introspection_cache_seconds":15
   },
   "routes": [
