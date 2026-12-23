@@ -36,7 +36,7 @@
     "409": {"oneOf": [{"$ref": "#/$defs/Empty"}, {"$ref": "#/$defs/RequestFailed"}, {"$ref": "#/$defs/TrustFailure"}], "description": "Stale manifest, revision conflict or invalid resource state. Refresh before retrying."},
     "413": {"$ref": "#/$defs/Empty", "description": "Request body too large."},
     "429": {"$ref": "#/$defs/TrustFailure"},
-    "503": {"oneOf": [{"type": "object", "required": ["error"], "properties": {"error": {"const": "model_unavailable"}}}, {"$ref": "#/$defs/TrustFailure"}]}
+    "503": {"oneOf": [{"type": "object", "required": ["error"], "properties": {"error": {"enum": ["model_unavailable", "storage_unavailable"]}}}, {"$ref": "#/$defs/TrustFailure"}], "description": "storage_unavailable means that the tenant database could not confirm the request. Refresh before retrying a write."}
   },
   "routes": [
     {

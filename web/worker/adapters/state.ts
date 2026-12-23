@@ -3,6 +3,7 @@ import {mkdirSync,readdirSync} from 'node:fs'
 import {join} from 'node:path'
 import type {DatabaseSync,SQLInputValue} from 'node:sqlite'
 import {Tenant,type Env,type StorageContext} from '../index'
+import {tenantKeys} from './database'
 
 function postgres(url:string){
   const connection=new URL(url)
@@ -30,18 +31,22 @@ function postgres(url:string){
 export async function nativeState(config:NodeJS.ProcessEnv){
   const {DatabaseSync}=await import('node:sqlite')
   const backend=config.STORAGE_BACKEND||'sqlite'
-  if(!['sqlite','postgres'].includes(backend)) throw Error('Invalid STORAGE_BACKEND')
-  if(backend==='postgres'&&!config.DATABASE_URL) throw Error('Missing DATABASE_URL')
+  if(['d1','hyperdrive'].includes(backend))
+    throw Error(`STORAGE_BACKEND=${backend} requires Cloudflare Workers. Use mysql with DATABASE_URL on Node.`)
+  if(!['sqlite','postgres','mysql'].includes(backend)) throw Error('Invalid STORAGE_BACKEND')
+  if(backend!=='sqlite'&&!config.DATABASE_URL) throw Error('Missing DATABASE_URL')
   const pg=backend==='postgres'?postgres(config.DATABASE_URL!):null
+  const my=backend==='mysql'?(await import('./mysql')).mysql(config.DATABASE_URL!):undefined
+  const tenants=my?await tenantKeys(my):[]
   const root=config.SQLITE_PATH||'./data'
-  if(!pg) mkdirSync(root,{recursive:true})
+  if(!pg&&!my) mkdirSync(root,{recursive:true})
   const actors=new Map<string,{fetch:(r:Request)=>Promise<Response>,close:()=>Promise<void>}>()
   let env:Env
-  function open(id:string){
+  function open(id:string,resume=false){
     if(!/^(?:[a-f0-9]{2})+$/.test(id)) throw Error('Invalid tenant key')
     const existing=actors.get(id)
     if(existing) return existing
-    const db:DatabaseSync=new DatabaseSync(pg?':memory:':join(root,id+'.sqlite'))
+    const db:DatabaseSync=new DatabaseSync(pg||my?':memory:':join(root,id+'.sqlite'))
     db.exec('CREATE TABLE IF NOT EXISTS timer(id INTEGER PRIMARY KEY, at INTEGER)')
     const schemas={
       snapshot:'part INTEGER PRIMARY KEY, value TEXT',
@@ -95,6 +100,7 @@ export async function nativeState(config:NodeJS.ProcessEnv){
       timer=current
     }
     const ctx:StorageContext={
+      id:{name:Buffer.from(id,'hex').toString()},
       blockConcurrencyWhile:fn=>fn(),
       storage:{
         sql:{exec(sql,...values){
@@ -117,7 +123,8 @@ export async function nativeState(config:NodeJS.ProcessEnv){
       }
     }
     const actor=new Tenant(ctx,env)
-    const at=db.prepare('SELECT at FROM timer').get()?.at
+    // MySQL keeps no timer. The first alarm loads the tenant and resumes any pending work.
+    const at=resume?Date.now():db.prepare('SELECT at FROM timer').get()?.at
     if(at) schedule(Number(at))
     const binding={fetch:(r:Request)=>enqueue(()=>actor.fetch(r)),async close(){closing=true;clearTimeout(timer);await tail;db.close()}}
     actors.set(id,binding)
@@ -125,10 +132,14 @@ export async function nativeState(config:NodeJS.ProcessEnv){
   }
   return {
     bind(settings:Omit<Env,'TENANTS'>){
-      env={...settings,TENANTS:{idFromName:name=>Buffer.from(name).toString('hex'),get:key=>open(String(key))}}
-      for(const id of pg?pg.ids():readdirSync(root).filter(f=>f.endsWith('.sqlite')).map(f=>f.slice(0,-7))) open(id)
+      env={...settings,DATABASE:my,TENANTS:{idFromName:name=>Buffer.from(name).toString('hex'),get:key=>open(String(key))}}
+      for(const id of tenants) open(id,true)
+      if(!my) for(const id of pg?pg.ids():readdirSync(root).filter(f=>f.endsWith('.sqlite')).map(f=>f.slice(0,-7))) open(id)
       return env
     },
-    async close(){await Promise.all([...actors.values()].map(a=>a.close()))}
+    async close(){
+      await Promise.all([...actors.values()].map(a=>a.close()))
+      await my?.close()
+    }
   }
 }

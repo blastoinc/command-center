@@ -43,15 +43,26 @@ export async function verify(env:LicenseEnv,tenant:string,signed:string){
   }
   return Object.assign(evaluate,{renewUrl:m.renewUrl as unknown})
 }
-export async function check(env:LicenseEnv,db:StorageContext['storage'],tenant:string,force=false){
+export type LicenseCache={get():string|undefined,set(value?:string):void|Promise<void>}
+export function localCache({sql}:StorageContext['storage']):LicenseCache{
+  return {
+    get(){
+      sql.exec('CREATE TABLE IF NOT EXISTS license(id INTEGER PRIMARY KEY, value TEXT)')
+      return Array.from(sql.exec('SELECT value FROM license WHERE id=1'))[0]?.value
+    },
+    set(value){
+      if(value===undefined) sql.exec('DELETE FROM license')
+      else sql.exec('INSERT OR REPLACE INTO license VALUES (1,?)',value)
+    }
+  }
+}
+export async function check(env:LicenseEnv,cache:LicenseCache,tenant:string,force=false){
   const admin=new URL(env.ADMIN_PUBLIC_URL||'https://admin.blasto.dev')
   if(admin.protocol!=='https:'||admin.username||admin.password) throw Error()
   let renewUrl=admin.origin+'/billing'
   const deny=()=>Response.json(contract.suspended(renewUrl),{
     status:402,headers:{'Cache-Control':'no-store'}})
-  const sql=db.sql
-  sql.exec('CREATE TABLE IF NOT EXISTS license(id INTEGER PRIMARY KEY, value TEXT)')
-  const cached=Array.from(sql.exec('SELECT value FROM license WHERE id=1'))[0]?.value
+  const cached=cache.get()
   const license_key=env.BLASTO_LICENSE_KEY
   if(!license_key) return deny()
   const fingerprint=btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest('SHA-256',utf8.encode(license_key)))))
@@ -71,21 +82,19 @@ export async function check(env:LicenseEnv,db:StorageContext['storage'],tenant:s
   }catch{}
   if(!response||response.status>=500)
     return previous&&previous(Date.now())!=='suspended_unpaid'?undefined:deny()
+  let grant:string|undefined
   try{
     if(response.status!==200&&response.status!==402) throw Error()
     const {signed}=await response.json() as {signed:string}
     const evaluate=await verify(env,tenant,signed)
     const checkedAt=Date.now()
     const state=evaluate(checkedAt)
-    if(response.status===200&&state!=='suspended_unpaid'){
-      sql.exec('INSERT OR REPLACE INTO license VALUES (1,?)',JSON.stringify({signed,fingerprint,checkedAt}))
-      return
-    }
-    if(typeof evaluate.renewUrl==='string'){
+    if(response.status===200&&state!=='suspended_unpaid') grant=JSON.stringify({signed,fingerprint,checkedAt})
+    else if(typeof evaluate.renewUrl==='string'){
       const url=new URL(evaluate.renewUrl)
       if(url.protocol==='https:'&&!url.username&&!url.password) renewUrl=url.href
     }
   }catch{}
-  sql.exec('DELETE FROM license')
-  return deny()
+  await cache.set(grant)
+  return grant===undefined?deny():undefined
 }

@@ -1,4 +1,5 @@
-import {check,type LicenseEnv} from './license'
+import {check,localCache,type LicenseCache,type LicenseEnv} from './license'
+import {d1,StorageError,TenantStore,type D1Binding,type Database,type Saved} from './adapters/database'
 import {local,cookie} from './local'
 import core from '../../shared/control-plane.js'
 import ai from '../../shared/ai-gateway.js'
@@ -12,6 +13,9 @@ type Binding = {fetch(request: Request): Promise<Response>}
 export type Env = SsoConfig & LicenseEnv & {
   OBJECTS?:import("./adapters/bindings").Objects
   SEND?:import("./adapters/bindings").Sender
+  STORAGE_BACKEND?:string
+  DB?:D1Binding
+  DATABASE?:Database
   BLASTO_LOCAL_MODE?:string
   ASTRA_MODEL_ID: string
   IDENTITY?: Binding
@@ -25,6 +29,7 @@ export type Env = SsoConfig & LicenseEnv & {
   TENANTS: { idFromName(name:string):unknown, get(id:unknown):Binding }
 }
 export type StorageContext = {
+  id?: {name?:string}
   storage: {
     sql: {exec(sql:string,...values:unknown[]):Iterable<Data>}
     transactionSync(fn:()=>void):void
@@ -40,6 +45,7 @@ function surfaceError(session:Data) {
 }
 function failure(e:unknown) {
   if(e instanceof trust.TrustError) return json(e.data,e.status)
+  if(e instanceof StorageError) return json({error:'storage_unavailable'},503)
   const status=e instanceof ai.AstraModelViolationError?503:(e as Data)?.status||400
   return json({error:status===503?'model_unavailable':'request_failed'},status)
 }
@@ -147,28 +153,60 @@ export default {
   }
 }
 
+function database(env:Env):Database|undefined {
+  if(env.DATABASE) return env.DATABASE
+  switch(env.STORAGE_BACKEND||'cloudflare'){
+    case 'd1':
+      if(!env.DB) throw Error('STORAGE_BACKEND=d1 requires the DB binding')
+      return d1(env.DB)
+    case 'hyperdrive':
+      throw Error('STORAGE_BACKEND=hyperdrive requires main = "worker/hyperdrive.ts"')
+    case 'cloudflare':case 'sqlite':case 'postgres':
+      return
+    default:
+      throw Error('Invalid STORAGE_BACKEND')
+  }
+}
+const chunks=(row:unknown)=>JSON.stringify(row).match(/[\s\S]{1,60000}/gu) || []
+
+type Plane=InstanceType<typeof core.ControlPlane>
 export class Tenant {
-  private plane!: InstanceType<typeof core.ControlPlane>
+  private plane?: Plane
   private db: StorageContext['storage']
   private auditOffset=0
   private env:Env
+  private name?:string
+  private remote?:TenantStore
+  private cache:LicenseCache
   constructor(ctx:StorageContext,env:Env) {
     this.env=env
     ai.assertModel(env.ASTRA_MODEL_ID)
     this.db=ctx.storage
+    this.name=ctx.id?.name
+    const external=database(env)
+    if(external){
+      const remote=this.remote=new TenantStore(external)
+      this.cache={get:()=>remote.license,set:value=>remote.setLicense(value)}
+    }else{
+      this.cache=localCache(this.db)
+      const saved=this.local()
+      if(saved.snapshot.length) this.restore(saved)
+    }
+  }
+  private local():Saved {
     const sql=this.db.sql
     sql.exec('CREATE TABLE IF NOT EXISTS snapshot(part INTEGER PRIMARY KEY, value TEXT)')
-    const data=Array.from(sql.exec('SELECT value FROM snapshot ORDER BY part'),r=>r.value).join('')
     sql.exec('CREATE TABLE IF NOT EXISTS audit(seq INTEGER, part INTEGER, value TEXT, PRIMARY KEY(seq,part))')
-    if(data) {
-      const state=JSON.parse(data)
-      const log:string[]=[]
-      for(const row of sql.exec('SELECT seq,value FROM audit ORDER BY seq,part'))
-        log[row.seq]=(log[row.seq]||'')+row.value
-      this.auditOffset=log.length
-      state.audit=log.map(line=>JSON.parse(line))
-      this.init({state})
-    }
+    return {snapshot:Array.from(sql.exec('SELECT value FROM snapshot ORDER BY part')),
+      audit:Array.from(sql.exec('SELECT seq,value FROM audit ORDER BY seq,part'))}
+  }
+  private restore({snapshot,audit}:Saved) {
+    const state=JSON.parse(snapshot.map(r=>r.value).join(''))
+    const log:string[]=[]
+    for(const row of audit) log[row.seq]=(log[row.seq]||'')+row.value
+    this.auditOffset=log.length
+    state.audit=log.map(line=>JSON.parse(line))
+    return this.init({state})
   }
   private init(initial:Data) {
     const options:any={...initial,model:this.env.ASTRA_MODEL_ID,
@@ -177,11 +215,64 @@ export class Tenant {
         const response=await service(this.env,'ASTRA',payload,signal)
         return response.ok?response.json():{status:response.status}
       }}
-    this.plane=new core.ControlPlane(options)
+    return this.plane=new core.ControlPlane(options)
   }
-  private persist() {
-    const {state,appended}=this.plane.checkpoint(this.auditOffset)
-    const chunks=(row:unknown)=>JSON.stringify(row).match(/[\s\S]{1,60000}/gu) || []
+  private canDispatch(plane=this.plane) {
+    return Boolean(plane?.hasWork()&&(this.env.ADAPTERS||this.env.ADAPTERS_URL))
+  }
+
+  // An external database has no Durable Object input or output gates. Load state once,
+  // order the saves and discard memory after a failed save so nothing unsaved is served.
+  private loading?:Promise<void>
+  private empty=false
+  private saving:Promise<unknown>=Promise.resolve()
+  private load(tenant:string) {
+    const remote=this.remote
+    if(!remote) return
+    return this.loading??=this.hydrate(remote,tenant).catch(e=>{
+      this.loading=undefined
+      throw e
+    })
+  }
+  private async hydrate(remote:TenantStore,tenant:string) {
+    const saved=await remote.load(tenant)
+    if(saved.snapshot.length) this.restore(saved)
+    else {
+      // First start after switching from Durable Object storage. Copy the existing tenant.
+      const previous=this.local()
+      this.empty=!previous.snapshot.length
+      if(!this.empty){
+        const plane=this.restore(previous)
+        this.auditOffset=0
+        await this.write(remote,plane)
+      }
+    }
+    if(this.canDispatch()) await this.db.setAlarm(Date.now()+100)
+  }
+  private async write(remote:TenantStore,plane:Plane) {
+    if(this.plane!==plane) throw new StorageError()
+    try{
+      const {state,appended}=plane.checkpoint(this.auditOffset)
+      await remote.save(chunks(state),this.auditOffset,appended.map(chunks))
+      this.auditOffset+=appended.length
+    }catch(e){
+      this.plane=this.loading=undefined
+      this.empty=false
+      throw e
+    }
+  }
+  private async settled(plane:Plane) {
+    await this.saving
+    if(this.plane!==plane) throw new StorageError()
+  }
+  private persist(plane:Plane):void|Promise<void> {
+    const remote=this.remote
+    if(remote){
+      const saved=this.saving.then(()=>this.write(remote,plane))
+      this.saving=saved.catch(()=>{})
+      return saved
+    }
+    const {state,appended}=plane.checkpoint(this.auditOffset)
     const sql=this.db.sql
     this.db.transactionSync(()=>{
       sql.exec('DELETE FROM snapshot')
@@ -194,28 +285,48 @@ export class Tenant {
   }
   private checking=Promise.resolve()
   private license(id:string,force=true){
-    const result=this.checking.then(()=>check(this.env,this.db,id,force))
+    const result=this.checking.then(()=>check(this.env,this.cache,id,force))
     this.checking=result.then(()=>{},()=>{})
     return result
   }
   async alarm() {
-    if(!this.plane?.hasWork()||!(this.env.ADAPTERS||this.env.ADAPTERS_URL)) return
-    if(await this.license(this.plane.manifest().tenant_id)){
+    if(!this.remote) return this.dispatch()
+    // Without a name the next request loads the tenant and schedules this again.
+    if(!this.name) return
+    try{
+      await this.load(this.name)
+      await this.dispatch()
+    }catch(e){
+      if(!(e instanceof StorageError)) throw e
+      await this.db.setAlarm(Date.now()+30000)
+    }
+  }
+  private async dispatch() {
+    const plane=this.plane
+    if(!plane||!this.canDispatch()) return
+    if(await this.license(plane.manifest().tenant_id)){
       await this.db.setAlarm(Date.now()+60000)
       return
     }
-    const dispatch=this.plane.nextDispatch()
+    // Never deliver work before its outbox entry and audit record are durable.
+    if(this.remote) await this.settled(plane)
+    const dispatch=plane.nextDispatch()
     if(!dispatch) return
     const {entry,record}=dispatch
     const res=await service(this.env,'ADAPTERS',{entry,record})
     if(res.ok) {
-      this.plane.acknowledge(entry.id)
-      this.persist()
+      plane.acknowledge(entry.id)
+      const saved=this.persist(plane)
+      if(saved) await saved
     }
     await this.db.setAlarm(Date.now()+(res.ok?100:30000))
   }
   async fetch(request:Request) {
+    try{return await this.handle(request)}catch(e){return failure(e)}
+  }
+  private async handle(request:Request) {
     let dirty=false
+    let active:Plane|undefined
     try {
       ai.assertModel(this.env.ASTRA_MODEL_ID)
       const {session,method,path,locale,body}=await request.json() as Data
@@ -223,19 +334,22 @@ export class Tenant {
       if(error) return error
       const {identity,custom,manifest,adapter,surface}=session
       const principal=access.principal(identity,custom)
+      const loaded=this.load(identity.tenant_id)
+      if(loaded) await loaded
       const locked=await this.license(identity.tenant_id,method!=='GET'||!this.plane||manifest.revision>this.plane.manifest().revision)
       if(locked) return locked
       dirty=!this.plane
-      if(!this.plane) this.init({manifest})
-      const old=this.plane.manifest()
+      // Only a completed load can show that the tenant is new.
+      if(!this.plane&&this.remote&&!this.empty) throw new StorageError()
+      const plane=active=this.plane??this.init({manifest})
+      const old=plane.manifest()
       if(old.tenant_id!==identity.tenant_id||manifest.tenant_id!==old.tenant_id) return json({},403)
       dirty=dirty||(method!=='GET'&&!path.startsWith('/trust/'))||manifest.revision>old.revision
-      if(manifest.revision>old.revision) this.plane.provision(manifest)
+      if(manifest.revision>old.revision) plane.provision(manifest)
       if(manifest.revision<old.revision) return json({},409)
-      const call=this.plane.session(identity,{custom,surface,locale,adapter:adapter===true,
+      const call=plane.session(identity,{custom,surface,locale,adapter:adapter===true,
         core:this.env.CORE?coreClient(this.env.CORE,request):undefined})
       if(method==='GET'&&path==='/sync/stream') {
-        const plane=this.plane
         let close:()=>void
         const stream=new ReadableStream({
           start(controller){
@@ -255,7 +369,7 @@ export class Tenant {
       }
       if(method==='POST'&&path==='/bots/telemetry'){
         if(adapter!==true||!principal.account||!access.inScope(principal,body)) return json({},403)
-        this.plane.ingest(body)
+        plane.ingest(body)
         return json({ok:true})
       }
       const result=await call(method,path,body)
@@ -265,10 +379,11 @@ export class Tenant {
       return json(result)
     }catch(e){return failure(e)}
     finally {
-      if(this.plane&&dirty) {
-        this.persist()
-        if(this.plane.hasWork()&&(this.env.ADAPTERS||this.env.ADAPTERS_URL)) await this.db.setAlarm(Date.now()+100)
-      }
+      if(active&&dirty) {
+        const saved=this.persist(active)
+        if(saved) await saved
+        if(this.canDispatch(active)) await this.db.setAlarm(Date.now()+100)
+      } else if(active&&this.remote) await this.settled(active)
     }
   }
 }

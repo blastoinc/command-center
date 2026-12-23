@@ -4,7 +4,7 @@ COPY web/package.json ./
 RUN npm install --no-audit --no-fund
 COPY shared ../shared
 COPY web ./
-RUN npm run build && ./node_modules/.bin/esbuild worker/server.ts --platform=node --target=node22 --bundle --format=esm --minify --legal-comments=none --outfile=server.mjs && find dist -name '*.map' -delete
+RUN npm run build && ./node_modules/.bin/esbuild worker/server.ts --platform=node --target=node22 --bundle --format=esm --minify --legal-comments=none --banner:js="import{createRequire}from'node:module';const require=createRequire(import.meta.url);" --outfile=server.mjs && find dist -name '*.map' -delete
 
 FROM node:22-bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends postgresql-client ca-certificates && rm -rf /var/lib/apt/lists/* && mkdir /data && chown node:node /data

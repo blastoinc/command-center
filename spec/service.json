@@ -1,6 +1,20 @@
 {
   "schema": "blasto.service.v5",
   "runtimes": ["cloudflare", "node", "docker"],
+  "storage": {
+    "env":"STORAGE_BACKEND","setup":"scripts/setup.mjs",
+    "compatibility_flags":{
+      "fetch_redirect_error":{"options":["hyperdrive","d1"],"default_from":"2026-12-22"},
+      "nodejs_compat":{"options":["hyperdrive"],"default_from":"2026-08-04"}
+    },
+    "recommended":{"cloudflare":"hyperdrive","node":"mysql"},
+    "cloudflare":{
+      "hyperdrive":{"engine":"mysql","main":"worker/hyperdrive.ts","table":"hyperdrive","binding":"HYPERDRIVE","id":"id"},
+      "d1":{"main":"worker/index.ts","table":"d1_databases","binding":"DB","id":"database_id"}
+    },
+    "node":{"mysql":{"url":"DATABASE_URL"},"sqlite":{"path":"SQLITE_PATH"},"postgres":{"url":"DATABASE_URL"}},
+    "existing":{"cloudflare":"Durable Object storage. Supported for current installations and not offered by setup."}
+  },
   "licensing": {"algorithm":"Ed25519","offlineGraceHours":72,"suspended":"suspended_unpaid","httpStatus":402,"contract":"contracts/api-v1.json#/$defs/LicenseSuspended"},
   "version": 5,
   "id": "command-center",
