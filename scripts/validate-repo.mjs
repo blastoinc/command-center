@@ -19,16 +19,16 @@ function scan(path){
     if(ignored.includes(entry.name)||entry.isSymbolicLink()) continue;
     const file=path+'/'+entry.name;
     if(entry.isDirectory()){scan(file);continue;}
-    if(/\.(json|arb)$/.test(file)) json(file);
+    if(/\.(json|blastospec|arb)$/.test(file)) json(file);
     const source=read(file);
     assert(!source.includes(String.fromCodePoint(0x2014)) && !source.includes('\\u'+'2014'),file+' contains an em dash');
-    if(!/\.(json|arb|md|m?js|tsx?|css|html|dart|ya?ml|xml|plist|kt|swift|toml)$/.test(file))continue;
+    if(!/\.(json|blastospec|arb|md|m?js|tsx?|css|html|dart|ya?ml|xml|plist|kt|swift|toml)$/.test(file))continue;
     assert(!banned.some(name=>source.toLowerCase().includes(name)),file+' contains retired branding');
     assert(!/Command Center (Desktop|App|iOS|Android|CarPlay)|Blasto Command Center (Web|Mobile|Desktop)/i.test(source),file);
   }
 }
 scan('.');
-const s=json('spec/service.json'), i=json('spec/i18n.json');
+const s=json('spec/service.blastospec'), i=json('spec/i18n.blastospec');
 assert.equal(s.schema,'blasto.service.v5');
 assert.equal(s.version,5);
 assert.equal(s.id,'command-center');
