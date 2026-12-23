@@ -7,7 +7,7 @@ function classify(action,r={}) {
 }
 // Bind consent to the actor, resource revision and full server-normalized command.
 // Neither model output nor caller-provided tier flags can supply consent.
-function challenge(state,key,command,resource,tier,surface,now) {
+function challenge(state,key,command,resource,tier,surface,now,approval_id) {
   const scope={tenant_id:resource.tenant_id,product:resource.product??resource.product_scope,
     target:resource.scope??{store_ids:resource.store_ids,team_ids:resource.team_ids},
     id:resource.standard_id||resource.bot_id};
@@ -24,7 +24,7 @@ function challenge(state,key,command,resource,tier,surface,now) {
   const confirmation={id:crypto.randomUUID(),scope,impact,tier,spoken:surface==='carplay'};
   state.pending=state.pending.filter(x=>x.expires>now);
   state.pending.push({key,confirmation,command:structuredClone(command),revision:resource.revision,
-    expires:now+300000,surface});
+    expires:now+300000,surface,...(approval_id?{approval_id}:{})});
   return {confirmation};
 }
 function consume(state,key,id,surface,spoken,now) {

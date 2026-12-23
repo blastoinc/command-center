@@ -40,8 +40,19 @@ Set the following variables in the deployment environment. Keep bearer secrets i
 | `SSO_CLIENT_ID` | Registered Blasto Core OIDC client ID. Set it to enable bearer verification. |
 | `SSO_ISSUER_URL` | Exact HTTPS issuer, default `https://auth.blasto.dev`. Configure an override only alongside the client ID. |
 | `ASTRA_MODEL_ID` | Required model pin, `astra-6.3-ultra`. |
+| `CORE` | Optional service binding to the Core installation that authenticates the same session cookie or bearer at the application origin. Enable the commented service block in wrangler.toml with the deployed service name. |
 | `ASTRA_URL`, `ADAPTERS_URL` | HTTPS base URLs when the corresponding binding is absent. The Worker appends `/turn` or `/dispatch` and rejects redirects. |
 | `ASTRA_TOKEN`, `ADAPTERS_TOKEN` | Optional, separate bearer secrets for the respective HTTPS calls. Service bindings take precedence and receive no HTTP secret. |
+
+### Trust & Guardrails
+
+The Worker reads public `GET /api/capabilities` through CORE without credentials. The authenticated Command Center capabilities response exposes an optional `trust_guardrails` block for the caller. Each control requires its v1 flag and the fixed `/api/trust` base. An unbound or older Core keeps the existing interface. A discovery outage hides these controls and blocks guarded remediation until discovery succeeds.
+
+Use a Core session or bearer with `fleet:manage` and complete Core MFA. Configure IDENTITY and Core to resolve the same principal and tenant. The binding receives the original credential, origin and verified surface for Trust calls. There is no shared management credential or user selection header. Fleet records lack the store, team and product dimensions needed for filtering, so only unrestricted owners and administrators can manage them. Core checks installation ownership for global stops. Only owners can issue task leases.
+
+Core owns approvals, UTC spending and usage windows, immutable audit and undo, execution leases, stops and breaker alerts. The web drawer polls open views. Core v1 has no lease listing operation. The drawer verifies leases issued in the current tab, keeps secrets in memory and supports revocation by ID. Existing Command Center resource history and undo remain available separately.
+
+Users with remediation access can simulate an authorized target. The control plane builds a high-risk `standards.remediate` action with the live version, revision, product, target, applicable store and bounded usage. With approvals enabled, local confirmation triggers evaluation. A pending approval returns HTTP 409 and a fresh confirmation bound to the grant. Approve in Core or the queue and explicitly confirm the change. Only an allowed commit with an audit ID can enqueue the remediation. A stale target can still invalidate the change after a reservation. Inspect audit before retrying an uncertain result. Adapters must deduplicate delivery by the original outbox entry ID.
 
 ### Blasto Core sessions
 

@@ -21,3 +21,17 @@ Check the targets and impact before selecting Confirm. Select Cancel if anything
 ## Change the language
 
 Select Español in the header. This browser remembers your choice.
+
+## Use Trust & Guardrails
+
+When Core supports these controls, open Trust & Guardrails to review pending approvals, inspect usage or search the audit log. Check the actor, risk and redacted preview before you approve or deny. Apply filters before exporting. Undo appears for reversible events with an available undo operation.
+
+Saving limits replaces both daily and monthly limits. Leave a field empty for unlimited usage. Zero freezes the selected scope immediately. For a bot, load its ID first. Usage shows warnings at 75% and 90% and freezes at 100%.
+
+Under Connector permissions, owners can issue short leases for one bot and task. Enter exact scopes such as email:read. Copy the secret securely before leaving the page. This tab shows only the leases it issued and can verify. You can revoke other leases by ID.
+
+## Stop work or test a correction
+
+Open Emergency stop, select the scope and choose Pause All. Check the counts of stopped jobs, cancelled approvals and revoked leases. For a circuit breaker alert, reset each open rule for that bot, then resume the bot with a reason. Resuming does not restore cancelled work.
+
+To preview a correction without making changes, open the standard and select Simulate remediation beside the target. To proceed, select Apply standard and review the impact. If Core requests approval, review the request, approve it and select Apply standard again.

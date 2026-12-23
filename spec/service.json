@@ -28,7 +28,13 @@
     "POST /api/standards/:id/evaluate","POST /api/standards/:id/exceptions","POST /api/standards/:id/remediate",
     "GET /api/attention","POST /api/attention/:id/resolve","POST /api/chief-of-staff/turn",
     "GET /api/sync/stream","POST /api/handoff/desk","POST /api/handoff/dismiss","GET /api/audit","GET /api/rbac/me",
-    "POST /api/confirm","POST /api/undo"
+    "POST /api/confirm","POST /api/undo",
+    "GET /api/trust/approvals","POST /api/trust/approvals/:id/approve","POST /api/trust/approvals/:id/deny",
+    "GET /api/trust/caps","PUT /api/trust/caps","GET /api/trust/usage",
+    "GET /api/trust/audit","GET /api/trust/audit/export","POST /api/trust/audit/:id/undo",
+    "POST /api/trust/leases","POST /api/trust/leases/verify","POST /api/trust/leases/:id/revoke",
+    "GET /api/trust/kill-switch","POST /api/trust/kill-switch/pause","POST /api/trust/kill-switch/resume",
+    "POST /api/trust/dry-run","GET /api/trust/breakers","POST /api/trust/breakers/:id/reset"
   ],
   "rbac": {
     "roles":["owner","admin","store_manager","team_lead","operator","viewer"],
@@ -42,5 +48,23 @@
     "operators":["eq","neq","gt","gte","lt","lte","in","not_in","contains","regex","exists","range"],
     "groups":["all","any","not"]
   },
-  "capabilities":["calm-home","attention","sse","desk-handoff","adaptive-entitlements","carplay","audit","undo","help-assistant"]
+  "capabilities":["calm-home","attention","sse","desk-handoff","adaptive-entitlements","carplay","audit","undo","help-assistant","trust_guardrails"],
+  "trust_guardrails": {
+    "provider":"blastoinc/core/spec/trust-guardrails.blasto.json",
+    "binding":"CORE",
+    "discovery":"GET /api/capabilities",
+    "source":"capabilities.trust_guardrails",
+    "api_version":"v1",
+    "base":"/api/trust",
+    "flags":["risk_tiers","approvals","hard_caps","audit","undo","scoped_leases","secret_redaction","kill_switch","dry_run","circuit_breakers"],
+    "availability":"Optional. Publish only supported v1 capabilities for the authenticated principal. Missing flags disable individual features.",
+    "authorization":"Core session or bearer with fleet:manage. Fleet views require unrestricted account access. Lease issuance and global stops require owner. Core enforces MFA and installation ownership.",
+    "remediation":{
+      "action":"standards.remediate","risk_tier":"high_risk","permission":"standards:remediate",
+      "preview":"POST /api/trust/dry-run",
+      "gate":["POST /api/trust/evaluate","POST /api/trust/actions/commit"],
+      "execution":"Use the same server-derived target and revision throughout. Require local confirmation and a Core allow before enqueueing when approvals are enabled."
+    },
+    "leases":"Verify session-held grants with Core. Never persist tokens in snapshots, audit, browser storage or conversation history."
+  }
 }

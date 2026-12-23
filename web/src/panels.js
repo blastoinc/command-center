@@ -1,6 +1,6 @@
 'use strict';
 // Shared progressive disclosure controls for both browser and sandboxed desktop.
-globalThis.createPanels = function createPanels(root,call,refresh,getHome,translate) {
+globalThis.createPanels = function createPanels(root,call,refresh,getHome,translate,openTrust) {
   const t=translate;
   const can=permission=>getHome().me.permissions.includes(permission);
   function el(tag,text,attrs={}) {
@@ -19,6 +19,7 @@ globalThis.createPanels = function createPanels(root,call,refresh,getHome,transl
     return box;
   }
   function panel(title,...nodes) {
+    openTrust?.(null);
     root.hidden=false;
     root.replaceChildren(btn('close',close),el('h2',title),...nodes);
     root.scrollTop=0;
@@ -29,7 +30,7 @@ globalThis.createPanels = function createPanels(root,call,refresh,getHome,transl
     const blocks=documentText.trim().split(/\r?\n\r?\n/);
     panel(t('help'),...blocks.map(block=>block.startsWith('## ')?el('h3',block.slice(3)):el('p',block)));
   }
-  function failed(){root.hidden=false;root.prepend(el('p',t('invalid'),{role:'alert'}));}
+  function failed(){openTrust?.(null);root.hidden=false;root.prepend(el('p',t('invalid'),{role:'alert'}));}
   async function run(path,input={},method='POST') {
     try {
       const reply=await call(method,path,input);
@@ -43,7 +44,14 @@ globalThis.createPanels = function createPanels(root,call,refresh,getHome,transl
       panel(reply.text||t('saved'));
       if(reply.undo) root.append(btn('undo',()=>run('/undo',{id:reply.undo})));
       if(reply.retry) root.append(btn('retry',()=>run(path,input,method)));
-    } catch {failed();}
+    } catch (error) {
+      if(error?.api_version==='v1'&&openTrust&&getHome()?.trust){
+        const {code,approval,confirmation}=error;
+        if(code==='approval_required'&&approval&&confirmation)
+          openTrust({approval,confirm:()=>run('/confirm',{id:confirmation.id})});
+        else openTrust({error});
+      } else failed();
+    }
   }
   function audit(id) {
     return btn('audit',async()=>{
@@ -203,7 +211,12 @@ globalThis.createPanels = function createPanels(root,call,refresh,getHome,transl
     for(const d of r.drift){
       const {target_id}=d;
       root.append(el('h3',target_id+' · '+t(d.status)),raw(d.fields));
-      if(can('standards:remediate')) root.append(btn('remediate',()=>run(path+'remediate',{target_id})));
+      if(can('standards:remediate')) {
+        if(getHome().trust?.dry_run&&openTrust) root.append(btn('dryRun',()=>
+          openTrust({target:{standard_id:r.standard_id,target_id,revision:r.revision},
+            confirm:()=>run(path+'remediate',{target_id,revision:r.revision})})));
+        root.append(btn('remediate',()=>run(path+'remediate',{target_id})));
+      }
       if(can('standards:exception')){
         const reason=el('input'),expiry=el('input',null,{type:'datetime-local'});
         root.append(details('exceptions',label('reason',reason),label('expiry',expiry),

@@ -148,3 +148,54 @@ it('keeps local CORS and cookie changes on loopback even during suspension',asyn
   expect(remote.headers.has('access-control-allow-origin')).toBe(false)
   expect(remote.headers.get('set-cookie')).toContain('Secure')
 })
+
+describe('optional Core Trust binding',()=>{
+  const trust_guardrails={api_version:'v1',base:'/api/trust',hard_caps:true,audit:true}
+  it('keeps discovery public at Core and forwards only verified credentials and surface',async()=>{
+    const {env,session}=fixture()
+    session.surface='mobile'
+    const credential='Bearer '+crypto.randomUUID()
+    const calls:Request[]=[]
+    env.CORE={fetch:async(req:Request)=>{
+      calls.push(req)
+      return req.url.endsWith('/api/capabilities')?Response.json({capabilities:{trust_guardrails}}):
+        Response.json({ok:true,api_version:'v1',policy:await req.json(),audit_id:'event'})
+    }}
+    const response=await worker.fetch(new Request('https://example.test/api/trust/caps',{
+      method:'PUT',headers:{Authorization:credential,'X-Blasto-Surface':'web','X-Blasto-User-Id':'other',
+        'Content-Type':'application/json',Origin:'https://example.test'},
+      body:JSON.stringify({scope:'user',daily:{tokens:0}})
+    }),env)
+    expect(await response.json()).toMatchObject({ok:true,policy:{scope:'user',daily:{tokens:0}}})
+    expect(calls).toHaveLength(2)
+    expect(calls[0].headers.has('Authorization')).toBe(false)
+    expect(calls[1].headers.get('Authorization')===credential).toBe(true)
+    expect(calls[1].headers.get('X-Blasto-Surface')).toBe('mobile')
+    expect(calls[1].headers.has('X-Blasto-User-Id')).toBe(false)
+    expect(calls[1].redirect).toBe('error')
+    expect(calls[1].method).toBe('PUT')
+    expect(calls[1].url).toBe('https://example.test/api/trust/caps')
+  })
+  it('preserves filtered CSV and Core status details without relaying raw errors',async()=>{
+    const {env,request}=fixture()
+    env.CORE={fetch:async(req:Request)=>{
+      const url=new URL(req.url)
+      if(url.pathname==='/api/capabilities')return Response.json({capabilities:{trust_guardrails}})
+      if(url.searchParams.get('q')==='a & b'&&url.searchParams.get('format')==='csv')
+        return new Response('id,at\n',{headers:{'Content-Type':'text/csv'}})
+      return Response.json({ok:false,api_version:'v1',code:'cap_exceeded',error:'upstream details',
+        frozen:true,metric:'tokens'},{status:429})
+    }}
+    const csv=await request('trust/audit/export?q=a%20%26%20b&format=csv')
+    expect(csv.headers.get('cache-control')).toBe('no-store')
+    expect(csv.headers.get('content-type')).toBe('text/csv')
+    expect(await csv.text()).toBe('id,at\n')
+    const failure=await request('trust/usage')
+    expect(failure.status).toBe(429)
+    expect(await failure.json()).toEqual({ok:false,api_version:'v1',code:'cap_exceeded',
+      error:'cap_exceeded',frozen:true,metric:'tokens'})
+    env.CORE.fetch=async()=>Response.json({capabilities:{}})
+    expect(await (await request('capabilities')).json()).not.toHaveProperty('trust_guardrails')
+    expect((await request('trust/caps')).status).toBe(404)
+  })
+})

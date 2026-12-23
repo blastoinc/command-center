@@ -7,6 +7,7 @@ import ai from '../shared/ai-gateway.js';
 import bots from '../shared/bot-control.js';
 import {surfaces} from '../shared/control-plane.js';
 import {sse} from '../shared/sync-hub.js';
+import trust from '../shared/trust-guardrails.js';
 
 process.chdir(fileURLToPath(new URL('..',import.meta.url)));
 const read=file=>readFileSync(file,'utf8');
@@ -47,7 +48,7 @@ assert(read('web/wrangler.toml').includes('ASTRA_MODEL_ID = "astra-6.3-ultra"'))
 assert.deepEqual(s.rbac.permissions.toSorted(),rbac.permissions.toSorted());
 assert.deepEqual(s.rbac.roles.toSorted(),Object.keys(rbac.roles).sort());
 for(const [k,v] of Object.entries(engine.schema))assert.deepEqual(s.standards[k],v);
-assert(s.routes.every(r=>/^(GET|PATCH|POST) \/api\/[\w:/-]+$/.test(r)));
+assert(s.routes.every(r=>/^(GET|PATCH|POST|PUT) \/api\/[\w:/-]+$/.test(r)));
 assert.equal(new Set(s.routes).size,s.routes.length);
 for(const route of ['home','health','capabilities','rbac/me','bots','standards','audit','sync/stream','attention'])
   assert(s.routes.includes('GET /api/'+route));
@@ -66,6 +67,17 @@ assert(read('web/src/panels.js').includes("panel(t('help')"));
 const api=json('contracts/api-v1.json');
 assert.equal(api.version,'v1');
 assert.deepEqual(api.routes.map(r=>r.method+' '+r.path).sort(),s.routes.toSorted());
+assert(s.capabilities.includes('trust_guardrails'));
+assert.equal(s.trust_guardrails.base,trust.base);
+assert.equal(s.trust_guardrails.api_version,api.$defs.TrustCapabilities.properties.api_version.const);
+assert.deepEqual(s.trust_guardrails.flags,trust.flags);
+for(const flag of trust.flags)assert.equal(api.$defs.TrustCapabilities.properties[flag].type,'boolean');
+const forwarded=api.routes.filter(r=>r.path.startsWith(trust.base+'/'));
+assert.equal(forwarded.length,Object.keys(trust.routes).length);
+for(const route of forwarded){
+  const key=route.method+' '+route.path.slice(trust.base.length);
+  assert.equal(route.flag,trust.routes[key][0],key);
+}
 assert(api['help-assistant']);
 assert.deepEqual(api.$defs.Surface.enum.toSorted(),surfaces.toSorted());
 assert.equal(api.$defs.SurfaceRequired.properties.error.const,'surface_required');

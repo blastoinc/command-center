@@ -4,6 +4,7 @@ import core from '../../shared/control-plane.js'
 import ai from '../../shared/ai-gateway.js'
 import sync from '../../shared/sync-hub.js'
 import access from '../../shared/rbac.js'
+import trust from '../../shared/trust-guardrails.js'
 import {verifyBearer,type SsoConfig} from './sso.ts'
 
 type Data = Record<string, any>
@@ -14,6 +15,7 @@ export type Env = SsoConfig & LicenseEnv & {
   BLASTO_LOCAL_MODE?:string
   ASTRA_MODEL_ID: string
   IDENTITY?: Binding
+  CORE?: Binding
   ASTRA?: Binding
   ASTRA_URL?: string
   ASTRA_TOKEN?: string
@@ -37,8 +39,27 @@ function surfaceError(session:Data) {
     (session.cc_surface!==undefined && session.cc_surface!==session.surface)) return json({},401)
 }
 function failure(e:unknown) {
+  if(e instanceof trust.TrustError) return json(e.data,e.status)
   const status=e instanceof ai.AstraModelViolationError?503:(e as Data)?.status||400
   return json({error:status===503?'model_unavailable':'request_failed'},status)
+}
+// Forward just the caller's credential to the optional Core binding. Never put it
+// in a session snapshot or let discovery select a destination.
+function coreClient(binding:Binding,request:Request) {
+  return (method:string,path:string,body?:unknown,surface?:string)=>{
+    const headers=new Headers()
+    if(surface){
+      const auth=request.headers.get('authorization')?'authorization':'cookie'
+      for(const key of [auth,'origin','accept-language']){
+        const value=request.headers.get(key)
+        if(value) headers.set(key,value)
+      }
+      headers.set('X-Blasto-Surface',surface)
+    }
+    if(body!==undefined) headers.set('Content-Type','application/json')
+    return binding.fetch(new Request(new URL(path,request.url),{method,headers,redirect:'error',
+      body:JSON.stringify(body),signal:AbortSignal.timeout(10000)}))
+  }
 }
 function post(url:string,data:unknown,signal?:AbortSignal) {
   return new Request(url,{method:'POST',redirect:'error',headers:{'content-type':'application/json'},body:JSON.stringify(data),signal})
@@ -109,10 +130,18 @@ export default {
         if(!access.validId(tenant)||tenant!==session.manifest?.tenant_id) return json({},403)
         const raw=request.method==='GET'?'':await request.text()
         if(raw.length>65536) return json({},413)
+        const isTrust=url.pathname.startsWith('/api/trust/')
         const packet={session,method:request.method,path:url.pathname.slice(4),
           locale:request.headers.get('accept-language')?.startsWith('es')?'es':'en',
-          body:raw?JSON.parse(raw):{}}
-        return await env.TENANTS.get(env.TENANTS.idFromName(tenant)).fetch(post('https://tenant/dispatch',packet))
+          body:raw?JSON.parse(raw):isTrust&&request.method==='GET'?Object.fromEntries(url.searchParams):{}}
+        const dispatch=post(url.origin+'/dispatch',packet)
+        if(env.CORE&&(isTrust||packet.path==='/confirm')){
+          for(const key of ['authorization','cookie','origin','accept-language']){
+            const value=request.headers.get(key)
+            if(value) dispatch.headers.set(key,value)
+          }
+        }
+        return await env.TENANTS.get(env.TENANTS.idFromName(tenant)).fetch(dispatch)
       } catch(e){return failure(e)}
     }
   }
@@ -200,10 +229,11 @@ export class Tenant {
       if(!this.plane) this.init({manifest})
       const old=this.plane.manifest()
       if(old.tenant_id!==identity.tenant_id||manifest.tenant_id!==old.tenant_id) return json({},403)
-      dirty=dirty||method!=='GET'||manifest.revision>old.revision
+      dirty=dirty||(method!=='GET'&&!path.startsWith('/trust/'))||manifest.revision>old.revision
       if(manifest.revision>old.revision) this.plane.provision(manifest)
       if(manifest.revision<old.revision) return json({},409)
-      const call=this.plane.session(identity,{custom,surface,locale,adapter:adapter===true})
+      const call=this.plane.session(identity,{custom,surface,locale,adapter:adapter===true,
+        core:this.env.CORE?coreClient(this.env.CORE,request):undefined})
       if(method==='GET'&&path==='/sync/stream') {
         const plane=this.plane
         let close:()=>void
@@ -228,7 +258,11 @@ export class Tenant {
         this.plane.ingest(body)
         return json({ok:true})
       }
-      return json(await call(method,path,body))
+      const result=await call(method,path,body)
+      if(path==='/trust/audit/export'&&typeof result==='string')
+        return new Response(result,{headers:{'Content-Type':'text/csv','Cache-Control':'no-store',
+          'Content-Disposition':'attachment; filename="audit.csv"'}})
+      return json(result)
     }catch(e){return failure(e)}
     finally {
       if(this.plane&&dirty) {
