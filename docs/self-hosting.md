@@ -1,5 +1,9 @@
 # Self-hosting Command Center Web
 
+This page is for operators and installer developers. If you only want to use Command Center, read [Install Command Center](install.md).
+
+The [stack installer](https://github.com/blastoinc/stack-installer) is intended to handle the steps on this page. It has not been released yet, so operators must complete them manually. [Blasto Node](https://github.com/blastoinc/node-desktop) sets up compute and the AI worker separately.
+
 ## Before rollout
 
 Confirm that Blasto Admin supports the check-in protocol below and obtain the base64url-encoded SPKI DER Ed25519 public key through a trusted channel. This repository contains the client side only. An incompatible endpoint or missing key will lock tenant access. Back up storage before deploying. Configure the same key and Admin origin on existing Workers. Durable Objects retain their existing snapshot and audit tables.
@@ -7,6 +11,8 @@ Confirm that Blasto Admin supports the check-in protocol below and obtain the ba
 Copy [.env.example](../.env.example) to a private .env file. Set BLASTO_LICENSE_KEY (the secret issued by Admin), LICENSE_ED25519_PUBLIC_KEY and IDENTITY_URL. The latter is an HTTPS origin serving GET /session using the browser cookie or Authorization header. Provide sign-in through your identity service. The API forwards successful session cookies and does not issue identities. For Core bearer clients configure SSO_CLIENT_ID and optionally SSO_ISSUER_URL. See the [authentication and model settings](../README.md) for required claims, surface binding, ASTRA_URL and ADAPTERS_URL.
 
 ## Choose a database
+
+On Workers, choose Hyperdrive with MySQL (recommended) or D1. On Node or Docker, connect to MySQL directly.
 
 From a checkout, run setup with Node 22:
 
@@ -24,7 +30,7 @@ Setup asks where Command Center Web will run, then which database to use. It edi
 | Node or Docker | SQLite | `sqlite` | `SQLITE_PATH` |
 | Node or Docker | PostgreSQL | `postgres` | `DATABASE_URL` |
 
-Hyperdrive with MySQL is recommended because it is more reliable than D1. D1 suits many installations and needs no database server. Hyperdrive and D1 are Cloudflare bindings. On Node, connect to MySQL directly.
+Hyperdrive with MySQL is recommended because it is more reliable than D1. D1 suits many installations and needs no database server. Hyperdrive and D1 are Cloudflare bindings, so they are not available on Node or Docker.
 
 Workers also need `fetch_redirect_error` in `compatibility_flags`. Without it authenticated requests return HTTP 400. Setup adds each flag unless `compatibility_date` already enables it: 2026-08-04 for `nodejs_compat` and 2026-12-22 for `fetch_redirect_error`.
 
@@ -46,6 +52,16 @@ npx wrangler d1 create command-center
 ```
 
 Hyperdrive caches reads by default. **Keep caching disabled for this configuration.** Cached tenant state causes stale views and rejected writes. For an existing configuration, run `npx wrangler hyperdrive update <id> --caching-disabled`.
+
+### Requirements for installers
+
+An installer should ask the end user only for the database choice and, when needed, a domain. It must handle the rest without asking the user to paste keys:
+
+1. Create the database resource. For Hyperdrive, disable caching.
+2. Run `scripts/setup.mjs` with `--runtime`, `--database` and, on Workers, `--id`. Setup never accepts a connection string or another secret.
+3. Set the license key, the trusted Admin public key and the identity settings described in [Before rollout](#before-rollout). On Workers, store secrets in the Worker secret store. On Node, keep them in a private .env file. On Node with MySQL or PostgreSQL, also set DATABASE_URL.
+4. Keep secrets out of command output and logs.
+5. For an existing installation, keep the current STORAGE_BACKEND unless the user asks to change it. Follow [Change the database of an existing installation](#change-the-database-of-an-existing-installation).
 
 ## Deployment
 

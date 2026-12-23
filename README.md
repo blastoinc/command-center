@@ -10,9 +10,17 @@ This repository contains the React web app, the Cloudflare Worker API, the share
 
 The [service spec](spec/service.json) and [localization spec](spec/i18n.json) use BlastoSpec v5. The [v1 API contract](contracts/api-v1.json) describes the existing `/api` routes. Each route lists its method, path, request body and successful response. Resolve JSON Schema references against `$defs` in the same file. Keep this contract and the service route list in sync when changing the API.
 
-## Setup
+## Install
 
-Run `node scripts/setup.mjs` with Node 22 to choose the database. On Cloudflare Workers, choose Hyperdrive with MySQL (`STORAGE_BACKEND=hyperdrive`, recommended because it is more reliable than D1) or D1 (`STORAGE_BACKEND=d1`), which suits many installations. On Node or Docker, setup recommends a direct MySQL connection (`STORAGE_BACKEND=mysql`). Existing installations keep their current backend. See [Choose a database](docs/self-hosting.md#choose-a-database).
+Start with [Install Command Center](docs/install.md). It explains the database choice in plain language: **Hyperdrive with MySQL (recommended)** or **D1**.
+
+| Component | Responsibility |
+| --- | --- |
+| [Stack installer](https://github.com/blastoinc/stack-installer) | Technical setup of the Blasto stack, in a graphical app or on the command line. Not released yet. |
+| [Blasto Node](https://github.com/blastoinc/node-desktop) | Compute and the AI worker on a computer. |
+| This repository | The Command Center configuration and the `scripts/setup.mjs` command that writes the database choice. |
+
+The end user should provide at most a domain and should never paste keys. Operators who install without the stack installer should follow [Self-hosting](docs/self-hosting.md). Existing installations keep their current database.
 
 ## Review
 
