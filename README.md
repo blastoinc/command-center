@@ -54,7 +54,7 @@ Set the following variables in the deployment environment. Keep bearer secrets i
 | `CORE_SSO_URL` | Public HTTPS origin of Blasto Core, which is also its token issuer. `SSO_ISSUER_URL` is used if this is absent. |
 | `CORE_SSO_CLIENT_ID` | Client ID registered in Core for the `command_center` app. Falls back to `SSO_CLIENT_ID`, then `command-center`. |
 | `CORE_SSO_CLIENT_SECRET` | Client secret from Core. Together with the URL it enables browser sign-in. It also signs the session cookie, so rotating it signs browsers out. |
-| `SSO_CLIENT_ID` | Client ID accepted for bearer tokens, in addition to `CORE_SSO_CLIENT_ID`. |
+| `SSO_CLIENT_ID` | Optional. One more client ID accepted for bearer tokens, in addition to `CORE_SSO_CLIENT_ID`, `command-center-desktop` and `command-center-mobile`. |
 | `SSO_ISSUER_URL` | Exact HTTPS issuer when `CORE_SSO_URL` is absent, default `https://auth.blasto.dev`. Configure an override only alongside the client ID. |
 | `LICENSE_TENANT_ID` | Optional tenant in the signed license, for a single-tenant installation. Without it, the tenant of each session must match the license. |
 | `ASTRA_MODEL_ID` | Required model pin, `astra-6.3-ultra`. |
@@ -78,7 +78,7 @@ Open-source [core-safety](https://github.com/blastoinc/core-safety) is always on
 
 Send the ID or access token as `Authorization: Bearer <JWT>`. The Worker reads `/.well-known/openid-configuration` beneath the issuer and requires its issuer and `jwks_uri` to match that issuer and its `/.well-known/jwks.json`. The JWT must identify a signing key by `kid` and use RS256 (at least 2048 bits) or ES256 (P-256).
 
-- Set `iss` to the exact issuer. Include the client ID in `aud`. For multiple audiences, include `azp`. Whenever present, `azp` must equal the client ID. Send `iat`, `exp` and optional `nbf` as Unix seconds. Clock tolerance is 30 seconds.
+- Set `iss` to the exact issuer. Include an accepted client ID in `aud`: `command-center-desktop`, `command-center-mobile`, `CORE_SSO_CLIENT_ID` or `SSO_CLIENT_ID`. The desktop and mobile IDs need no configuration here. For multiple audiences, include `azp`. Whenever present, `azp` must equal that client ID. Send `iat`, `exp` and optional `nbf` as Unix seconds. Clock tolerance is 30 seconds.
 - Core must issue trusted top-level `tenant_id`, `sub` (user ID), built-in `role` and a `manifest` object for the same tenant. Include `store_ids`, `team_ids` and `product_scopes` as applicable. Reserve `adapter: true` for trusted telemetry services. Provision these claims from server records and prevent users from editing them.
 - Only the verified tenant selects the Durable Object. The subject owns undo and private conversations and handoffs, and supplies the audit actor. Audit readers still see authorized resource history.
 - A failed Core bearer check returns 401 without another attempt. With browser sign-in configured, cookies are checked only with Core. Otherwise an existing deployment can keep a custom IDENTITY binding (IDENTITY_URL on Node) that authenticates `GET /session`. Without an authentication path the Worker returns 401.

@@ -10,6 +10,8 @@ export type SsoConfig = {
 export type Claims = Record<string,unknown>
 type SigningKey = JsonWebKey & {kid?:string}
 const skew=30
+// Public client IDs of the desktop and mobile apps in Core. Only bearer checks accept them.
+export const nativeClients:readonly string[]=['command-center-desktop','command-center-mobile']
 
 export function requireValid(condition:unknown):asserts condition {
   if(!condition) throw new Error('Invalid SSO session')
@@ -89,11 +91,11 @@ function timestamp(value:unknown):value is number {
   return typeof value==='number' && Number.isSafeInteger(value) && value>=0
 }
 
-/** The claims of a current token that the issuer signed for this app. */
-export async function verifyToken(token:string,config:SsoConfig,type?:string) {
+/** The claims of a current token that the issuer signed for this app or one of the extra clients. */
+export async function verifyToken(token:string,config:SsoConfig,type?:string,extra:readonly string[]=[]) {
   const issuer=issuerOf(config)
-  // A native client can keep its own SSO_CLIENT_ID next to the browser's client.
-  const clients=[config.SSO_CLIENT_ID,clientOf(config)].filter(client=>client?.trim())
+  // SSO_CLIENT_ID can name one more client next to the browser's client.
+  const clients=[config.SSO_CLIENT_ID,clientOf(config),...extra].filter(client=>client?.trim())
   const url=new URL(issuer)
   requireValid(clients.length && url.protocol==='https:' && !url.username &&
     !url.password && !url.search && !url.hash)
@@ -124,7 +126,7 @@ export function project(claims:Claims) {
 export async function bearerClaims(authorization:string,config:SsoConfig) {
   const bearer=/^Bearer +([^\s,]+)$/i.exec(authorization)
   requireValid(bearer)
-  const claims=await verifyToken(bearer[1],config)
+  const claims=await verifyToken(bearer[1],config,undefined,nativeClients)
   requireValid(!revoked(claims.sid))
   return claims
 }
