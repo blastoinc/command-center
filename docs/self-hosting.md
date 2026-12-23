@@ -6,7 +6,7 @@ The [stack installer](https://github.com/blastoinc/stack-installer) is intended 
 
 ## Before rollout
 
-In protected deployments, Core requests pass through open-source [core-safety](https://github.com/blastoinc/core-safety). Clients should show the reason returned with `safety_blocked` and display the supportive S4 `safe_response` with its crisis resources when present.
+Open-source [core-safety](https://github.com/blastoinc/core-safety) is always on in front of every Blasto Core deployment. It runs in enforce mode, blocks serious public safety harms and fails closed on content requests. Clients should show the reason returned with `safety_blocked` and display the supportive S4 `safe_response` with its crisis resources when present.
 
 Confirm that Blasto Admin supports the check-in protocol below and obtain the base64url-encoded SPKI DER Ed25519 public key through a trusted channel. This repository contains the client side only. An incompatible endpoint or missing key will lock tenant access. Back up storage before deploying. Configure the same key and Admin origin on existing Workers. Durable Objects retain their existing snapshot and audit tables.
 

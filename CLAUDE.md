@@ -12,4 +12,4 @@ For Trust & Guardrails, follow the v1 contract in blastoinc/core (spec/trust-gua
 
 ## Core safety
 
-In protected deployments, Core requests pass through open-source [core-safety](https://github.com/blastoinc/core-safety). Clients should show the reason returned with `safety_blocked` and display the supportive S4 `safe_response` with its crisis resources when present.
+Open-source [core-safety](https://github.com/blastoinc/core-safety) is always on in front of every Blasto Core deployment. It runs in enforce mode, blocks serious public safety harms and fails closed on content requests. Clients should show the reason returned with `safety_blocked` and display the supportive S4 `safe_response` with its crisis resources when present.
