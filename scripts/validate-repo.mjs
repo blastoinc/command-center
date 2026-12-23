@@ -48,6 +48,14 @@ assert(read('web/wrangler.toml').includes('ASTRA_MODEL_ID = "astra-6.3-ultra"'))
 assert.deepEqual(s.rbac.permissions.toSorted(),rbac.permissions.toSorted());
 assert.deepEqual(s.rbac.roles.toSorted(),Object.keys(rbac.roles).sort());
 for(const [k,v] of Object.entries(engine.schema))assert.deepEqual(s.standards[k],v);
+assert.deepEqual(s.storage.recommended,{cloudflare:'hyperdrive',node:'mysql'});
+assert.deepEqual(Object.keys(s.storage.cloudflare),['hyperdrive','d1']);
+for(const runtime of ['cloudflare','node'])for(const name of Object.keys(s.storage[runtime]))
+  assert(json('shared/locales/en.json')['setup_'+name],name);
+for(const option of Object.values(s.storage.cloudflare))read('web/'+option.main);
+const guide=read('docs/self-hosting.md');
+for(const name of [...Object.keys(s.storage.cloudflare),...Object.keys(s.storage.node),...Object.keys(s.storage.existing)])
+  assert(guide.includes('STORAGE_BACKEND='+name),name);
 assert(s.routes.every(r=>/^(GET|PATCH|POST|PUT) \/api\/[\w:/-]+$/.test(r)));
 assert.equal(new Set(s.routes).size,s.routes.length);
 for(const route of ['home','health','capabilities','rbac/me','bots','standards','audit','sync/stream','attention'])

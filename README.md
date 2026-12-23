@@ -10,6 +10,10 @@ This repository contains the React web app, the Cloudflare Worker API, the share
 
 The [service spec](spec/service.json) and [localization spec](spec/i18n.json) use BlastoSpec v5. The [v1 API contract](contracts/api-v1.json) describes the existing `/api` routes. Each route lists its method, path, request body and successful response. Resolve JSON Schema references against `$defs` in the same file. Keep this contract and the service route list in sync when changing the API.
 
+## Setup
+
+Run `node scripts/setup.mjs` with Node 22 to choose the database. On Cloudflare Workers, choose Hyperdrive with MySQL (`STORAGE_BACKEND=hyperdrive`, recommended because it is more reliable than D1) or D1 (`STORAGE_BACKEND=d1`), which suits many installations. On Node or Docker, setup recommends a direct MySQL connection (`STORAGE_BACKEND=mysql`). Existing installations keep their current backend. See [Choose a database](docs/self-hosting.md#choose-a-database).
+
 ## Review
 
 Use Node 22 for the dependency-free checks.
@@ -24,7 +28,7 @@ GitHub Actions runs the shared checks and handles dependency installation, web t
 
 ## Operation
 
-- The Worker serves the React application and routes authenticated requests to one SQLite-backed Durable Object per tenant. SSE carries refresh signals. Clients fetch a new scoped view on a signal, reconnect and periodically refresh. The home projection includes up to 40 recent turns. Only the most recent turns and a compact prior context enter the assistant request.
+- The Worker serves the React application and routes authenticated requests to one Durable Object per tenant. Tenant state is stored in the configured database. SSE carries refresh signals. Clients fetch a new scoped view on a signal, reconnect and periodically refresh. The home projection includes up to 40 recent turns. Only the most recent turns and a compact prior context enter the assistant request.
 - Native clients send a bearer session in `Authorization` and their locale in `Accept-Language`. The browser uses a session cookie through IDENTITY. Only `GET /api/health` accepts requests without credentials. If a cookie or authorization header is present, the Worker checks the session there too.
 - Help Assistant opens the bundled [English](web/docs/en.md) or [Spanish](web/docs/es.md) guide without a model or API request. Command Center Web uses the saved language first, then Spanish for browsers reporting an `es` locale and English otherwise.
 - Tier 0 reads need no confirmation. Tier 1 writes return a revision-checked undo identifier. On CarPlay they require a brief spoken confirmation. Tier 2 always returns scope and impact for review or parks the command on CarPlay. POST /api/confirm consumes the server-issued id once within five minutes. A change to the resource invalidates approval. Review a parked item from a non-driving surface to request a fresh confirmation.
@@ -37,6 +41,8 @@ Set the following variables in the deployment environment. Keep bearer secrets i
 
 | Variable | Purpose |
 | --- | --- |
+| `STORAGE_BACKEND` | Tenant database: `hyperdrive`, `d1`, or `cloudflare` for existing Durable Object storage. Use setup to change it. |
+| `HYPERDRIVE`, `DB` | Hyperdrive or D1 binding for the selected database. |
 | `SSO_CLIENT_ID` | Registered Blasto Core OIDC client ID. Set it to enable bearer verification. |
 | `SSO_ISSUER_URL` | Exact HTTPS issuer, default `https://auth.blasto.dev`. Configure an override only alongside the client ID. |
 | `ASTRA_MODEL_ID` | Required model pin, `astra-6.3-ultra`. |
