@@ -11,3 +11,7 @@ Use Node 22. Run the validator and dependency-free Node suites documented in REA
 Keep the Worker and native server on the same Tenant handler. Keep Node imports out of the Worker bundle. Require Ed25519 licensing on all deployments, including local HTTP and alarm dispatch. Preserve snapshots, audit and pending work on suspension. Keep the v1 billing envelope, shared/license.js, spec/service.json, both catalogs and docs/self-hosting.md aligned. Use generated test keys.
 
 Distribute compiled output only. The Cloudflare Worker, web frontend and Docker image must be minified and must never contain raw application source, source maps or source map references. Keep `minify = true` and `upload_source_maps = false` in web/wrangler.toml, `sourcemap: false` in web/vite.config.ts, and only `dist` and `server.mjs` in the Docker runtime stage. CI enforces this with scripts/verify-compiled.mjs.
+
+## Core safety
+
+In protected deployments, Core requests pass through open-source [core-safety](https://github.com/blastoinc/core-safety). Clients should show the reason returned with `safety_blocked` and display the supportive S4 `safe_response` with its crisis resources when present.

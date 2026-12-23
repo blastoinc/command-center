@@ -70,6 +70,8 @@ Users with remediation access can simulate an authorized target. The control pla
 
 ### Blasto Core sessions
 
+In protected deployments, Core requests pass through open-source [core-safety](https://github.com/blastoinc/core-safety). Clients should show the reason returned with `safety_blocked` and display the supportive S4 `safe_response` with its crisis resources when present.
+
 Send the ID or access token as `Authorization: Bearer <JWT>`. The Worker reads `/.well-known/openid-configuration` beneath the issuer and requires its issuer and `jwks_uri` to match that issuer and its `/.well-known/jwks.json`. The JWT must identify a signing key by `kid` and use RS256 (at least 2048 bits) or ES256 (P-256).
 
 - Set `iss` to the exact issuer. Include the client ID in `aud`. For multiple audiences, include `azp`. Whenever present, `azp` must equal the client ID. Send `iat`, `exp` and optional `nbf` as Unix seconds. Clock tolerance is 30 seconds.
