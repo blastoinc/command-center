@@ -5,7 +5,7 @@ import {fileURLToPath,pathToFileURL} from 'node:url';
 
 const root=new URL('..',import.meta.url);
 const read=file=>readFileSync(new URL(file,root),'utf8');
-const storage=JSON.parse(read('spec/service.json')).storage;
+const storage=JSON.parse(read('spec/service.blastospec')).storage;
 const hex='[0-9a-f]';
 const resources={
   hyperdrive:{

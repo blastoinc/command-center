@@ -15,3 +15,5 @@ build/
 /web/data/
 /web/objects/
 /web/server.mjs
+
+docs/blastospec-drift.md
