@@ -2,6 +2,8 @@ upload_source_maps = false
 name = "command-center"
 main = "worker/index.ts"
 compatibility_date = "2026-01-01"
+# Required for redirect: "error" on dates before 2026-12-22. Without it authenticated requests fail.
+compatibility_flags = ["fetch_redirect_error"]
 [assets]
 directory = "./dist"
 run_worker_first = ["/api/*"]
