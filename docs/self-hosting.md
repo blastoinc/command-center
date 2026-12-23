@@ -18,6 +18,8 @@ The identity Worker in identity/ is the service that web/wrangler.toml binds as 
 npx wrangler deploy --config ../identity/wrangler.toml
 ```
 
+Wrangler bundles and minifies this Worker without source maps. The `command-center-d1-bundle` CI artifact includes the same build as identity/index.js. To deploy that file without rebuilding it, pass its path to `wrangler deploy` with `--no-bundle` and the same `--config`.
+
 1. Set LICENSE_TENANT_ID to the tenant in the signed license. The default is `default`. A different value results in HTTP 402.
 2. Set BLASTO_INVITE_SERVICE_SECRET as a Worker secret to require an invite. **Without it, the first visitor to reach the site can create the owner account.** Set it, or restrict access to the site, before you publish the domain.
 3. Open the site and create the owner. Setup closes permanently after that. There is no password reset.

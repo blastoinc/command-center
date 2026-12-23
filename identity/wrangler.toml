@@ -2,7 +2,7 @@ name = "command-center-identity"
 main = "index.mjs"
 compatibility_date = "2026-01-01"
 compatibility_flags = ["global_fetch_strictly_public", "fetch_redirect_error"]
-no_bundle = true
+minify = true
 upload_source_maps = false
 # Reach this Worker only through the IDENTITY service binding in web/wrangler.toml.
 workers_dev = false
