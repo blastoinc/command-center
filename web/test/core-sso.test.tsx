@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs'
 import {renderToStaticMarkup} from 'react-dom/server'
 import worker from '../worker'
 import {nativeClients} from '../worker/sso'
-import {SignIn} from '../src/signin'
+import {SignIn,SignInErrorBanner,takeSignInError} from '../src/signin'
 import {admin,coreFixture} from './core-fixture'
 
 const core='https://core.example.test'
@@ -419,5 +419,67 @@ it('renders a localized Core sign-in link',()=>{
     expect(html).toContain('href="/api/auth/sso/login"')
     expect(html).toContain(catalog.signInCore)
     expect(html).not.toContain('<input')
+    expect(html).not.toContain('role="alert"')
   }
+})
+it('renders a prominent red alert for every failed sign-in',()=>{
+  const codes=['invalid_credentials','sign_in_failed','mfa_required','turnstile_failed','identity_unavailable','network'] as const
+  const keys={invalid_credentials:'signInErrorInvalidCredentials',sign_in_failed:'signInErrorFailed',
+    mfa_required:'signInErrorMfaRequired',turnstile_failed:'signInErrorTurnstile',
+    identity_unavailable:'signInErrorUnavailable',network:'signInErrorNetwork'}
+  for(const lang of ['en','es']){
+    const catalog=JSON.parse(readFileSync(new URL('../../shared/locales/'+lang+'.json',import.meta.url),'utf8')) as Record<string,string>
+    const t=(key:string)=>catalog[key]
+    for(const code of codes){
+      const html=renderToStaticMarkup(<SignIn auth={{authenticated:false,sso_enabled:true,sso_login_url:'/api/auth/sso/login'}}
+        t={t} error={code}/>)
+      expect(html).toContain('role="alert"')
+      expect(html).toContain('aria-live="assertive"')
+      expect(html).toContain('class="signin-error"')
+      expect(html).toContain(catalog.signInErrorTitle)
+      expect(html).toContain(catalog[keys[code]])
+    }
+    const unknown=renderToStaticMarkup(<SignInErrorBanner error="stack_trace_internal" t={t}/>)
+    expect(unknown).toContain(catalog.signInErrorFailed)
+    expect(unknown).not.toContain('stack_trace_internal')
+  }
+})
+it('reads a public sign-in error from the query and ignores unknown details',()=>{
+  const seen:string[]=[]
+  expect(takeSignInError('?signin_error=access_denied',url=>seen.push(url))).toBe('access_denied')
+  expect(takeSignInError('signin_error=not-a-real-error&keep=1',url=>seen.push(url))).toBe('sign_in_failed')
+  expect(takeSignInError('',url=>seen.push(url))).toBe('')
+  expect(seen[0]).not.toContain('signin_error')
+})
+it('returns browser sign-in failures to the login card',async()=>{
+  const html={'accept':'text/html'}
+  const failed=await sso.finish(await sso.start(),{state:'other'})
+  expect(failed.status).toBe(400)
+  expect(await failed.json()).toEqual({error:'invalid_state'})
+  const started=await sso.start()
+  const browser=await worker.fetch(new Request(origin+'/api/auth/sso/callback?'+new URLSearchParams({
+    code:sso.state.code,state:'other'}),{headers:{...html,cookie:started.cookie}}),sso.env)
+  expect(browser.status).toBe(302)
+  expect(browser.headers.get('location')).toBe('/?signin_error=invalid_state')
+  expect(await browser.text()).toBe('')
+  sso.state.allowed=false
+  const deniedStart=await sso.start()
+  const denied=await worker.fetch(new Request(origin+'/api/auth/sso/callback?'+new URLSearchParams({
+    code:sso.state.code,state:deniedStart.target.searchParams.get('state')!}),
+    {headers:{...html,cookie:deniedStart.cookie}}),sso.env)
+  expect(denied.status).toBe(302)
+  expect(denied.headers.get('location')).toBe('/?signin_error=access_denied')
+  sso.state.allowed=true
+  sso.state.down=true
+  const unavailableStart=await sso.start()
+  const unavailable=await worker.fetch(new Request(origin+'/api/auth/sso/callback?'+new URLSearchParams({
+    code:sso.state.code,state:unavailableStart.target.searchParams.get('state')!}),
+    {headers:{...html,cookie:unavailableStart.cookie}}),sso.env)
+  expect(unavailable.status).toBe(302)
+  expect(unavailable.headers.get('location')).toBe('/?signin_error=identity_unavailable')
+  sso.state.down=false
+  delete sso.env.CORE_SSO_CLIENT_SECRET
+  const unconfigured=await worker.fetch(new Request(origin+'/api/auth/sso/login',{headers:html}),sso.env)
+  expect(unconfigured.status).toBe(302)
+  expect(unconfigured.headers.get('location')).toBe('/?signin_error=sso_not_configured')
 })

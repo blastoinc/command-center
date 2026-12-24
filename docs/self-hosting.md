@@ -29,7 +29,7 @@ People sign in with their Blasto Core account. Command Center stores no password
    }
    ```
 
-2. Set CORE_SSO_URL to the public HTTPS origin of Core. Set CORE_SSO_CLIENT_SECRET as a Worker secret, or in the private .env file on Node. Set CORE_SSO_CLIENT_ID if the ID is not `command-center`.
+2. Set CORE_SSO_URL to the public HTTPS origin of Core. Set CORE_SSO_CLIENT_SECRET as a Worker secret, or in the private .env file on Node. Set CORE_SSO_CLIENT_ID if the ID is not `command-center`. Failed browser sign-in returns to the Command Center Web sign-in card with a visible error.
    Turnstile on legacy `POST /api/auth/login` is optional. Leave TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY empty to disable it. To enable it, set both keys. Store TURNSTILE_SECRET_KEY as a Worker secret, or in the private .env file on Node. Do not commit either value. Set TURNSTILE_REQUIRED=true only when password login must refuse requests until both keys are present. Clients that still post a password must send `cf-turnstile-response` from a Turnstile widget with action `login`. Browser sign-in through Core `/authorize` and bearer tokens do not use this check.
 3. In Core, give each person a `command_center` role. Core owners already have access. Set `tenant_id` in the scopes of `apps.command_center` to the tenant in the signed license. Core sends `default` without it, and a tenant that differs from the license results in HTTP 402. For a single-tenant installation you can set LICENSE_TENANT_ID to the licensed tenant instead.
 4. List `store_ids` or `team_ids` for managers, operators and viewers. A manager needs at least one store. Command Center refuses `*`, so these people cannot sign in without a list. Owners and administrators need none.
