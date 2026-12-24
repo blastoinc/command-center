@@ -62,6 +62,7 @@ it('locks a busy button, shows a localized error beside it and retries only on r
 
 it('never shows raw server text',()=>{
   expect(explain({message:'<b>stack</b>',status:500},t).message).toBe(en.invalid)
+  expect(explain({error:'license_unavailable',status:503},t).message).toBe(en.license_unavailable)
   expect(explain(new TypeError('Failed to fetch'),t).message).toBe(en.signInErrorNetwork)
   expect(explain({code:'cap_exceeded',metric:'tokens',frozen:true},t).message).toBe([en.trust_cap_exceeded,en.tokens,en.frozen].join(' · '))
 })

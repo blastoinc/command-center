@@ -33,6 +33,7 @@
   "setup_saved": "Se guardó STORAGE_BACKEND={value} en {file}.",
   "setup_url": "Configure DATABASE_URL en {file}. Ejemplo: {value}",
   "setup_switch": "El valor anterior era {value}. Si esta instalación tiene datos, haga una copia de seguridad y lea docs/self-hosting.md antes de implementar.",
+  "license_unavailable": "La verificación de la licencia no está disponible temporalmente. Inténtelo de nuevo más tarde.",
   "billingTitle": "Suscripción suspendida",
   "billingBody": "Sus datos se conservan. Renueve su suscripción para recuperar el acceso.",
   "billingRenew": "Renovar la suscripción",
