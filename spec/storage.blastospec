@@ -1,0 +1,104 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "command-center-storage",
+  "repo": "blastoinc/command-center",
+  "revision": 1,
+  "purpose": "Persist one tenant snapshot and audit log. Setup recommends Hyperdrive with MySQL on Cloudflare and MySQL on Node. Existing Durable Object storage remains supported.",
+  "runtime": [
+    "cloudflare-worker",
+    "node",
+    "docker"
+  ],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "v1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "Never remove or rename endpoints, fields or capabilities, or change response shapes.",
+      "New request fields are optional with sensible defaults; new response fields are additive.",
+      "Keep contracts/api-v1.json, spec/service.blastospec and this module spec aligned."
+    ]
+  },
+  "architecture": {
+    "storage": {
+      "durable_backends": [
+        "hyperdrive",
+        "d1",
+        "durable_objects",
+        "mysql",
+        "sqlite",
+        "postgres"
+      ],
+      "blob_backends": [
+        "r2"
+      ],
+      "worker_local_rules": [
+        "scripts/setup.mjs writes STORAGE_BACKEND from spec/service.blastospec.",
+        "Hyperdrive caches must stay disabled for tenant state.",
+        "A failed save discards memory so unsaved state is never served."
+      ]
+    }
+  },
+  "invariants": [
+    {
+      "id": "setup-choice",
+      "rule": "Operators choose hyperdrive or d1 on Cloudflare, or mysql, sqlite or postgres on Node. Existing cloudflare Durable Object storage is not offered by setup.",
+      "severity": "must"
+    },
+    {
+      "id": "tenant-key",
+      "rule": "Only the verified session tenant selects storage. Hex-encoded tenant keys keep IDs distinct under case-insensitive MySQL collations.",
+      "severity": "must"
+    },
+    {
+      "id": "durable-dispatch",
+      "rule": "Never deliver outbox work before its outbox entry and audit record are durable.",
+      "severity": "must"
+    },
+    {
+      "id": "storage-unavailable",
+      "rule": "A tenant database that cannot confirm a request returns HTTP 503 storage_unavailable. Refresh before retrying a write.",
+      "severity": "must"
+    }
+  ],
+  "provides": [
+    {
+      "id": "command-center.storage.v1",
+      "api_version": "v1",
+      "capabilities": [
+        "hyperdrive",
+        "d1",
+        "mysql"
+      ],
+      "envelope": {
+        "success_fields": [],
+        "error_fields": [
+          "error"
+        ],
+        "content_type": "application/json"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true,
+        "min_supported_version": "v1"
+      },
+      "endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/health",
+          "auth": "none",
+          "response_fields": {
+            "ok": {
+              "type": "boolean"
+            },
+            "model_id": {
+              "type": "string"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "consumes": []
+}

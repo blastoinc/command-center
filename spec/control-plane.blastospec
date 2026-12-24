@@ -1,0 +1,307 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "command-center-control",
+  "repo": "blastoinc/command-center",
+  "revision": 1,
+  "purpose": "Run the tenant control plane: home, attention, confirmations, undo, desk handoff and chief-of-staff turns. Deterministic work stays independent of Astra. Only the control plane authorizes and executes tools.",
+  "runtime": [
+    "cloudflare-worker",
+    "node"
+  ],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "v1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "Never remove or rename endpoints, fields or capabilities, or change response shapes.",
+      "New request fields are optional with sensible defaults; new response fields are additive.",
+      "Keep contracts/api-v1.json, spec/service.blastospec and this module spec aligned."
+    ]
+  },
+  "invariants": [
+    {
+      "id": "deterministic",
+      "rule": "Keep deterministic work independent of Astra. The model may propose one tool. Only the control plane can authorize and execute it.",
+      "severity": "must"
+    },
+    {
+      "id": "confirm-once",
+      "rule": "POST /api/confirm consumes the server-issued id once within five minutes, on the same surface, identity and resource revision. A change to the resource invalidates approval.",
+      "severity": "must"
+    },
+    {
+      "id": "tier-rules",
+      "rule": "Tier 0 reads need no confirmation. Tier 1 writes return a revision-checked undo identifier and require spoken confirmation on CarPlay. Tier 2 always returns scope and impact for review or parks the command on CarPlay.",
+      "severity": "must"
+    },
+    {
+      "id": "undo-owner",
+      "rule": "Undo requires the original actor, an unchanged resource and a non-CarPlay surface.",
+      "severity": "must"
+    },
+    {
+      "id": "stale-tool",
+      "rule": "An in-flight tool cannot use a stale entitlement or a replaced resource. Those turns return HTTP 409.",
+      "severity": "must"
+    },
+    {
+      "id": "unowned-product",
+      "rule": "If a prompt or reply names pulse, vibe, php_pos or blastoclean outside the entitled products, return the localized unowned message.",
+      "severity": "must"
+    },
+    {
+      "id": "home-history",
+      "rule": "The home projection includes up to 40 recent turns. Only the most recent turns and a compact prior context enter the assistant request.",
+      "severity": "must"
+    }
+  ],
+  "provides": [
+    {
+      "id": "command-center.control.v1",
+      "api_version": "v1",
+      "discovery_endpoint": "/api/capabilities",
+      "capabilities": [
+        "calm-home",
+        "attention",
+        "desk-handoff",
+        "undo",
+        "help-assistant"
+      ],
+      "envelope": {
+        "success_fields": [],
+        "error_fields": [
+          "error"
+        ],
+        "content_type": "application/json"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true,
+        "min_supported_version": "v1"
+      },
+      "endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/capabilities",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "included": {
+              "type": "boolean",
+              "required": true
+            },
+            "products": {
+              "type": "array",
+              "required": true
+            },
+            "standards": {
+              "type": "array",
+              "required": true
+            },
+            "bots": {
+              "type": "boolean",
+              "required": true
+            },
+            "chief": {
+              "type": "boolean",
+              "required": true
+            },
+            "model_id": {
+              "type": "string",
+              "required": true
+            },
+            "trust_guardrails": {
+              "type": "object"
+            },
+            "tools": {
+              "type": "object",
+              "required": true
+            }
+          }
+        },
+        {
+          "method": "GET",
+          "path": "/api/home",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "me": {
+              "type": "object",
+              "required": true
+            },
+            "modules": {
+              "type": "object",
+              "required": true
+            },
+            "attention": {
+              "type": "array",
+              "required": true
+            },
+            "bots": {
+              "type": "array",
+              "required": true
+            },
+            "standards": {
+              "type": "array",
+              "required": true
+            },
+            "activated": {
+              "type": "array",
+              "required": true
+            },
+            "warnings": {
+              "type": "array",
+              "required": true
+            },
+            "summary": {
+              "type": "object",
+              "required": true
+            },
+            "history": {
+              "type": "array",
+              "required": true
+            },
+            "presets": {
+              "type": "array",
+              "required": true
+            },
+            "schema": {
+              "type": "object"
+            }
+          }
+        },
+        {
+          "method": "GET",
+          "path": "/api/attention",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "items": {
+              "type": "array",
+              "description": "JSON array response."
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/api/attention/:id/resolve",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "action": {
+              "type": "string"
+            },
+            "note": {
+              "type": "string"
+            }
+          },
+          "response_fields": {
+            "result": {
+              "type": "object",
+              "required": true
+            },
+            "audit_id": {
+              "type": "string",
+              "required": true
+            },
+            "undo": {
+              "type": "string",
+              "description": "Returned for tier 1 writes."
+            }
+          },
+          "notes": "Resolves a bot issue, requests remediation for drift or reopens a parked action for fresh review outside CarPlay."
+        },
+        {
+          "method": "POST",
+          "path": "/api/chief-of-staff/turn",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "prompt": {
+              "type": "string",
+              "required": true
+            },
+            "voice": {
+              "type": "boolean"
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/api/handoff/desk",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "id": {
+              "type": "string",
+              "required": true
+            },
+            "parked": {
+              "type": "boolean",
+              "required": true
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/api/handoff/dismiss",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "id": {
+              "type": "string",
+              "required": true
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/api/confirm",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "id": {
+              "type": "string",
+              "required": true
+            },
+            "spoken": {
+              "type": "boolean",
+              "description": "Required and true after spoken consent on CarPlay."
+            }
+          },
+          "response_fields": {
+            "result": {
+              "type": "object",
+              "required": true
+            },
+            "audit_id": {
+              "type": "string",
+              "required": true
+            },
+            "undo": {
+              "type": "string",
+              "description": "Returned for tier 1 writes."
+            }
+          },
+          "notes": "Use the server-issued confirmation ID once within five minutes, on the same surface and with the same identity and resource revision. With Core approvals, remediation may return 409 approval_required with an approval and a fresh confirmation. After approval, confirm that new ID once. Core must allow the commit before enqueueing."
+        },
+        {
+          "method": "POST",
+          "path": "/api/undo",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "id": {
+              "type": "string",
+              "required": true
+            }
+          },
+          "response_fields": {
+            "result": {
+              "type": "object",
+              "required": true
+            },
+            "audit_id": {
+              "type": "string",
+              "required": true
+            }
+          },
+          "notes": "Supply the undo ID from a tier 1 write. Requires the original actor and unchanged resource. Unavailable on CarPlay."
+        }
+      ]
+    }
+  ],
+  "consumes": []
+}

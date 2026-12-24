@@ -1,0 +1,110 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "command-center-sync",
+  "repo": "blastoinc/command-center",
+  "revision": 1,
+  "purpose": "Invalidate signed-in clients with SSE refresh signals. Clients fetch a new scoped view. Desk handoff pins attention items and parked CarPlay commands to the caller context.",
+  "runtime": [
+    "cloudflare-worker",
+    "node"
+  ],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "v1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "Never remove or rename endpoints, fields or capabilities, or change response shapes.",
+      "New request fields are optional with sensible defaults; new response fields are additive.",
+      "Keep contracts/api-v1.json, spec/service.blastospec and this module spec aligned."
+    ]
+  },
+  "invariants": [
+    {
+      "id": "invalidate-only",
+      "rule": "SSE carries refresh signals only. Clients reauthorize and fetch their own projection.",
+      "severity": "must"
+    },
+    {
+      "id": "scoped-notify",
+      "rule": "Subscription invalidation is scoped to the affected resource or private thread. Admin usage warnings notify account roles.",
+      "severity": "must"
+    },
+    {
+      "id": "stream-ttl",
+      "rule": "The server closes GET /api/sync/stream at 55 seconds. Clients reconnect and refresh.",
+      "severity": "must"
+    },
+    {
+      "id": "parked-review",
+      "rule": "Review a parked item from a non-driving surface to request a fresh confirmation. CarPlay cannot resolve a parked item.",
+      "severity": "must"
+    }
+  ],
+  "provides": [
+    {
+      "id": "command-center.sync.v1",
+      "api_version": "v1",
+      "capabilities": [
+        "sse",
+        "desk-handoff",
+        "carplay"
+      ],
+      "envelope": {
+        "success_fields": [
+          "refresh"
+        ],
+        "error_fields": [
+          "error"
+        ],
+        "content_type": "text/event-stream"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true,
+        "min_supported_version": "v1"
+      },
+      "endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/sync/stream",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "refresh": {
+              "type": "boolean",
+              "required": true
+            }
+          },
+          "notes": "Each unnamed SSE message contains the response object in its data field. Refresh the scoped view on connection and subsequent invalidations. Reconnect after the server closes the stream at 55 seconds. Content type text/event-stream."
+        },
+        {
+          "method": "POST",
+          "path": "/api/handoff/desk",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "id": {
+              "type": "string",
+              "required": true
+            },
+            "parked": {
+              "type": "boolean",
+              "required": true
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/api/handoff/dismiss",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "id": {
+              "type": "string",
+              "required": true
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "consumes": []
+}

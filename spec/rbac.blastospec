@@ -1,0 +1,153 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "command-center-rbac",
+  "repo": "blastoinc/command-center",
+  "revision": 1,
+  "purpose": "Authorize Command Center principals by tenant, role, store, team and product scope. Core permissions replace the role when present. Sessions that resolve to no Command Center permission are refused.",
+  "runtime": [
+    "cloudflare-worker",
+    "node"
+  ],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "v1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "Never remove or rename endpoints, fields or capabilities, or change response shapes.",
+      "New request fields are optional with sensible defaults; new response fields are additive.",
+      "Keep contracts/api-v1.json, spec/service.blastospec and this module spec aligned."
+    ]
+  },
+  "architecture": {
+    "auth": {
+      "mechanisms": [
+        "bearer",
+        "session"
+      ],
+      "rbac_scopes": [
+        "bots:read",
+        "bots:direct",
+        "bots:approve",
+        "bots:pause",
+        "standards:read",
+        "standards:author",
+        "standards:publish",
+        "standards:rollback",
+        "standards:remediate",
+        "standards:exception",
+        "attention:read",
+        "attention:act",
+        "chief_of_staff:tier0",
+        "chief_of_staff:tier1",
+        "chief_of_staff:tier2",
+        "audit:read",
+        "rbac:manage",
+        "entitlements:read"
+      ],
+      "mfa_methods": [
+        "totp"
+      ],
+      "invariants": [
+        "Authorization stays in the shared control plane.",
+        "Never accept tenant, role or consent from a model response."
+      ]
+    }
+  },
+  "invariants": [
+    {
+      "id": "identity-fields",
+      "rule": "Each identity carries tenant_id, user_id, role and optional store_ids, team_ids and product_scopes.",
+      "severity": "must"
+    },
+    {
+      "id": "account-roles",
+      "rule": "Owner and admin are account roles. Other roles require at least one store or team. store_manager requires a store. team_lead requires a team.",
+      "severity": "must"
+    },
+    {
+      "id": "full-scope",
+      "rule": "A restricted principal must cover every target on every applicable dimension. A global or multi-location standard is visible only to a principal covering its full scope.",
+      "severity": "must"
+    },
+    {
+      "id": "core-permissions",
+      "rule": "When Core sends permissions, they replace those of the role. Mapping stays aligned with rbac.core_permissions in spec/service.blastospec. Refuse sessions that resolve to none.",
+      "severity": "must"
+    },
+    {
+      "id": "custom-roles",
+      "rule": "The role matrix accepts additional scoped roles from the trusted identity service. Custom roles cannot grant rbac:manage unless the role is owner or admin.",
+      "severity": "must"
+    },
+    {
+      "id": "tenant-isolation",
+      "rule": "A principal never sees a resource from another tenant. Only the verified tenant selects the Durable Object.",
+      "severity": "must"
+    }
+  ],
+  "provides": [
+    {
+      "id": "command-center.rbac.v1",
+      "api_version": "v1",
+      "capabilities": [
+        "roles",
+        "scopes",
+        "core-permissions"
+      ],
+      "envelope": {
+        "success_fields": [],
+        "error_fields": [
+          "error"
+        ],
+        "content_type": "application/json"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true,
+        "min_supported_version": "v1"
+      },
+      "endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/rbac/me",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "tenant_id": {
+              "type": "string",
+              "required": true
+            },
+            "user_id": {
+              "type": "string",
+              "required": true
+            },
+            "role": {
+              "type": "string",
+              "required": true
+            },
+            "account": {
+              "type": "boolean",
+              "required": true
+            },
+            "store_ids": {
+              "type": "array",
+              "required": true
+            },
+            "team_ids": {
+              "type": "array",
+              "required": true
+            },
+            "product_scopes": {
+              "type": "array"
+            },
+            "permissions": {
+              "type": "array",
+              "required": true
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "consumes": []
+}

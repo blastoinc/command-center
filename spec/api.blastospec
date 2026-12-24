@@ -1,0 +1,1657 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "command-center",
+  "repo": "blastoinc/command-center",
+  "revision": 1,
+  "purpose": "Command Center HTTP API for Command Center Web, Command Center and Command Center Mobile. One Tenant handler serves Cloudflare Workers and the Node 22 server. The v1 contract is contracts/api-v1.json.",
+  "runtime": [
+    "cloudflare-worker",
+    "node",
+    "docker"
+  ],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "v1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "Never remove or rename endpoints, fields or capabilities, or change response shapes.",
+      "New request fields are optional with sensible defaults; new response fields are additive.",
+      "Keep contracts/api-v1.json, spec/service.blastospec and this module spec aligned."
+    ]
+  },
+  "architecture": {
+    "boundaries": [
+      "The Worker and native server share the same Tenant handler and shared control plane.",
+      "Desktop and mobile clients live in blastoinc/command-center-desktop and blastoinc/command-center-mobile.",
+      "Keep Node imports out of the Worker bundle. Distribute compiled, minified output only."
+    ],
+    "storage": {
+      "durable_backends": [
+        "hyperdrive",
+        "d1",
+        "durable_objects",
+        "mysql",
+        "sqlite",
+        "postgres"
+      ],
+      "blob_backends": [
+        "r2",
+        "s3",
+        "local"
+      ],
+      "worker_local_rules": [
+        "One Durable Object per verified tenant.",
+        "Tenant snapshots and audit persist in the configured database.",
+        "Existing Durable Object storage stays supported and is not offered by setup."
+      ]
+    },
+    "auth": {
+      "mechanisms": [
+        "bearer",
+        "session"
+      ],
+      "rbac_scopes": [
+        "bots:read",
+        "bots:direct",
+        "bots:approve",
+        "bots:pause",
+        "standards:read",
+        "standards:author",
+        "standards:publish",
+        "standards:rollback",
+        "standards:remediate",
+        "standards:exception",
+        "attention:read",
+        "attention:act",
+        "chief_of_staff:tier0",
+        "chief_of_staff:tier1",
+        "chief_of_staff:tier2",
+        "audit:read",
+        "rbac:manage",
+        "entitlements:read"
+      ],
+      "mfa_methods": [
+        "totp"
+      ],
+      "invariants": [
+        "Every session is bound to exactly one surface. Unbound sessions receive HTTP 403 surface_required.",
+        "X-Surface is ignored. Only a trusted session can bind the surface.",
+        "Never accept tenant, role, consent or model selection from a model response."
+      ]
+    },
+    "client_parity": {
+      "counterpart_repo": "blastoinc/command-center-desktop",
+      "rules": [
+        "Command Center Web, Command Center and Command Center Mobile use the same /api routes.",
+        "Native clients send Authorization and Accept-Language. The browser uses the cc_session cookie."
+      ]
+    }
+  },
+  "invariants": [
+    {
+      "id": "shared-tenant-handler",
+      "rule": "Keep the Worker and native server on the same Tenant handler.",
+      "severity": "must"
+    },
+    {
+      "id": "surface-required",
+      "rule": "Reject unbound sessions with HTTP 403 and surface_required on every API route, including reads, writes and GET /api/sync/stream.",
+      "severity": "must"
+    },
+    {
+      "id": "body-limit",
+      "rule": "Limit request body text to 65536 UTF-16 code units. Larger bodies return HTTP 413.",
+      "severity": "must"
+    },
+    {
+      "id": "same-origin-writes",
+      "rule": "Writes other than Core back-channel logout require application/json. If Origin is supplied it must match the request origin, except explicit loopback CORS in local mode.",
+      "severity": "must"
+    },
+    {
+      "id": "compiled-only",
+      "rule": "The Cloudflare Worker, web frontend and Docker image are minified and never contain raw application source, source maps or source map references.",
+      "severity": "must"
+    },
+    {
+      "id": "model-pin",
+      "rule": "ASTRA_MODEL_ID must be astra-6.3-ultra. Any other model is rejected. There is no fallback model.",
+      "severity": "must"
+    },
+    {
+      "id": "help-local",
+      "rule": "Help Assistant opens the bundled English or Spanish guide without a model or API request.",
+      "severity": "must"
+    },
+    {
+      "id": "screens",
+      "rule": "Command Center Web screens are web/index.html home, sign-in, billing suspension, help, bots, standards, attention and Trust & Guardrails.",
+      "severity": "must"
+    }
+  ],
+  "provides": [
+    {
+      "id": "command-center.api.v1",
+      "api_version": "v1",
+      "discovery_endpoint": "/api/capabilities",
+      "capabilities": [
+        "calm-home",
+        "attention",
+        "sse",
+        "desk-handoff",
+        "adaptive-entitlements",
+        "carplay",
+        "audit",
+        "undo",
+        "help-assistant",
+        "trust_guardrails"
+      ],
+      "envelope": {
+        "success_fields": [],
+        "error_fields": [
+          "error"
+        ],
+        "content_type": "application/json"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true,
+        "min_supported_version": "v1"
+      },
+      "endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/auth/session",
+          "auth": "none",
+          "response_fields": {
+            "authenticated": {
+              "type": "boolean",
+              "required": true
+            },
+            "sso_enabled": {
+              "type": "boolean",
+              "required": true
+            },
+            "sso_login_url": {
+              "type": "string",
+              "required": true
+            },
+            "user": {
+              "type": "object",
+              "required": true
+            }
+          },
+          "notes": "State of the browser cookie or bearer token. The /api/auth routes work before a session or license check. sso_enabled is false until the Core URL and client secret are set."
+        },
+        {
+          "method": "GET",
+          "path": "/api/auth/sso/login",
+          "auth": "none",
+          "notes": "Open in a browser. Returns 302 to Core /authorize with state, nonce and an S256 challenge."
+        },
+        {
+          "method": "GET",
+          "path": "/api/auth/sso/callback",
+          "auth": "none",
+          "notes": "Redirect URI to register in Core. Sets the cc_session cookie and returns 302 to /. Returns 403 access_denied without access to Command Center. Errors use AuthFailed."
+        },
+        {
+          "method": "POST",
+          "path": "/api/auth/sso/backchannel-logout",
+          "auth": "none",
+          "request_fields": {
+            "logout_token": {
+              "type": "string",
+              "required": true
+            }
+          },
+          "response_fields": {
+            "ok": {
+              "type": "boolean",
+              "required": true
+            }
+          },
+          "notes": "Core posts logout_token, a signed logout+jwt, when a session ends. Content type application/x-www-form-urlencoded."
+        },
+        {
+          "method": "POST",
+          "path": "/api/auth/login",
+          "auth": "none",
+          "request_fields": {
+            "username": {
+              "type": "string"
+            },
+            "email": {
+              "type": "string"
+            },
+            "password": {
+              "type": "string",
+              "required": true
+            },
+            "surface": {
+              "type": "string",
+              "description": "Surface to sign into the token. Core uses web if it is absent."
+            },
+            "mfa_code": {
+              "type": "string",
+              "description": "Send after mfa_required."
+            },
+            "cf-turnstile-response": {
+              "type": "string",
+              "description": "Turnstile token. Required when TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY are set, or when TURNSTILE_REQUIRED is true. The widget action must be login."
+            }
+          },
+          "response_fields": {
+            "ok": {
+              "type": "boolean",
+              "required": true
+            },
+            "user": {
+              "type": "object",
+              "required": true
+            },
+            "token": {
+              "type": "string",
+              "required": true
+            }
+          },
+          "notes": "Password sign-in for existing clients. Core checks the account. token is a Core access token that expires after five minutes. The cc_session cookie is set only for the web surface. When Turnstile is enabled, send a valid cf-turnstile-response from a widget with action login. Errors use AuthFailed."
+        },
+        {
+          "method": "POST",
+          "path": "/api/auth/logout",
+          "auth": "none",
+          "response_fields": {
+            "ok": {
+              "type": "boolean",
+              "required": true
+            },
+            "logout_url": {
+              "type": "string",
+              "required": true
+            }
+          },
+          "notes": "End the Core session and clear the cookie. Browsers must then open logout_url to sign out of Core and every other app."
+        },
+        {
+          "method": "GET",
+          "path": "/api/health",
+          "auth": "none",
+          "response_fields": {
+            "ok": {
+              "type": "boolean",
+              "required": true
+            },
+            "model_id": {
+              "type": "string",
+              "required": true
+            }
+          },
+          "notes": "Public without credentials. Requests with Authorization or Cookie must supply a valid surface-bound session."
+        },
+        {
+          "method": "GET",
+          "path": "/api/capabilities",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "included": {
+              "type": "boolean",
+              "required": true
+            },
+            "products": {
+              "type": "array",
+              "required": true
+            },
+            "standards": {
+              "type": "array",
+              "required": true
+            },
+            "bots": {
+              "type": "boolean",
+              "required": true
+            },
+            "chief": {
+              "type": "boolean",
+              "required": true
+            },
+            "model_id": {
+              "type": "string",
+              "required": true
+            },
+            "trust_guardrails": {
+              "type": "object"
+            },
+            "tools": {
+              "type": "object",
+              "required": true
+            }
+          }
+        },
+        {
+          "method": "GET",
+          "path": "/api/home",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "me": {
+              "type": "object",
+              "required": true
+            },
+            "modules": {
+              "type": "object",
+              "required": true
+            },
+            "attention": {
+              "type": "array",
+              "required": true
+            },
+            "bots": {
+              "type": "array",
+              "required": true
+            },
+            "standards": {
+              "type": "array",
+              "required": true
+            },
+            "activated": {
+              "type": "array",
+              "required": true
+            },
+            "warnings": {
+              "type": "array",
+              "required": true
+            },
+            "summary": {
+              "type": "object",
+              "required": true
+            },
+            "history": {
+              "type": "array",
+              "required": true
+            },
+            "presets": {
+              "type": "array",
+              "required": true
+            },
+            "schema": {
+              "type": "object"
+            }
+          }
+        },
+        {
+          "method": "GET",
+          "path": "/api/entitlements",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "included": {
+              "type": "boolean",
+              "required": true
+            },
+            "products": {
+              "type": "array",
+              "required": true
+            },
+            "standards": {
+              "type": "array",
+              "required": true
+            },
+            "bots": {
+              "type": "boolean",
+              "required": true
+            },
+            "chief": {
+              "type": "boolean",
+              "required": true
+            },
+            "package_tier": {
+              "type": "string",
+              "required": true
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/api/entitlements/sync",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "included": {
+              "type": "boolean",
+              "required": true
+            },
+            "products": {
+              "type": "array",
+              "required": true
+            },
+            "standards": {
+              "type": "array",
+              "required": true
+            },
+            "bots": {
+              "type": "boolean",
+              "required": true
+            },
+            "chief": {
+              "type": "boolean",
+              "required": true
+            },
+            "package_tier": {
+              "type": "string",
+              "required": true
+            }
+          },
+          "notes": "Requires rbac:manage. Only the verified session manifest can update entitlements."
+        },
+        {
+          "method": "POST",
+          "path": "/api/entitlements/dismiss",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "GET",
+          "path": "/api/bots",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "items": {
+              "type": "array",
+              "description": "JSON array response."
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/api/bots/telemetry",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "tenant_id": {
+              "type": "string",
+              "required": true
+            },
+            "bot_id": {
+              "type": "string",
+              "required": true
+            },
+            "display_name": {
+              "type": "string",
+              "required": true
+            },
+            "role_category": {
+              "type": "string",
+              "required": true
+            },
+            "product_scope": {
+              "type": "array"
+            },
+            "store_ids": {
+              "type": "array"
+            },
+            "team_ids": {
+              "type": "array"
+            },
+            "status": {
+              "type": "string",
+              "required": true
+            },
+            "current_objective": {
+              "type": "string",
+              "required": true
+            },
+            "pending_approvals": {
+              "type": "integer"
+            },
+            "critical": {
+              "type": "boolean"
+            },
+            "blocker_summary": {
+              "type": "string"
+            },
+            "last_heartbeat_at": {
+              "type": "string",
+              "required": true
+            },
+            "recent_outcomes": {
+              "type": "array"
+            }
+          },
+          "response_fields": {
+            "ok": {
+              "type": "boolean",
+              "required": true
+            }
+          },
+          "notes": "Trusted account adapter only. The tenant and scopes must match the session."
+        },
+        {
+          "method": "POST",
+          "path": "/api/bots/:botId/action",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "action": {
+              "type": "string",
+              "required": true
+            },
+            "note": {
+              "type": "string"
+            }
+          },
+          "response_fields": {
+            "result": {
+              "type": "object",
+              "required": true
+            },
+            "audit_id": {
+              "type": "string",
+              "required": true
+            },
+            "undo": {
+              "type": "string",
+              "description": "Returned for tier 1 writes."
+            }
+          }
+        },
+        {
+          "method": "GET",
+          "path": "/api/standards",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "items": {
+              "type": "array",
+              "description": "JSON array response."
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/api/standards",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "name": {
+              "type": "string",
+              "required": true
+            },
+            "description": {
+              "type": "string"
+            },
+            "rules_payload": {
+              "type": "object",
+              "required": true
+            },
+            "severity": {
+              "type": "string",
+              "required": true
+            },
+            "enforcement_mode": {
+              "type": "string",
+              "required": true
+            },
+            "product": {
+              "type": "string",
+              "required": true
+            },
+            "scope": {
+              "type": "object",
+              "required": true
+            }
+          },
+          "response_fields": {
+            "result": {
+              "type": "object",
+              "required": true
+            },
+            "audit_id": {
+              "type": "string",
+              "required": true
+            },
+            "undo": {
+              "type": "string",
+              "description": "Returned for tier 1 writes."
+            }
+          }
+        },
+        {
+          "method": "PATCH",
+          "path": "/api/standards/:id",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "name": {
+              "type": "string"
+            },
+            "description": {
+              "type": "string"
+            },
+            "rules_payload": {
+              "type": "object"
+            },
+            "severity": {
+              "type": "string"
+            },
+            "enforcement_mode": {
+              "type": "string"
+            }
+          },
+          "response_fields": {
+            "result": {
+              "type": "object",
+              "required": true
+            },
+            "audit_id": {
+              "type": "string",
+              "required": true
+            },
+            "undo": {
+              "type": "string",
+              "description": "Returned for tier 1 writes."
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/api/standards/:id/publish",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "confirmation": {
+              "type": "object",
+              "required": true
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/api/standards/:id/rollback",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "confirmation": {
+              "type": "object",
+              "required": true
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/api/standards/:id/toggle",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "enabled": {
+              "type": "boolean",
+              "required": true
+            }
+          },
+          "response_fields": {
+            "confirmation": {
+              "type": "object",
+              "required": true
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/api/standards/:id/archive",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "confirmation": {
+              "type": "object",
+              "required": true
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/api/standards/:id/evaluate",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "target_id": {
+              "type": "string",
+              "required": true
+            },
+            "reachable": {
+              "type": "boolean"
+            },
+            "observed_at": {
+              "type": "string"
+            },
+            "data": {
+              "type": "object"
+            }
+          },
+          "response_fields": {
+            "result": {
+              "type": "object",
+              "required": true
+            },
+            "audit_id": {
+              "type": "string",
+              "required": true
+            },
+            "undo": {
+              "type": "string",
+              "description": "Returned for tier 1 writes."
+            }
+          },
+          "notes": "Trusted adapter only."
+        },
+        {
+          "method": "POST",
+          "path": "/api/standards/:id/exceptions",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "target_id": {
+              "type": "string",
+              "required": true
+            },
+            "reason": {
+              "type": "string",
+              "required": true
+            },
+            "expires_at": {
+              "type": "string",
+              "required": true,
+              "description": "Must be in the future."
+            }
+          },
+          "response_fields": {
+            "confirmation": {
+              "type": "object",
+              "required": true
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/api/standards/:id/remediate",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "target_id": {
+              "type": "string",
+              "required": true
+            },
+            "revision": {
+              "type": "string",
+              "description": "Reject a stale simulation before review."
+            }
+          },
+          "response_fields": {
+            "confirmation": {
+              "type": "object",
+              "required": true
+            }
+          }
+        },
+        {
+          "method": "GET",
+          "path": "/api/attention",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "items": {
+              "type": "array",
+              "description": "JSON array response."
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/api/attention/:id/resolve",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "action": {
+              "type": "string"
+            },
+            "note": {
+              "type": "string"
+            }
+          },
+          "response_fields": {
+            "result": {
+              "type": "object",
+              "required": true
+            },
+            "audit_id": {
+              "type": "string",
+              "required": true
+            },
+            "undo": {
+              "type": "string",
+              "description": "Returned for tier 1 writes."
+            }
+          },
+          "notes": "Resolves a bot issue, requests remediation for drift or reopens a parked action for fresh review outside CarPlay."
+        },
+        {
+          "method": "POST",
+          "path": "/api/chief-of-staff/turn",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "prompt": {
+              "type": "string",
+              "required": true
+            },
+            "voice": {
+              "type": "boolean"
+            }
+          }
+        },
+        {
+          "method": "GET",
+          "path": "/api/sync/stream",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "refresh": {
+              "type": "boolean",
+              "required": true
+            }
+          },
+          "notes": "Each unnamed SSE message contains the response object in its data field. Refresh the scoped view on connection and subsequent invalidations. Reconnect after the server closes the stream at 55 seconds. Content type text/event-stream."
+        },
+        {
+          "method": "POST",
+          "path": "/api/handoff/desk",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "id": {
+              "type": "string",
+              "required": true
+            },
+            "parked": {
+              "type": "boolean",
+              "required": true
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/api/handoff/dismiss",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "id": {
+              "type": "string",
+              "required": true
+            }
+          }
+        },
+        {
+          "method": "GET",
+          "path": "/api/audit",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "items": {
+              "type": "array",
+              "description": "JSON array response."
+            }
+          }
+        },
+        {
+          "method": "GET",
+          "path": "/api/rbac/me",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "tenant_id": {
+              "type": "string",
+              "required": true
+            },
+            "user_id": {
+              "type": "string",
+              "required": true
+            },
+            "role": {
+              "type": "string",
+              "required": true
+            },
+            "account": {
+              "type": "boolean",
+              "required": true
+            },
+            "store_ids": {
+              "type": "array",
+              "required": true
+            },
+            "team_ids": {
+              "type": "array",
+              "required": true
+            },
+            "product_scopes": {
+              "type": "array"
+            },
+            "permissions": {
+              "type": "array",
+              "required": true
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/api/confirm",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "id": {
+              "type": "string",
+              "required": true
+            },
+            "spoken": {
+              "type": "boolean",
+              "description": "Required and true after spoken consent on CarPlay."
+            }
+          },
+          "response_fields": {
+            "result": {
+              "type": "object",
+              "required": true
+            },
+            "audit_id": {
+              "type": "string",
+              "required": true
+            },
+            "undo": {
+              "type": "string",
+              "description": "Returned for tier 1 writes."
+            }
+          },
+          "notes": "Use the server-issued confirmation ID once within five minutes, on the same surface and with the same identity and resource revision. With Core approvals, remediation may return 409 approval_required with an approval and a fresh confirmation. After approval, confirm that new ID once. Core must allow the commit before enqueueing."
+        },
+        {
+          "method": "POST",
+          "path": "/api/undo",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "id": {
+              "type": "string",
+              "required": true
+            }
+          },
+          "response_fields": {
+            "result": {
+              "type": "object",
+              "required": true
+            },
+            "audit_id": {
+              "type": "string",
+              "required": true
+            }
+          },
+          "notes": "Supply the undo ID from a tier 1 write. Requires the original actor and unchanged resource. Unavailable on CarPlay."
+        },
+        {
+          "method": "GET",
+          "path": "/api/trust/approvals",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "status": {
+              "type": "string"
+            },
+            "bot": {
+              "type": "string"
+            },
+            "user": {
+              "type": "string"
+            },
+            "risk_tier": {
+              "type": "string"
+            }
+          },
+          "response_fields": {
+            "ok": {
+              "type": "boolean",
+              "required": true
+            },
+            "api_version": {
+              "type": "string",
+              "required": true
+            },
+            "approvals": {
+              "type": "array",
+              "required": true
+            }
+          },
+          "notes": "Requires trust_guardrails.approvals."
+        },
+        {
+          "method": "POST",
+          "path": "/api/trust/approvals/:id/approve",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "reason": {
+              "type": "string"
+            },
+            "spoken_confirmation": {
+              "type": "boolean"
+            }
+          },
+          "response_fields": {
+            "ok": {
+              "type": "boolean",
+              "required": true
+            },
+            "api_version": {
+              "type": "string",
+              "required": true
+            },
+            "approval": {
+              "type": "object",
+              "required": true
+            }
+          },
+          "notes": "Requires trust_guardrails.approvals."
+        },
+        {
+          "method": "POST",
+          "path": "/api/trust/approvals/:id/deny",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "reason": {
+              "type": "string"
+            }
+          },
+          "response_fields": {
+            "ok": {
+              "type": "boolean",
+              "required": true
+            },
+            "api_version": {
+              "type": "string",
+              "required": true
+            },
+            "approval": {
+              "type": "object",
+              "required": true
+            }
+          },
+          "notes": "Requires trust_guardrails.approvals."
+        },
+        {
+          "method": "GET",
+          "path": "/api/trust/caps",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "ok": {
+              "type": "boolean",
+              "required": true
+            },
+            "api_version": {
+              "type": "string",
+              "required": true
+            },
+            "policies": {
+              "type": "array",
+              "required": true
+            }
+          },
+          "notes": "Requires trust_guardrails.hard_caps."
+        },
+        {
+          "method": "PUT",
+          "path": "/api/trust/caps",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "scope": {
+              "type": "string",
+              "required": true
+            },
+            "bot_id": {
+              "type": "string"
+            },
+            "daily": {
+              "type": "object"
+            },
+            "monthly": {
+              "type": "object"
+            }
+          },
+          "response_fields": {
+            "ok": {
+              "type": "boolean",
+              "required": true
+            },
+            "api_version": {
+              "type": "string",
+              "required": true
+            },
+            "policy": {
+              "type": "object",
+              "required": true
+            },
+            "audit_id": {
+              "type": "string",
+              "required": true
+            }
+          },
+          "notes": "Replace both UTC periods for one scope. Omitted metrics are unlimited. Zero freezes the scope. Requires trust_guardrails.hard_caps."
+        },
+        {
+          "method": "GET",
+          "path": "/api/trust/usage",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "bot_id": {
+              "type": "string"
+            }
+          },
+          "response_fields": {
+            "ok": {
+              "type": "boolean",
+              "required": true
+            },
+            "api_version": {
+              "type": "string",
+              "required": true
+            },
+            "headroom": {
+              "type": "array",
+              "required": true
+            },
+            "alerts": {
+              "type": "array",
+              "required": true
+            },
+            "frozen": {
+              "type": "boolean",
+              "required": true
+            }
+          },
+          "notes": "Requires trust_guardrails.hard_caps."
+        },
+        {
+          "method": "GET",
+          "path": "/api/trust/audit",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "actor": {
+              "type": "string"
+            },
+            "bot": {
+              "type": "string"
+            },
+            "tenant": {
+              "type": "string"
+            },
+            "action": {
+              "type": "string"
+            },
+            "risk_tier": {
+              "type": "string"
+            },
+            "surface": {
+              "type": "string"
+            },
+            "from": {
+              "type": "string"
+            },
+            "to": {
+              "type": "string"
+            },
+            "q": {
+              "type": "string"
+            },
+            "limit": {
+              "type": "integer"
+            }
+          },
+          "response_fields": {
+            "ok": {
+              "type": "boolean",
+              "required": true
+            },
+            "api_version": {
+              "type": "string",
+              "required": true
+            },
+            "entries": {
+              "type": "array",
+              "required": true
+            }
+          },
+          "notes": "Requires trust_guardrails.audit."
+        },
+        {
+          "method": "GET",
+          "path": "/api/trust/audit/export",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "actor": {
+              "type": "string"
+            },
+            "bot": {
+              "type": "string"
+            },
+            "tenant": {
+              "type": "string"
+            },
+            "action": {
+              "type": "string"
+            },
+            "risk_tier": {
+              "type": "string"
+            },
+            "surface": {
+              "type": "string"
+            },
+            "from": {
+              "type": "string"
+            },
+            "to": {
+              "type": "string"
+            },
+            "q": {
+              "type": "string"
+            },
+            "limit": {
+              "type": "integer"
+            },
+            "format": {
+              "type": "string"
+            }
+          },
+          "response_fields": {
+            "ok": {
+              "type": "boolean",
+              "required": true
+            },
+            "api_version": {
+              "type": "string",
+              "required": true
+            },
+            "entries": {
+              "type": "array",
+              "required": true
+            }
+          },
+          "notes": "Use the same applied filters. format=csv returns text/csv. Requires trust_guardrails.audit."
+        },
+        {
+          "method": "POST",
+          "path": "/api/trust/audit/:id/undo",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "reason": {
+              "type": "string"
+            }
+          },
+          "response_fields": {
+            "ok": {
+              "type": "boolean",
+              "required": true
+            },
+            "api_version": {
+              "type": "string",
+              "required": true
+            },
+            "undone": {
+              "type": "boolean",
+              "required": true
+            },
+            "audit_id": {
+              "type": "string",
+              "required": true
+            }
+          },
+          "notes": "Requires audit and undo. Only reversible entries with an undo hook are eligible. Requires trust_guardrails.undo."
+        },
+        {
+          "method": "POST",
+          "path": "/api/trust/leases",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "bot_id": {
+              "type": "string",
+              "required": true
+            },
+            "task_id": {
+              "type": "string",
+              "required": true
+            },
+            "store_id": {
+              "type": "string"
+            },
+            "org_id": {
+              "type": "string"
+            },
+            "scopes": {
+              "type": "array",
+              "required": true
+            },
+            "ttl_seconds": {
+              "type": "integer"
+            }
+          },
+          "response_fields": {
+            "ok": {
+              "type": "boolean",
+              "required": true
+            },
+            "api_version": {
+              "type": "string",
+              "required": true
+            },
+            "lease": {
+              "type": "object",
+              "required": true
+            },
+            "lease_token": {
+              "type": "string",
+              "required": true
+            },
+            "audit_id": {
+              "type": "string",
+              "required": true
+            }
+          },
+          "notes": "Owner only. Keep the one-time bearer secret. Requires trust_guardrails.scoped_leases."
+        },
+        {
+          "method": "POST",
+          "path": "/api/trust/leases/verify",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "bot_id": {
+              "type": "string",
+              "required": true
+            },
+            "task_id": {
+              "type": "string",
+              "required": true
+            },
+            "store_id": {
+              "type": "string"
+            },
+            "org_id": {
+              "type": "string"
+            },
+            "scopes": {
+              "type": "array",
+              "required": true
+            },
+            "lease_token": {
+              "type": "string",
+              "required": true
+            }
+          },
+          "response_fields": {
+            "ok": {
+              "type": "boolean",
+              "required": true
+            },
+            "api_version": {
+              "type": "string",
+              "required": true
+            },
+            "lease": {
+              "type": "object",
+              "required": true
+            },
+            "valid": {
+              "type": "boolean",
+              "required": true
+            }
+          },
+          "notes": "Requires trust_guardrails.scoped_leases."
+        },
+        {
+          "method": "POST",
+          "path": "/api/trust/leases/:id/revoke",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "reason": {
+              "type": "string"
+            }
+          },
+          "response_fields": {
+            "ok": {
+              "type": "boolean",
+              "required": true
+            },
+            "api_version": {
+              "type": "string",
+              "required": true
+            },
+            "lease": {
+              "type": "object",
+              "required": true
+            }
+          },
+          "notes": "Requires trust_guardrails.scoped_leases."
+        },
+        {
+          "method": "GET",
+          "path": "/api/trust/kill-switch",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "ok": {
+              "type": "boolean",
+              "required": true
+            },
+            "api_version": {
+              "type": "string",
+              "required": true
+            },
+            "paused": {
+              "type": "boolean",
+              "required": true
+            },
+            "stops": {
+              "type": "array",
+              "required": true
+            }
+          },
+          "notes": "Requires trust_guardrails.kill_switch."
+        },
+        {
+          "method": "POST",
+          "path": "/api/trust/kill-switch/pause",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "scope": {
+              "type": "string",
+              "required": true
+            },
+            "scope_id": {
+              "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "response_fields": {
+            "ok": {
+              "type": "boolean",
+              "required": true
+            },
+            "api_version": {
+              "type": "string",
+              "required": true
+            },
+            "stop": {
+              "type": "object",
+              "required": true
+            },
+            "drained": {
+              "type": "object",
+              "required": true
+            }
+          },
+          "notes": "Requires trust_guardrails.kill_switch."
+        },
+        {
+          "method": "POST",
+          "path": "/api/trust/kill-switch/resume",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "scope": {
+              "type": "string",
+              "required": true
+            },
+            "scope_id": {
+              "type": "string"
+            },
+            "reason": {
+              "type": "string",
+              "required": true
+            }
+          },
+          "response_fields": {
+            "ok": {
+              "type": "boolean",
+              "required": true
+            },
+            "api_version": {
+              "type": "string",
+              "required": true
+            },
+            "resumed": {
+              "type": "boolean",
+              "required": true
+            }
+          },
+          "notes": "Requires trust_guardrails.kill_switch."
+        },
+        {
+          "method": "POST",
+          "path": "/api/trust/dry-run",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "action": {
+              "type": "string",
+              "required": true
+            },
+            "payload": {
+              "type": "object",
+              "required": true
+            }
+          },
+          "response_fields": {
+            "ok": {
+              "type": "boolean",
+              "required": true
+            },
+            "api_version": {
+              "type": "string",
+              "required": true
+            },
+            "action": {
+              "type": "string",
+              "required": true
+            },
+            "risk_tier": {
+              "type": "string",
+              "required": true
+            },
+            "decision": {
+              "type": "string",
+              "required": true
+            },
+            "code": {
+              "type": "string"
+            },
+            "headroom": {
+              "type": "array",
+              "required": true
+            },
+            "preview": {
+              "type": "object",
+              "required": true
+            },
+            "side_effects": {
+              "type": "array",
+              "required": true
+            },
+            "approval": {
+              "type": "object"
+            }
+          },
+          "notes": "The control plane binds the revision, target, surface, high risk tier and usage. No approval, reservation or dispatch. Requires trust_guardrails.dry_run."
+        },
+        {
+          "method": "GET",
+          "path": "/api/trust/breakers",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "ok": {
+              "type": "boolean",
+              "required": true
+            },
+            "api_version": {
+              "type": "string",
+              "required": true
+            },
+            "rules": {
+              "type": "array",
+              "required": true
+            },
+            "alerts": {
+              "type": "array",
+              "required": true
+            }
+          },
+          "notes": "Requires trust_guardrails.circuit_breakers."
+        },
+        {
+          "method": "POST",
+          "path": "/api/trust/breakers/:id/reset",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "reason": {
+              "type": "string",
+              "required": true
+            }
+          },
+          "response_fields": {
+            "ok": {
+              "type": "boolean",
+              "required": true
+            },
+            "api_version": {
+              "type": "string",
+              "required": true
+            },
+            "rule": {
+              "type": "object",
+              "required": true
+            }
+          },
+          "notes": "Requires trust_guardrails.circuit_breakers."
+        }
+      ]
+    }
+  ],
+  "consumes": [
+    {
+      "service": "core",
+      "interface": "core.sso.v1",
+      "api_version": "v1",
+      "required_capabilities": [],
+      "required_endpoints": [
+        {
+          "method": "GET",
+          "path": "/authorize"
+        },
+        {
+          "method": "POST",
+          "path": "/token"
+        },
+        {
+          "method": "POST",
+          "path": "/introspect"
+        },
+        {
+          "method": "POST",
+          "path": "/revoke"
+        }
+      ],
+      "fallback_behavior": "Without Core browser sign-in, an optional custom IDENTITY binding can authenticate GET /session. Missing authentication returns 401. Core unavailability refuses browser sessions."
+    },
+    {
+      "service": "admin",
+      "interface": "admin.licenses.v1",
+      "api_version": "v1",
+      "required_capabilities": [],
+      "required_endpoints": [
+        {
+          "method": "POST",
+          "path": "/api/v1/licenses/checkin",
+          "required_request_fields": [
+            "license_key"
+          ],
+          "required_response_fields": [
+            "signed"
+          ]
+        }
+      ],
+      "fallback_behavior": "A cached signed grant may continue for the offline grace window. Otherwise the tenant is suspended with HTTP 402 LICENSE_SUSPENDED."
+    }
+  ]
+}

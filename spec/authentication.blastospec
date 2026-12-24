@@ -1,0 +1,272 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "command-center-auth",
+  "repo": "blastoinc/command-center",
+  "revision": 1,
+  "purpose": "Authenticate Command Center sessions through Blasto Core. Browser sign-in uses PKCE and the cc_session cookie. Native clients send Core bearer tokens. Every session is bound to one surface.",
+  "runtime": [
+    "cloudflare-worker",
+    "node"
+  ],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "v1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "Never remove or rename endpoints, fields or capabilities, or change response shapes.",
+      "New request fields are optional with sensible defaults; new response fields are additive.",
+      "Keep contracts/api-v1.json, spec/service.blastospec and this module spec aligned."
+    ]
+  },
+  "architecture": {
+    "auth": {
+      "mechanisms": [
+        "bearer",
+        "session"
+      ],
+      "rbac_scopes": [
+        "command_center"
+      ],
+      "mfa_methods": [
+        "totp"
+      ],
+      "invariants": [
+        "Blasto Core is the only account store.",
+        "Never store or log passwords, tokens or session IDs.",
+        "Check cookies with Core introspection and fail closed when Core is unavailable."
+      ]
+    }
+  },
+  "invariants": [
+    {
+      "id": "core-account-store",
+      "rule": "Blasto Core is the only account store. Keep browser sign-in aligned with Core IdP behavior.",
+      "severity": "must"
+    },
+    {
+      "id": "native-clients",
+      "rule": "Bearer checks always accept command-center-desktop and command-center-mobile next to CORE_SSO_CLIENT_ID and SSO_CLIENT_ID. Do not accept those native IDs for logout tokens or browser sign-in.",
+      "severity": "must"
+    },
+    {
+      "id": "jwt-rules",
+      "rule": "Require RS256 of at least 2048 bits or ES256 P-256, a kid, exact issuer, accepted audience, iat, exp and 30 seconds of clock tolerance. Discovery issuer and jwks_uri must match the configured issuer.",
+      "severity": "must"
+    },
+    {
+      "id": "introspection-cache",
+      "rule": "Cache Core introspection for at most 15 seconds. A failed Core bearer check returns 401 without IDENTITY fallback.",
+      "severity": "must"
+    },
+    {
+      "id": "cookie-web-only",
+      "rule": "The cc_session cookie is set only for the web surface. Other surfaces use the bearer token that carries the signed surface.",
+      "severity": "must"
+    },
+    {
+      "id": "turnstile",
+      "rule": "Turnstile is optional. Both keys, or TURNSTILE_REQUIRED=true, enforce a valid cf-turnstile-response on POST /api/auth/login. Partial configuration fails closed. PKCE and bearer flows stay unchanged.",
+      "severity": "must"
+    },
+    {
+      "id": "surfaces",
+      "rule": "The browser uses web, Command Center uses desktop, Command Center Mobile uses mobile and must obtain a dedicated carplay session while CarPlay is connected.",
+      "severity": "must"
+    },
+    {
+      "id": "no-default-surface",
+      "rule": "There is no default surface. Unknown or conflicting surface values are rejected.",
+      "severity": "must"
+    }
+  ],
+  "provides": [
+    {
+      "id": "command-center.auth.v1",
+      "api_version": "v1",
+      "capabilities": [
+        "browser-sso",
+        "bearer",
+        "turnstile",
+        "surface-binding"
+      ],
+      "envelope": {
+        "success_fields": [
+          "authenticated"
+        ],
+        "error_fields": [
+          "error"
+        ],
+        "content_type": "application/json"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true,
+        "min_supported_version": "v1"
+      },
+      "endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/auth/session",
+          "auth": "none",
+          "response_fields": {
+            "authenticated": {
+              "type": "boolean",
+              "required": true
+            },
+            "sso_enabled": {
+              "type": "boolean",
+              "required": true
+            },
+            "sso_login_url": {
+              "type": "string",
+              "required": true
+            },
+            "user": {
+              "type": "object",
+              "required": true
+            }
+          },
+          "notes": "State of the browser cookie or bearer token. The /api/auth routes work before a session or license check. sso_enabled is false until the Core URL and client secret are set."
+        },
+        {
+          "method": "GET",
+          "path": "/api/auth/sso/login",
+          "auth": "none",
+          "notes": "Open in a browser. Returns 302 to Core /authorize with state, nonce and an S256 challenge."
+        },
+        {
+          "method": "GET",
+          "path": "/api/auth/sso/callback",
+          "auth": "none",
+          "notes": "Redirect URI to register in Core. Sets the cc_session cookie and returns 302 to /. Returns 403 access_denied without access to Command Center. Errors use AuthFailed."
+        },
+        {
+          "method": "POST",
+          "path": "/api/auth/sso/backchannel-logout",
+          "auth": "none",
+          "request_fields": {
+            "logout_token": {
+              "type": "string",
+              "required": true
+            }
+          },
+          "response_fields": {
+            "ok": {
+              "type": "boolean",
+              "required": true
+            }
+          },
+          "notes": "Core posts logout_token, a signed logout+jwt, when a session ends. Content type application/x-www-form-urlencoded."
+        },
+        {
+          "method": "POST",
+          "path": "/api/auth/login",
+          "auth": "none",
+          "request_fields": {
+            "username": {
+              "type": "string"
+            },
+            "email": {
+              "type": "string"
+            },
+            "password": {
+              "type": "string",
+              "required": true
+            },
+            "surface": {
+              "type": "string",
+              "description": "Surface to sign into the token. Core uses web if it is absent."
+            },
+            "mfa_code": {
+              "type": "string",
+              "description": "Send after mfa_required."
+            },
+            "cf-turnstile-response": {
+              "type": "string",
+              "description": "Turnstile token. Required when TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY are set, or when TURNSTILE_REQUIRED is true. The widget action must be login."
+            }
+          },
+          "response_fields": {
+            "ok": {
+              "type": "boolean",
+              "required": true
+            },
+            "user": {
+              "type": "object",
+              "required": true
+            },
+            "token": {
+              "type": "string",
+              "required": true
+            }
+          },
+          "notes": "Password sign-in for existing clients. Core checks the account. token is a Core access token that expires after five minutes. The cc_session cookie is set only for the web surface. When Turnstile is enabled, send a valid cf-turnstile-response from a widget with action login. Errors use AuthFailed."
+        },
+        {
+          "method": "POST",
+          "path": "/api/auth/logout",
+          "auth": "none",
+          "response_fields": {
+            "ok": {
+              "type": "boolean",
+              "required": true
+            },
+            "logout_url": {
+              "type": "string",
+              "required": true
+            }
+          },
+          "notes": "End the Core session and clear the cookie. Browsers must then open logout_url to sign out of Core and every other app."
+        },
+        {
+          "method": "GET",
+          "path": "/api/health",
+          "auth": "none",
+          "response_fields": {
+            "ok": {
+              "type": "boolean",
+              "required": true
+            },
+            "model_id": {
+              "type": "string",
+              "required": true
+            }
+          },
+          "notes": "Public without credentials. Requests with Authorization or Cookie must supply a valid surface-bound session."
+        }
+      ]
+    }
+  ],
+  "consumes": [
+    {
+      "service": "core",
+      "interface": "core.sso.v1",
+      "api_version": "v1",
+      "required_capabilities": [],
+      "required_endpoints": [
+        {
+          "method": "GET",
+          "path": "/authorize"
+        },
+        {
+          "method": "POST",
+          "path": "/token"
+        },
+        {
+          "method": "POST",
+          "path": "/introspect"
+        },
+        {
+          "method": "POST",
+          "path": "/revoke"
+        },
+        {
+          "method": "GET",
+          "path": "/logout"
+        }
+      ],
+      "fallback_behavior": "If browser sign-in is not configured, an optional IDENTITY binding may authenticate GET /session. Without an authentication path the Worker returns 401."
+    }
+  ]
+}

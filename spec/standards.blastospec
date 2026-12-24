@@ -1,0 +1,311 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "command-center-standards",
+  "repo": "blastoinc/command-center",
+  "revision": 1,
+  "purpose": "Author, publish, evaluate and remediate deterministic Vibe and Pulse standards. Scope and product stay immutable. Evaluation uses bounded operators and a five-minute freshness window.",
+  "runtime": [
+    "cloudflare-worker",
+    "node"
+  ],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "v1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "Never remove or rename endpoints, fields or capabilities, or change response shapes.",
+      "New request fields are optional with sensible defaults; new response fields are additive.",
+      "Keep contracts/api-v1.json, spec/service.blastospec and this module spec aligned."
+    ]
+  },
+  "invariants": [
+    {
+      "id": "immutable-scope",
+      "rule": "Standards use immutable scope and product per history. Create another standard to target a different scope.",
+      "severity": "must"
+    },
+    {
+      "id": "append-only",
+      "rule": "Editing appends a draft. Publication and rollback append new heads. Archive retires a standard while preserving audit history.",
+      "severity": "must"
+    },
+    {
+      "id": "regex-bounds",
+      "rule": "Regex patterns have bounded length and complexity: at most 128 characters, no groups or backreferences, and at most two quantifiers.",
+      "severity": "must"
+    },
+    {
+      "id": "freshness",
+      "rule": "The default telemetry freshness window is five minutes. Exceptions expire on the server clock.",
+      "severity": "must"
+    },
+    {
+      "id": "adapter-evaluate",
+      "rule": "POST /api/standards/:id/evaluate is for an authenticated adapter session. A scoped target ID must belong to the standard.",
+      "severity": "must"
+    },
+    {
+      "id": "remediation-queue",
+      "rule": "Remediation remains queued until the adapter reports fresh compliance for the same target observed at or after queue time.",
+      "severity": "must"
+    },
+    {
+      "id": "nested-conditions",
+      "rule": "The editor supports nested all, any and not conditions, JSON scalar or array operands, and optional examples. Depth is less than 10.",
+      "severity": "must"
+    }
+  ],
+  "provides": [
+    {
+      "id": "command-center.standards.v1",
+      "api_version": "v1",
+      "capabilities": [
+        "vibe",
+        "pulse"
+      ],
+      "envelope": {
+        "success_fields": [],
+        "error_fields": [
+          "error"
+        ],
+        "content_type": "application/json"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true,
+        "min_supported_version": "v1"
+      },
+      "endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/standards",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "items": {
+              "type": "array",
+              "description": "JSON array response."
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/api/standards",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "name": {
+              "type": "string",
+              "required": true
+            },
+            "description": {
+              "type": "string"
+            },
+            "rules_payload": {
+              "type": "object",
+              "required": true
+            },
+            "severity": {
+              "type": "string",
+              "required": true
+            },
+            "enforcement_mode": {
+              "type": "string",
+              "required": true
+            },
+            "product": {
+              "type": "string",
+              "required": true
+            },
+            "scope": {
+              "type": "object",
+              "required": true
+            }
+          },
+          "response_fields": {
+            "result": {
+              "type": "object",
+              "required": true
+            },
+            "audit_id": {
+              "type": "string",
+              "required": true
+            },
+            "undo": {
+              "type": "string",
+              "description": "Returned for tier 1 writes."
+            }
+          }
+        },
+        {
+          "method": "PATCH",
+          "path": "/api/standards/:id",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "name": {
+              "type": "string"
+            },
+            "description": {
+              "type": "string"
+            },
+            "rules_payload": {
+              "type": "object"
+            },
+            "severity": {
+              "type": "string"
+            },
+            "enforcement_mode": {
+              "type": "string"
+            }
+          },
+          "response_fields": {
+            "result": {
+              "type": "object",
+              "required": true
+            },
+            "audit_id": {
+              "type": "string",
+              "required": true
+            },
+            "undo": {
+              "type": "string",
+              "description": "Returned for tier 1 writes."
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/api/standards/:id/publish",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "confirmation": {
+              "type": "object",
+              "required": true
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/api/standards/:id/rollback",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "confirmation": {
+              "type": "object",
+              "required": true
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/api/standards/:id/toggle",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "enabled": {
+              "type": "boolean",
+              "required": true
+            }
+          },
+          "response_fields": {
+            "confirmation": {
+              "type": "object",
+              "required": true
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/api/standards/:id/archive",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "confirmation": {
+              "type": "object",
+              "required": true
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/api/standards/:id/evaluate",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "target_id": {
+              "type": "string",
+              "required": true
+            },
+            "reachable": {
+              "type": "boolean"
+            },
+            "observed_at": {
+              "type": "string"
+            },
+            "data": {
+              "type": "object"
+            }
+          },
+          "response_fields": {
+            "result": {
+              "type": "object",
+              "required": true
+            },
+            "audit_id": {
+              "type": "string",
+              "required": true
+            },
+            "undo": {
+              "type": "string",
+              "description": "Returned for tier 1 writes."
+            }
+          },
+          "notes": "Trusted adapter only."
+        },
+        {
+          "method": "POST",
+          "path": "/api/standards/:id/exceptions",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "target_id": {
+              "type": "string",
+              "required": true
+            },
+            "reason": {
+              "type": "string",
+              "required": true
+            },
+            "expires_at": {
+              "type": "string",
+              "required": true,
+              "description": "Must be in the future."
+            }
+          },
+          "response_fields": {
+            "confirmation": {
+              "type": "object",
+              "required": true
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/api/standards/:id/remediate",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "target_id": {
+              "type": "string",
+              "required": true
+            },
+            "revision": {
+              "type": "string",
+              "description": "Reject a stale simulation before review."
+            }
+          },
+          "response_fields": {
+            "confirmation": {
+              "type": "object",
+              "required": true
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "consumes": []
+}

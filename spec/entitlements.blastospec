@@ -1,0 +1,136 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "command-center-entitlements",
+  "repo": "blastoinc/command-center",
+  "revision": 1,
+  "purpose": "Apply the verified billing manifest: products, standards, bots, package tier, allowance and rate limits. Only a higher revision for the same tenant can update entitlements.",
+  "runtime": [
+    "cloudflare-worker",
+    "node"
+  ],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "v1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "Never remove or rename endpoints, fields or capabilities, or change response shapes.",
+      "New request fields are optional with sensible defaults; new response fields are additive.",
+      "Keep contracts/api-v1.json, spec/service.blastospec and this module spec aligned."
+    ]
+  },
+  "invariants": [
+    {
+      "id": "verified-manifest",
+      "rule": "Both authentication paths require a verified manifest with tenant_id, increasing revision, products, standards, bots, package_tier, monthly_allowance, policy, rpm and tpm.",
+      "severity": "must"
+    },
+    {
+      "id": "revision",
+      "rule": "A stale manifest revision returns HTTP 409. POST /api/entitlements/sync requires rbac:manage and uses only the verified session manifest.",
+      "severity": "must"
+    },
+    {
+      "id": "additive-renewal",
+      "rule": "Additive renewals preserve private history and pins. Revocations quarantine them. Pending confirmations are cleared on update.",
+      "severity": "must"
+    },
+    {
+      "id": "product-filter",
+      "rule": "Visible products are the intersection of the manifest and the principal product_scopes.",
+      "severity": "must"
+    }
+  ],
+  "provides": [
+    {
+      "id": "command-center.entitlements.v1",
+      "api_version": "v1",
+      "capabilities": [
+        "adaptive-entitlements"
+      ],
+      "envelope": {
+        "success_fields": [],
+        "error_fields": [
+          "error"
+        ],
+        "content_type": "application/json"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true,
+        "min_supported_version": "v1"
+      },
+      "endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/entitlements",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "included": {
+              "type": "boolean",
+              "required": true
+            },
+            "products": {
+              "type": "array",
+              "required": true
+            },
+            "standards": {
+              "type": "array",
+              "required": true
+            },
+            "bots": {
+              "type": "boolean",
+              "required": true
+            },
+            "chief": {
+              "type": "boolean",
+              "required": true
+            },
+            "package_tier": {
+              "type": "string",
+              "required": true
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/api/entitlements/sync",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "included": {
+              "type": "boolean",
+              "required": true
+            },
+            "products": {
+              "type": "array",
+              "required": true
+            },
+            "standards": {
+              "type": "array",
+              "required": true
+            },
+            "bots": {
+              "type": "boolean",
+              "required": true
+            },
+            "chief": {
+              "type": "boolean",
+              "required": true
+            },
+            "package_tier": {
+              "type": "string",
+              "required": true
+            }
+          },
+          "notes": "Requires rbac:manage. Only the verified session manifest can update entitlements."
+        },
+        {
+          "method": "POST",
+          "path": "/api/entitlements/dismiss",
+          "auth": "bearer_or_session"
+        }
+      ]
+    }
+  ],
+  "consumes": []
+}

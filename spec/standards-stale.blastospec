@@ -1,0 +1,44 @@
+{
+  "version": 2,
+  "operation": "command-center.standards.stale.v1",
+  "revision": 1,
+  "purpose": "Mark telemetry stale when its age exceeds the five-minute freshness window.",
+  "inputs": {
+    "age_ms": {
+      "min": 0,
+      "max": 600000,
+      "unit": "milliseconds"
+    }
+  },
+  "output": {
+    "min": 0,
+    "max": 1,
+    "unit": "stale"
+  },
+  "examples": [
+    {
+      "id": "fresh",
+      "rule": "Telemetry observed now is fresh.",
+      "inputs": {
+        "age_ms": 0
+      },
+      "expected": 0
+    },
+    {
+      "id": "window",
+      "rule": "Telemetry at exactly five minutes is still fresh.",
+      "inputs": {
+        "age_ms": 300000
+      },
+      "expected": 0
+    },
+    {
+      "id": "stale",
+      "rule": "Telemetry older than five minutes is stale.",
+      "inputs": {
+        "age_ms": 300001
+      },
+      "expected": 1
+    }
+  ]
+}

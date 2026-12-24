@@ -1,0 +1,175 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "command-center-bots",
+  "repo": "blastoinc/command-center",
+  "revision": 1,
+  "purpose": "Track entitled bots, accept trusted adapter telemetry and apply direct, pause, approve and resolve actions under role and scope checks.",
+  "runtime": [
+    "cloudflare-worker",
+    "node"
+  ],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "v1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "Never remove or rename endpoints, fields or capabilities, or change response shapes.",
+      "New request fields are optional with sensible defaults; new response fields are additive.",
+      "Keep contracts/api-v1.json, spec/service.blastospec and this module spec aligned."
+    ]
+  },
+  "invariants": [
+    {
+      "id": "adapter-telemetry",
+      "rule": "POST /api/bots/telemetry requires a trusted account adapter session whose tenant and scopes match the payload.",
+      "severity": "must"
+    },
+    {
+      "id": "entitled-bots",
+      "rule": "A bot is visible only when the manifest entitles its id or role category and every product in product_scope.",
+      "severity": "must"
+    },
+    {
+      "id": "action-permissions",
+      "rule": "direct and redirect need bots:direct, pause and resume need bots:pause, approve and reject need bots:approve, resolve needs bots:direct.",
+      "severity": "must"
+    },
+    {
+      "id": "attention-rank",
+      "rule": "Blocked or error bots rank as critical attention. needs_approval ranks after those issues.",
+      "severity": "must"
+    },
+    {
+      "id": "pause-resume",
+      "rule": "Pause stores the previous status. Resume restores it or active. Direct and redirect require a brief note.",
+      "severity": "must"
+    }
+  ],
+  "provides": [
+    {
+      "id": "command-center.bots.v1",
+      "api_version": "v1",
+      "capabilities": [
+        "bots"
+      ],
+      "envelope": {
+        "success_fields": [],
+        "error_fields": [
+          "error"
+        ],
+        "content_type": "application/json"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true,
+        "min_supported_version": "v1"
+      },
+      "endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/bots",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "items": {
+              "type": "array",
+              "description": "JSON array response."
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/api/bots/telemetry",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "tenant_id": {
+              "type": "string",
+              "required": true
+            },
+            "bot_id": {
+              "type": "string",
+              "required": true
+            },
+            "display_name": {
+              "type": "string",
+              "required": true
+            },
+            "role_category": {
+              "type": "string",
+              "required": true
+            },
+            "product_scope": {
+              "type": "array"
+            },
+            "store_ids": {
+              "type": "array"
+            },
+            "team_ids": {
+              "type": "array"
+            },
+            "status": {
+              "type": "string",
+              "required": true
+            },
+            "current_objective": {
+              "type": "string",
+              "required": true
+            },
+            "pending_approvals": {
+              "type": "integer"
+            },
+            "critical": {
+              "type": "boolean"
+            },
+            "blocker_summary": {
+              "type": "string"
+            },
+            "last_heartbeat_at": {
+              "type": "string",
+              "required": true
+            },
+            "recent_outcomes": {
+              "type": "array"
+            }
+          },
+          "response_fields": {
+            "ok": {
+              "type": "boolean",
+              "required": true
+            }
+          },
+          "notes": "Trusted account adapter only. The tenant and scopes must match the session."
+        },
+        {
+          "method": "POST",
+          "path": "/api/bots/:botId/action",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "action": {
+              "type": "string",
+              "required": true
+            },
+            "note": {
+              "type": "string"
+            }
+          },
+          "response_fields": {
+            "result": {
+              "type": "object",
+              "required": true
+            },
+            "audit_id": {
+              "type": "string",
+              "required": true
+            },
+            "undo": {
+              "type": "string",
+              "description": "Returned for tier 1 writes."
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "consumes": []
+}

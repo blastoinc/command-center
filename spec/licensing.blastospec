@@ -1,0 +1,113 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "command-center-license",
+  "repo": "blastoinc/command-center",
+  "revision": 1,
+  "purpose": "Require an Ed25519 Admin license on every deployment, including local HTTP and alarm dispatch. Suspended tenants keep snapshots, audit and pending work and receive the v1 HTTP 402 envelope.",
+  "runtime": [
+    "cloudflare-worker",
+    "node",
+    "docker"
+  ],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "v1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "Never remove or rename endpoints, fields or capabilities, or change response shapes.",
+      "New request fields are optional with sensible defaults; new response fields are additive.",
+      "Keep contracts/api-v1.json, spec/service.blastospec and this module spec aligned."
+    ]
+  },
+  "invariants": [
+    {
+      "id": "ed25519",
+      "rule": "Every runtime requires a trusted Admin Ed25519 public key and a successful signed check-in before first use.",
+      "severity": "must"
+    },
+    {
+      "id": "license-tenant",
+      "rule": "LICENSE_TENANT_ID, when set, replaces the session tenant in license checks only.",
+      "severity": "must"
+    },
+    {
+      "id": "offline-grace",
+      "rule": "Offline grace defaults to 72 hours and is bounded by nextCheckInAt plus offlineGraceHours and any expires_at. A signed HTTP 402 cancels grace.",
+      "severity": "must"
+    },
+    {
+      "id": "preserve-state",
+      "rule": "Preserve snapshots, audit and pending work on suspension. Desktop and mobile clients should stop execution and offer the returned renewal link.",
+      "severity": "must"
+    },
+    {
+      "id": "https-renew",
+      "rule": "renewUrl must be HTTPS without credentials. The billing screen shows the localized suspension notice.",
+      "severity": "must"
+    },
+    {
+      "id": "generated-keys",
+      "rule": "Tests use generated keys. Keep the v1 billing envelope, shared/license.js, spec/service.blastospec, both catalogs and docs/self-hosting.md aligned.",
+      "severity": "must"
+    }
+  ],
+  "provides": [
+    {
+      "id": "command-center.license.v1",
+      "api_version": "v1",
+      "capabilities": [
+        "license-check",
+        "suspension"
+      ],
+      "envelope": {
+        "success_fields": [],
+        "error_fields": [
+          "error",
+          "code",
+          "renewUrl"
+        ],
+        "content_type": "application/json"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true,
+        "min_supported_version": "v1"
+      },
+      "endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/home",
+          "auth": "bearer_or_session",
+          "notes": "Licensed tenant routes return HTTP 402 LicenseSuspended when the signed grant is missing, expired or unpaid.",
+          "response_fields": {
+            "me": {
+              "type": "object"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "consumes": [
+    {
+      "service": "admin",
+      "interface": "admin.licenses.v1",
+      "api_version": "v1",
+      "required_capabilities": [],
+      "required_endpoints": [
+        {
+          "method": "POST",
+          "path": "/api/v1/licenses/checkin",
+          "required_request_fields": [
+            "license_key"
+          ],
+          "required_response_fields": [
+            "signed"
+          ]
+        }
+      ],
+      "fallback_behavior": "On Admin outage, a previously verified signed grant may continue until grace ends. Otherwise deny with LICENSE_SUSPENDED."
+    }
+  ]
+}

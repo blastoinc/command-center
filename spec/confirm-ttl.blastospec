@@ -1,0 +1,44 @@
+{
+  "version": 2,
+  "operation": "command-center.confirm.ttl.v1",
+  "revision": 1,
+  "purpose": "Accept a confirmation only while it is younger than five minutes.",
+  "inputs": {
+    "age_ms": {
+      "min": 0,
+      "max": 600000,
+      "unit": "milliseconds"
+    }
+  },
+  "output": {
+    "min": 0,
+    "max": 1,
+    "unit": "valid"
+  },
+  "examples": [
+    {
+      "id": "fresh",
+      "rule": "A confirmation issued now is valid.",
+      "inputs": {
+        "age_ms": 0
+      },
+      "expected": 1
+    },
+    {
+      "id": "almost",
+      "rule": "A confirmation just under five minutes is valid.",
+      "inputs": {
+        "age_ms": 299999
+      },
+      "expected": 1
+    },
+    {
+      "id": "expired",
+      "rule": "A confirmation at five minutes is expired.",
+      "inputs": {
+        "age_ms": 300000
+      },
+      "expected": 0
+    }
+  ]
+}

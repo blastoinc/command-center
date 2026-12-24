@@ -1,0 +1,151 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "command-center-web",
+  "repo": "blastoinc/command-center",
+  "revision": 1,
+  "purpose": "Serve Command Center Web in the browser: sign-in, calm home, bots, standards, attention, help, billing suspension and optional Trust drawers. Language uses the saved choice, then Spanish for es browsers, otherwise English.",
+  "runtime": [
+    "cloudflare-worker",
+    "browser"
+  ],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "v1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "Never remove or rename endpoints, fields or capabilities, or change response shapes.",
+      "New request fields are optional with sensible defaults; new response fields are additive.",
+      "Keep contracts/api-v1.json, spec/service.blastospec and this module spec aligned."
+    ]
+  },
+  "architecture": {
+    "client_parity": {
+      "counterpart_repo": "blastoinc/command-center-mobile",
+      "rules": [
+        "Official names Command Center, Command Center Mobile and Command Center Web stay literals in all locales.",
+        "Help Assistant opens bundled web/docs/en.md or web/docs/es.md without a model call."
+      ]
+    }
+  },
+  "invariants": [
+    {
+      "id": "title",
+      "rule": "The document title is Command Center Web.",
+      "severity": "must"
+    },
+    {
+      "id": "language",
+      "rule": "Use the saved language first, then Spanish for browsers reporting an es locale and English otherwise.",
+      "severity": "must"
+    },
+    {
+      "id": "sse-refresh",
+      "rule": "Open EventSource /api/sync/stream only while signed in. Refresh the scoped home view on each refresh signal, reconnect and poll every 30 seconds.",
+      "severity": "must"
+    },
+    {
+      "id": "license-lock",
+      "rule": "HTTP 402 LICENSE_SUSPENDED with an HTTPS renewUrl replaces the app with the billing screen.",
+      "severity": "must"
+    },
+    {
+      "id": "trust-drawer",
+      "rule": "Show Trust controls only when capabilities.trust_guardrails has api_version v1 and base /api/trust.",
+      "severity": "must"
+    },
+    {
+      "id": "screen-index",
+      "rule": "Screens: web/index.html home, sign-in, billing, help, bots roster, standards editor, attention and Trust.",
+      "severity": "must"
+    }
+  ],
+  "provides": [
+    {
+      "id": "command-center.web.v1",
+      "api_version": "v1",
+      "capabilities": [
+        "calm-home",
+        "help-assistant",
+        "trust_guardrails"
+      ],
+      "envelope": {
+        "success_fields": [],
+        "error_fields": [
+          "error"
+        ],
+        "content_type": "application/json"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true,
+        "min_supported_version": "v1"
+      },
+      "endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/home",
+          "auth": "session",
+          "response_fields": {
+            "me": {
+              "type": "object"
+            },
+            "modules": {
+              "type": "object"
+            }
+          }
+        },
+        {
+          "method": "GET",
+          "path": "/api/auth/session",
+          "auth": "none",
+          "response_fields": {
+            "authenticated": {
+              "type": "boolean"
+            },
+            "sso_enabled": {
+              "type": "boolean"
+            }
+          }
+        },
+        {
+          "method": "GET",
+          "path": "/api/sync/stream",
+          "auth": "session",
+          "notes": "Browser EventSource. Each message is a refresh signal."
+        }
+      ]
+    }
+  ],
+  "consumes": [
+    {
+      "service": "command-center",
+      "interface": "command-center.api.v1",
+      "api_version": "v1",
+      "required_capabilities": [
+        "calm-home",
+        "sse",
+        "help-assistant"
+      ],
+      "required_endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/home"
+        },
+        {
+          "method": "GET",
+          "path": "/api/capabilities"
+        },
+        {
+          "method": "GET",
+          "path": "/api/sync/stream"
+        },
+        {
+          "method": "POST",
+          "path": "/api/chief-of-staff/turn"
+        }
+      ],
+      "fallback_behavior": "A 401 shows sign-in when SSO is enabled. Other failures show the localized retry control."
+    }
+  ]
+}

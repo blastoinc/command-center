@@ -1,0 +1,116 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "command-center-ai",
+  "repo": "blastoinc/command-center",
+  "revision": 1,
+  "purpose": "Send chief-of-staff turns to Astra 6.3 Ultra with a pinned model, tenant rate limits and monthly allowance. Voice and CarPlay use a shorter reply budget. There is no fallback model.",
+  "runtime": [
+    "cloudflare-worker",
+    "node"
+  ],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "v1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "Never remove or rename endpoints, fields or capabilities, or change response shapes.",
+      "New request fields are optional with sensible defaults; new response fields are additive.",
+      "Keep contracts/api-v1.json, spec/service.blastospec and this module spec aligned."
+    ]
+  },
+  "invariants": [
+    {
+      "id": "pinned-model",
+      "rule": "The only accepted model is astra-6.3-ultra. Request, environment and provider model IDs must match. Fallback is false.",
+      "severity": "must"
+    },
+    {
+      "id": "priority",
+      "rule": "Voice and CarPlay use lane 1 with 128 output tokens and a 2.4 second deadline. Interactive turns use lane 2. Scheduled work uses lane 3 after a random delay of up to 30 seconds.",
+      "severity": "must"
+    },
+    {
+      "id": "allowance",
+      "rule": "Monthly billing uses successful turns. usage_pack adds provisioned pack_turns. No automatic charge is issued here. Warnings fire at 80 and 100 percent of monthly_allowance.",
+      "severity": "must"
+    },
+    {
+      "id": "no-credentials",
+      "rule": "Never expose credentials to models or include them in persisted state.",
+      "severity": "must"
+    },
+    {
+      "id": "capacity",
+      "rule": "Use HTTP 429 from Astra for capacity. After retries, return localized capacity, outage or allowance errors with HTTP 200 on the turn route.",
+      "severity": "should"
+    }
+  ],
+  "provides": [
+    {
+      "id": "command-center.ai.v1",
+      "api_version": "v1",
+      "capabilities": [
+        "chief-of-staff"
+      ],
+      "envelope": {
+        "success_fields": [],
+        "error_fields": [
+          "error"
+        ],
+        "content_type": "application/json"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true,
+        "min_supported_version": "v1"
+      },
+      "endpoints": [
+        {
+          "method": "POST",
+          "path": "/api/chief-of-staff/turn",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "prompt": {
+              "type": "string",
+              "required": true
+            },
+            "voice": {
+              "type": "boolean"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "consumes": [
+    {
+      "service": "astra",
+      "interface": "astra.turn.v1",
+      "api_version": "v1",
+      "required_capabilities": [],
+      "required_endpoints": [
+        {
+          "method": "POST",
+          "path": "/turn",
+          "required_request_fields": [
+            "model_id",
+            "prefix",
+            "context",
+            "prompt",
+            "locale",
+            "max_output_tokens"
+          ],
+          "required_response_fields": [
+            "model_id",
+            "text",
+            "input_tokens",
+            "cached_tokens",
+            "output_tokens"
+          ]
+        }
+      ],
+      "fallback_behavior": "A missing ASTRA binding uses ASTRA_URL over HTTPS. Redirects are rejected. Capacity returns HTTP 429. Other failures become a localized outage."
+    }
+  ]
+}

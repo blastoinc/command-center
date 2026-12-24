@@ -1,0 +1,97 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "command-center-adapters",
+  "repo": "blastoinc/command-center",
+  "revision": 1,
+  "purpose": "Dispatch durable outbox entries to the adapters service after license checks. Adapters own downstream execution, product-specific validation and telemetry cadence.",
+  "runtime": [
+    "cloudflare-worker",
+    "node"
+  ],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "v1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "Never remove or rename endpoints, fields or capabilities, or change response shapes.",
+      "New request fields are optional with sensible defaults; new response fields are additive.",
+      "Keep contracts/api-v1.json, spec/service.blastospec and this module spec aligned."
+    ]
+  },
+  "invariants": [
+    {
+      "id": "dedupe",
+      "rule": "ADAPTERS receives /dispatch with the outbox entry and corresponding audit record. Deduplicate on entry.id and acknowledge only after durable receipt.",
+      "severity": "must"
+    },
+    {
+      "id": "license-alarm",
+      "rule": "Alarm dispatch requires a successful license check. Suspended tenants keep pending work and retry later.",
+      "severity": "must"
+    },
+    {
+      "id": "https",
+      "rule": "Without the ADAPTERS binding, ADAPTERS_URL must be HTTPS. The Worker appends /dispatch and rejects redirects. Service bindings receive no HTTP secret.",
+      "severity": "must"
+    }
+  ],
+  "provides": [
+    {
+      "id": "command-center.adapters.v1",
+      "api_version": "v1",
+      "capabilities": [
+        "outbox-dispatch"
+      ],
+      "envelope": {
+        "success_fields": [],
+        "error_fields": [
+          "error"
+        ],
+        "content_type": "application/json"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true,
+        "min_supported_version": "v1"
+      },
+      "endpoints": [
+        {
+          "method": "POST",
+          "path": "/api/bots/telemetry",
+          "auth": "bearer",
+          "notes": "Adapters report telemetry with an authenticated adapter session.",
+          "request_fields": {
+            "tenant_id": {
+              "type": "string",
+              "required": true
+            },
+            "bot_id": {
+              "type": "string",
+              "required": true
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "consumes": [
+    {
+      "service": "adapters",
+      "interface": "adapters.dispatch.v1",
+      "api_version": "v1",
+      "required_capabilities": [],
+      "required_endpoints": [
+        {
+          "method": "POST",
+          "path": "/dispatch",
+          "required_request_fields": [
+            "entry",
+            "record"
+          ]
+        }
+      ],
+      "fallback_behavior": "Without ADAPTERS or ADAPTERS_URL, outbox work stays queued. Failed dispatch retries after 30 seconds."
+    }
+  ]
+}

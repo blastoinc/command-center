@@ -1,0 +1,79 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "command-center-audit",
+  "repo": "blastoinc/command-center",
+  "revision": 1,
+  "purpose": "Append immutable tenant audit records for authorized writes. Readers with audit:read see resource history they can already read. Core Trust audit remains a separate v1 stream.",
+  "runtime": [
+    "cloudflare-worker",
+    "node"
+  ],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "v1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "Never remove or rename endpoints, fields or capabilities, or change response shapes.",
+      "New request fields are optional with sensible defaults; new response fields are additive.",
+      "Keep contracts/api-v1.json, spec/service.blastospec and this module spec aligned."
+    ]
+  },
+  "invariants": [
+    {
+      "id": "actor",
+      "rule": "The verified subject supplies the audit actor. Audit readers still see authorized resource history.",
+      "severity": "must"
+    },
+    {
+      "id": "filter",
+      "rule": "GET /api/audit requires audit:read and returns only entitled resources in the caller scope.",
+      "severity": "must"
+    },
+    {
+      "id": "append-only",
+      "rule": "Audit entries are appended. Archive preserves history. Suspension preserves audit.",
+      "severity": "must"
+    },
+    {
+      "id": "outbox",
+      "rule": "Bot actions and standard publish, rollback, toggle, remediate, exceptions and archive enqueue an outbox entry keyed by the audit id. Adapters must deduplicate delivery by that id.",
+      "severity": "must"
+    }
+  ],
+  "provides": [
+    {
+      "id": "command-center.audit.v1",
+      "api_version": "v1",
+      "capabilities": [
+        "audit"
+      ],
+      "envelope": {
+        "success_fields": [],
+        "error_fields": [
+          "error"
+        ],
+        "content_type": "application/json"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true,
+        "min_supported_version": "v1"
+      },
+      "endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/audit",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "items": {
+              "type": "array",
+              "description": "JSON array response."
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "consumes": []
+}

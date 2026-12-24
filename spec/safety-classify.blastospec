@@ -1,0 +1,88 @@
+{
+  "version": 2,
+  "operation": "command-center.safety.classify.v1",
+  "revision": 1,
+  "purpose": "Classify a Command Center action into safety tier 0, 1 or 2.",
+  "inputs": {
+    "action": {
+      "min": 0,
+      "max": 16,
+      "unit": "action_code"
+    },
+    "critical": {
+      "min": 0,
+      "max": 1,
+      "unit": "flag"
+    }
+  },
+  "output": {
+    "min": 0,
+    "max": 2,
+    "unit": "tier"
+  },
+  "examples": [
+    {
+      "id": "inspect",
+      "rule": "inspect is tier 0.",
+      "inputs": {
+        "action": 0,
+        "critical": 0
+      },
+      "expected": 0
+    },
+    {
+      "id": "evaluate",
+      "rule": "evaluate is tier 0.",
+      "inputs": {
+        "action": 3,
+        "critical": 0
+      },
+      "expected": 0
+    },
+    {
+      "id": "pause",
+      "rule": "Non-critical pause is tier 1.",
+      "inputs": {
+        "action": 8,
+        "critical": 0
+      },
+      "expected": 1
+    },
+    {
+      "id": "pause-critical",
+      "rule": "Critical pause is tier 2.",
+      "inputs": {
+        "action": 8,
+        "critical": 1
+      },
+      "expected": 2
+    },
+    {
+      "id": "create",
+      "rule": "create is tier 1.",
+      "inputs": {
+        "action": 9,
+        "critical": 0
+      },
+      "expected": 1
+    },
+    {
+      "id": "publish",
+      "rule": "publish is tier 2.",
+      "inputs": {
+        "action": 12,
+        "critical": 0
+      },
+      "expected": 2
+    },
+    {
+      "id": "approve",
+      "rule": "approve is tier 2.",
+      "inputs": {
+        "action": 14,
+        "critical": 0
+      },
+      "expected": 2
+    }
+  ]
+}
