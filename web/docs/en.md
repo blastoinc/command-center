@@ -37,3 +37,15 @@ Under Connector permissions, owners can issue short leases for one bot and task.
 Open Emergency stop, select the scope and choose Pause All. Check the counts of stopped jobs, cancelled approvals and revoked leases. For a circuit breaker alert, reset each open rule for that bot, then resume the bot with a reason. Resuming does not restore cancelled work.
 
 To preview a correction without making changes, open the standard and select Simulate remediation beside the target. To proceed, select Apply standard and review the impact. If Core requests approval, review the request, approve it and select Apply standard again.
+
+## Report a bug or request a feature
+
+Select Report a bug or request a feature on Overview or in the Menu. Choose the type, describe the issue and enter the repository as owner/repository. You can attach one PNG, JPEG or WebP image up to 512 KiB.
+
+## Review intake
+
+Open Bug Queue to filter reports by status, repository or source. Check the reproduction steps and blast radius before requesting an auto-fix. Open Feature Request Queue to review the combined score and missing details. Save any changes to the scope or target repository first. Only Build as PR starts a feature build.
+
+## Manage intake and AI
+
+Under Tenant Settings, open Intake & AI to check entitlements, configure scoring and set usage limits. Blasto Core encrypts the provider key for this tenant. Store a newly created or rotated intake key securely before closing the one-time display.

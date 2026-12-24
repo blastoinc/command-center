@@ -16,7 +16,10 @@ class SyncHub {
   }
 }
 function contextKey(p,m) {
-  return JSON.stringify([p.tenant_id,p.user_id,p.role,p.permissions,p.store_ids,p.team_ids,p.product_scopes,m.revision]);
+  // Core intake has no local conversations, handoffs or approvals. Preserve
+  // the existing context when the only change is a new intake grant.
+  const local=p.permissions.filter(name=>!name.startsWith('intake:'));
+  return JSON.stringify([p.tenant_id,p.user_id,p.role,local,p.store_ids,p.team_ids,p.product_scopes,m.revision]);
 }
 function handoff(state,key,item,parked=false) {
   const id=crypto.randomUUID();

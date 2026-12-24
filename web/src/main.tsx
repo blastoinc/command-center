@@ -1,6 +1,7 @@
 import './blasto-ui/blasto-ui.css'
 import './blasto-ui/blasto-ui.js'
 import {AppSwitcher,type SwitcherState} from './switcher'
+import {Intake,type Kind} from './intake'
 import {Billing} from './billing'
 import {useEffect,useRef,useState} from 'react'
 import {createRoot} from 'react-dom/client'
@@ -19,7 +20,7 @@ import './styles.css'
 
 type Item={id:string,title:string,reason:string,target_id?:string}
 type Home={
-  me:{tenant_id:string,user_id:string,role:string,store_ids:string[],team_ids:string[],permissions:string[]},
+  me:{account:boolean,product_scopes?:string[],tenant_id:string,user_id:string,role:string,store_ids:string[],team_ids:string[],permissions:string[]},
   trust?:Flags,
   modules:{chief:boolean,bots:boolean,standards:string[]},bots:{status:string}[],
   summary:Record<string,{hard_drift:number,compliant:number|null}>,
@@ -68,6 +69,7 @@ function App(){
   const [failed,setFailed]=useState(false)
   const [auth,setAuth]=useState<Auth|null>(null)
   const [signInError,setSignInError]=useState(()=>takeSignInError(location.search,url=>history.replaceState(null,'',url)))
+  const [report,setReport]=useState<Kind|null>(null)
   const [prompt,setPrompt]=useState('')
   const [screen,setScreen]=useState<Screen|null>(null)
   const [section,setSection]=useState<string|null>(null)
@@ -86,6 +88,7 @@ function App(){
   }
   function clear(){
     if(current.current){panels.current?.close();setScreen(null)}
+    setReport(null)
     current.current=null
     setHome(null)
   }
@@ -99,6 +102,7 @@ function App(){
       if(JSON.stringify(current.current?.me)!==JSON.stringify(h.me)||
         JSON.stringify(current.current?.modules)!==JSON.stringify(h.modules)) {
         panels.current?.close()
+        setReport(null)
         setScreen(null)
       } else h.trust=current.current?.trust
       current.current=h
@@ -174,6 +178,8 @@ function App(){
       {lang==='es'?'English':'Español'}</button>
     {home&&<button type="button" className="nav-item" onClick={signOut}>{t('signOut')}</button>}
   </>
+  const canReport=home?.me.permissions.includes('intake:submit')
+  const reportIssue=()=>setReport('bugs')
   const guide=lang==='es'?helpEs:helpEn
   return <>
     <header className="app-header blasto-topbar">
@@ -195,6 +201,7 @@ function App(){
           {home.modules.standards.map(x=>pageLink(x,()=>panels.current?.standards(x)))}
           {home.modules.chief&&pageLink('history',()=>panels.current?.history())}
           {home.trust&&pageLink('trust',()=>open({}))}
+          {canReport&&pageLink('intake_submit',reportIssue)}
         </>}
         <button type="button" className="nav-item" aria-current={page==='help'?'page':undefined} onClick={go(()=>panels.current?.help(guide))}>{t('help')}</button>
       </nav>
@@ -234,12 +241,14 @@ function App(){
         <ActionButton action={async()=>panels.current?.run('/entitlements/dismiss',{})}>{t('dismiss')}</ActionButton></div>}
       {home.warnings.length>0&&<p><span className="pill pill-warning">{t('usage')} · {home.warnings.at(-1)}%</span></p>}
       <nav className="tiles" aria-label={t('pages')}>
+        {canReport&&<button type="button" className="btn btn-secondary" onClick={go(reportIssue)}>{t('intake_submit')}</button>}
         {home.trust&&<button className="btn btn-secondary" onClick={go(()=>open({}))}>{t('trust')}</button>}
         {home.trust?.kill_switch&&<button className="btn btn-danger" onClick={go(()=>open({tab:'kill_switch'}))}>{t('emergency')}</button>}
         {home.modules.bots&&<button className="btn btn-secondary" onClick={go(()=>panels.current?.roster())}>{t('bots')} · {count('active')} {t('active')} · {count('blocked')} {t('blocked')}</button>}
         {home.modules.standards.map(x=><button className="btn btn-secondary" key={x} onClick={go(()=>panels.current?.standards(x))}>
           {t(x)} · {home.summary[x].compliant===null?'-':home.summary[x].compliant+'%'} · {home.summary[x].hard_drift} {t('drift')}</button>)}
       </nav>
+      <Intake key={JSON.stringify(home.me)} me={home.me} report={report} setReport={setReport} request={request} t={t} lang={lang}/>
       {home.me.permissions.includes('attention:read')&&<section aria-live="polite">
         <h2>{t('attention')}</h2>
         {!home.attention.length&&<p className="clear">✓　{t('clear')}</p>}
