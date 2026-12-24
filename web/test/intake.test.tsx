@@ -36,8 +36,11 @@ function change(node:HTMLElement,value:string){
 function attach(file:File){
   Object.defineProperty(find('[type=file]'),'files',{configurable:true,value:[file]})
 }
-beforeEach(()=>{
+beforeEach(async()=>{
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true)
+  vi.stubGlobal('matchMedia',()=>({matches:false,addEventListener(){}}))
+  // @ts-ignore The vendored kit is a classic script without exports.
+  await import('../src/blasto-ui/blasto-ui.js')
   HTMLDialogElement.prototype.showModal=function(){this.open=true}
   HTMLDialogElement.prototype.close=function(){this.open=false}
   document.body.innerHTML='<div id="root"></div>'
@@ -106,6 +109,17 @@ it('shows all nine feature states, score breakdown and safe R2 previews, keeping
   expect(request.mock.calls.filter(([method])=>method==='POST')).toEqual([['POST','/intake/feature-requests/f1/build-pr',{}]])
 })
 
+it('removes the option to retry a failed build as soon as the scope changes',async()=>{
+  request.mockResolvedValueOnce({feature_requests:[feature]}).mockRejectedValue({status:503})
+  await render(<FeatureRequestQueue {...props}/>)
+  await click(en.intake_build)
+  expect(button(en.ui_retry)).toBeTruthy()
+  change(find('textarea'),'PDF')
+  expect(button(en.ui_retry)).toBeUndefined()
+  expect(button(en.intake_build).disabled).toBe(true)
+  expect(request.mock.calls.filter(([method])=>method==='POST')).toHaveLength(1)
+})
+
 it('hides tenant-wide controls for scoped users and prevents actions for readers',async()=>{
   const me={account:true,permissions:['intake:read'],store_ids:[],team_ids:[]}
   request.mockResolvedValue({bugs:[bug]})
@@ -148,8 +162,36 @@ it('submits all six caps and clears the write-only key immediately even when sav
   expect(transmitted).toBe(true)
   expect(password.value).toBe('')
   expect(document.body.innerHTML.includes(secret)).toBe(false)
-  expect(find('[role=alert]').textContent).toBe(en.intake_access)
+  expect(find('[role=alert]:not([hidden]) .action-error-message').textContent).toBe(en.intake_access)
   expect(localStorage.length+sessionStorage.length).toBe(0)
+})
+
+it('requires a fresh key and an explicit retry after a failed settings write',async()=>{
+  const keys=[crypto.randomUUID(),crypto.randomUUID()]
+  const writes:boolean[]=[]
+  request.mockImplementation(async(method,path,body)=>{
+    if(method==='PUT'){
+      writes.push(body.byok.api_key===keys[writes.length])
+      if(writes.length===1)throw {status:503}
+      return {ok:true}
+    }
+    return path.endsWith('settings')?settings:{keys:[]}
+  })
+  await render(<IntakeSettings {...props}/>)
+  change(find('[name=pr_builder_mode]'),'byok')
+  change(find('[name=provider]'),'provider')
+  change(find('[name=model]'),'model')
+  const password=find<HTMLInputElement>('input[type=password]')
+  change(password,keys[0])
+  await click(en.intake_saveSettings)
+  expect(button(en.intake_saveSettings).dataset.state).toBe('error')
+  expect(password.value).toBe('')
+  await click(en.ui_retry)
+  expect(writes).toEqual([true])
+  change(password,keys[1])
+  await click(en.ui_retry)
+  expect(writes).toEqual([true,true])
+  expect(password.value).toBe('')
 })
 
 it('shows only masked intake keys, rotates and reveals once, then revokes',async()=>{
@@ -207,7 +249,7 @@ it('rejects invalid files and displays Core safety reasons and S4 resources as t
     new File([new Uint8Array(524289)],'big.png',{type:'image/png'})]){
     attach(file)
     await click(es.intake_send)
-    expect(find('[role=alert]').textContent).toBe(es.intake_imageError)
+    expect(find('[role=alert]:not([hidden]) .action-error-message').textContent).toBe(es.intake_imageError)
   }
   expect(request).not.toHaveBeenCalled()
   Object.defineProperty(find('[type=file]'),'files',{value:[]})

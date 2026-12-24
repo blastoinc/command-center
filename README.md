@@ -36,7 +36,7 @@ GitHub Actions runs the shared checks and handles dependency installation, web t
 
 ### Blasto Worker router
 
-The Worker and native server use the release module in `web/generated/blasto/program.wasm`. CI and Wrangler can use it without Rust. To change routing, install Blasto 0.7.0 and Rust with the `wasm32-wasip1` target. Set `BLASTO_BIN` to select a compiler outside your PATH.
+The Worker and native server use `web/generated/blasto/program.wasm` for routing and `web/generated/blasto/profile/program.wasm` for profile routes and theme preferences. CI and Wrangler can use both release modules without Rust. To change routing, install Blasto 0.7.0 and Rust with the `wasm32-wasip1` target. Set `BLASTO_BIN` to select a compiler outside your PATH.
 
 ```sh
 cd web
@@ -48,13 +48,14 @@ npm run build
 npx wrangler dev --local
 ```
 
-`test:blasto` runs native and WASI tests. Rebuild and include the release module with changes to `web/blasto/`. For a local smoke test, request `GET /api/health` at the address Wrangler prints.
+`test:blasto` runs native and WASI tests. When changing `web/blasto/`, rebuild and include the corresponding release module and `SHA256SUMS`. For a local smoke test, request `GET /api/health` at the address Wrangler prints.
 
 ## Operation
 
 - The Worker serves the React application and routes authenticated requests to one Durable Object per tenant. Tenant state is stored in the configured database. SSE carries refresh signals. Clients fetch a new scoped view on a signal, reconnect and periodically refresh. The home projection includes up to 40 recent turns. Only the most recent turns and a compact prior context enter the assistant request.
 - Native clients send a bearer session in `Authorization` and their locale in `Accept-Language`. The browser uses a session cookie that the Worker checks with Blasto Core. Only `GET /api/health` and the `/api/auth` sign-in routes accept requests without credentials. If a cookie or authorization header is present, the Worker checks the session there too.
 - Help Assistant opens the bundled [English](web/docs/en.md) or [Spanish](web/docs/es.md) guide without a model or API request. Command Center Web uses the saved language first, then Spanish for browsers reporting an `es` locale and English otherwise.
+- `GET` and `PUT /api/profile/theme` relay `theme_preference` (`system`, `light` or `dark`) to the Blasto Core profile of the signed-in person. The route holds no tenant data, so it also works while a license is suspended. If Core does not support it, `synced` is `false` and the choice stays in the browser. The shared theme, buttons and navigation come from [web/src/blasto-ui](web/src/blasto-ui), an unmodified copy whose hashes are recorded in [spec/service.blastospec](spec/service.blastospec).
 - Tier 0 reads need no confirmation. Tier 1 writes return a revision-checked undo identifier. On CarPlay they require a brief spoken confirmation. Tier 2 always returns scope and impact for review or parks the command on CarPlay. POST /api/confirm consumes the server-issued id once within five minutes. A change to the resource invalidates approval. Review a parked item from a non-driving surface to request a fresh confirmation.
 - Each identity carries tenant_id, user_id, role and optional store_ids, team_ids and product_scopes. Owner and admin are account roles. Other roles require at least one store or team. A restricted principal must cover every target on every applicable dimension. A global or multi-location standard is visible only to a principal covering its full scope. Use separate store or team rules to delegate independently. The [role matrix](shared/rbac.js) accepts additional scoped roles from the trusted identity service. When Core sends `permissions`, they replace those of the role. See [Browser sign-in](docs/self-hosting.md#browser-sign-in).
 - Standards use immutable scope and product per history. Create another standard to target a different scope. Editing appends a draft. Publication and rollback append new heads. Archive retires a standard while preserving audit history. The editor supports nested conditions, JSON scalar or array operands, and optional examples. Regex patterns have bounded length and complexity. The default telemetry freshness window is five minutes. Exceptions expire on the server clock. Remediation remains queued until the adapter reports fresh compliance.

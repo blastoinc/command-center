@@ -1,10 +1,17 @@
-import program from "#blasto-program";
+import program, { profile } from "#blasto-program";
+
+export function invoke(op: string, input = "") {
+  return run(program, op, input);
+}
+
+export function invokeProfile(op: "route" | "preference" | "result", first: string, second = "") {
+  return run(profile, op, first, second);
+}
 
 // Implement the WASI Preview 1 imports used by generated programs. Give each
 // invocation fresh memory, argv and stdout. Never compile code from a request.
-export function invoke(op: string, input = "") {
-  if (input.includes("\0")) throw new Error("Invalid WASI argument");
-  const values = [op, input];
+function run(program: WebAssembly.Module, ...values: string[]) {
+  if (values.some(value => value.includes("\0"))) throw new Error("Invalid WASI argument");
   const maxBytes = 65536;
   const encoder = new TextEncoder();
   const args = ["blasto", ...values].map((s) => encoder.encode(s + "\0"));

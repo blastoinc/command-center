@@ -7,6 +7,11 @@
     "build":"web/scripts/build-blasto.mjs",
     "target":"wasm32-wasip1",
     "artifact":"web/generated/blasto/program.wasm",
+    "profile":{
+      "source":"web/blasto/profile/main.blasto",
+      "artifact":"web/generated/blasto/profile/program.wasm",
+      "routing":"After the primary router checks write headers, refine only tenant candidates using the method and pathname. Validate theme_preference and compute synced in Blasto using only JSON-encoded preference fields."
+    },
     "runtime":["web/worker/blasto-runtime.ts","web/worker/blasto-program.ts","web/worker/blasto-node.mjs","web/worker/blasto-embedded.mjs"],
     "invocation":"Use fresh memory, argv and stdout for each request. Pass the method category, header presence and write checks plus the URL pathname. Keep the initial route independent of credentials, body and query values. Separate intake commands process verified scope, query presence and JSON in fresh memory. Never pass session credentials or print key material.",
     "routing":"Classify public and authenticated health, Core authentication routes, trust, intake, confirmation and tenant dispatch. Require same-origin JSON for writes subject to local CORS and the signed backchannel logout exception. Reject unknown route results.",
@@ -27,8 +32,46 @@
     "env":["COMMAND_CENTER_URL","CORE_URL","CORE_SSO_URL","VIBE_URL","PULSE_URL","BOTS_URL","ADMIN_PUBLIC_URL","BLASTO_LOCAL_MODE"],
     "backend":["shared/app-switcher.js","shared/control-plane.js","web/worker/index.ts","web/worker/license.ts","web/worker/sso.ts"],
     "web":["web/index.html","web/src/main.tsx","web/src/styles.css","web/src/switcher.tsx","web/src/switcher.css","web/public/repo-icons/*.svg"],
-    "behavior":"48px header with static branding for zero or one destination. Otherwise provide a keyboard menu and Cmd/Ctrl+K dialog with local substring search. Refresh with authenticated home, sync events and throttled foreground resume. Keep only principal-scoped in-memory state.",
+    "behavior":"Sticky 52px header plus the safe-area inset, with static branding for zero or one destination. Otherwise provide a keyboard menu and Cmd/Ctrl+K dialog with local substring search. On phones the navigation sheet lists the same destinations. Refresh with authenticated home, sync events and throttled foreground resume. Keep only principal-scoped in-memory state.",
     "tests":["shared/test/app-switcher.test.js","web/test/switcher.test.tsx","web/test/sso.test.ts","web/test/native.test.ts"]
+  },
+  "ui":{
+    "kit":{
+      "source":"blastoinc/branding/ui","version":"2.0.0","path":"web/src/blasto-ui",
+      "rule":"Vendored byte for byte. Do not edit the copies. Update the files, version and sha256 together. scripts/validate-repo.mjs fails when a copy drifts.",
+      "sha256":{
+        "blasto-ui.css":"91c934370e66fbf722e00a4540ca35537fe8bfbca4358af23e3a1b0cabfa8d00",
+        "blasto-ui.js":"2eede7f2bbd2ac05bb9cfcc9e230bf381239d16db9a6478338df41b0a24dee16",
+        "theme-head-snippet.html":"e54421472c564506c2eb04c2bb6c5d06719e98ed1bb0647e5c5d6fa51d27fdf6"
+      }
+    },
+    "files":["web/index.html","web/src/ui.tsx","web/src/theme.ts","web/src/main.tsx","web/src/panels.js","web/src/trust.tsx","web/src/billing.tsx","web/src/signin.tsx","web/src/styles.css"],
+    "module":{"id":"command-center","attributes":["data-module","data-blasto-module"],"rule":"Set both on <html>. Take every color from the shared tokens. Do not add a separate palette."},
+    "theme":{
+      "setting":"theme_preference","values":["system","light","dark"],"default":"system",
+      "light":"06 Iridescent Horizon","dark":"03 Dusk Atelier",
+      "control":"Appearance, Theme in the account menu and the navigation sheet. Three segments. System shows the theme the operating system resolves to.",
+      "head":"web/index.html runs the exact theme-head-snippet.html first in <head>, before any stylesheet.",
+      "cache":{"cookie":"blasto_theme_preference","domain":".blasto.dev on blasto.dev hosts","localStorage":"blasto.theme_preference","tabs":"storage event"},
+      "profile":["GET /api/profile/theme","PUT /api/profile/theme"],
+      "core":"The Worker relays both to the same path on Core with the caller's own Core session ID as the bearer. The browser never receives that ID. The Core value wins after sign-in unless the user has just picked a theme.",
+      "fallback":"Without Core sign-in, or when Core does not confirm, the reply has synced false and the cookie and localStorage keep the choice.",
+      "license":"Not required. The route reads no tenant data."
+    },
+    "feedback":{
+      "buttons":"Every async button runs BlastoUI.runAction: idle, busy, then success or error. Errors stay beside the button with Retry.",
+      "forms":"Usage caps and standard drafts show Unsaved changes, Saving, Saved or Not saved. Leaving a changed form asks first.",
+      "status":"Status strips show the last result, live sync, emergency stops and batch progress.",
+      "toasts":"One region per page. Used when the result has no place beside the control.",
+      "commit":"Retry always needs a click. Never retry a write automatically."
+    },
+    "mobile":{
+      "topbar":"Sticky, 52px plus the safe-area inset: app switcher, page title, menu and account.",
+      "nav":"Bottom sheet below 480px and left drawer above. Locks scrolling, closes with Escape, the backdrop, Close or a selection, and returns focus to the menu button.",
+      "overflow":"No page overflow from 320px. Long previews scroll or wrap inside their card.",
+      "controls":"44px touch targets and 16px inputs."
+    },
+    "tests":["web/test/ui.test.tsx","web/test/core-sso.test.tsx"]
   },
   "distribution": {"compiled_only":true,"minified":true,"source_maps":false,"verify":"scripts/verify-compiled.mjs"},
   "storage": {
@@ -82,6 +125,7 @@
   "routes": [
     "GET /api/auth/session","POST /api/auth/login","POST /api/auth/logout",
     "GET /api/auth/sso/login","GET /api/auth/sso/callback","POST /api/auth/sso/backchannel-logout",
+    "GET /api/profile/theme","PUT /api/profile/theme",
     "GET /api/health","GET /api/capabilities","GET /api/home","GET /api/entitlements",
     "POST /api/entitlements/sync","POST /api/entitlements/dismiss","GET /api/bots",
     "POST /api/bots/telemetry","POST /api/bots/:botId/action","GET /api/standards",
@@ -144,7 +188,8 @@
     "limits":["daily_token_cap","requests_per_minute","max_open_prs","queue_backpressure_threshold","storm_breaker_window_seconds","storm_breaker_error_threshold"],
     "secrets":"Core encrypts per-tenant BYOK credentials. Keys are write-only. Reveal a new intake secret only on issue or rotation. Keep all intake data out of local snapshots, conversation, audit and outbox. Never automatically retry writes.",
     "attachments":"One optional PNG, JPEG or WebP data URL up to 512 KiB decoded. Core owns R2 storage. Preview HTTPS R2 images without referrers.",
-    "ui":["web/src/intake.tsx","web/src/intake.css"],
+    "ui":["web/src/main.tsx","web/src/intake.tsx","web/src/intake.css"],
+    "feedback":"Offer submission from Overview and the navigation sheet with intake:submit. Use shared theme tokens and action feedback. Validate the current form on manual retry. Remove build retry while edits are unsaved.",
     "tests":["web/test/intake.test.tsx","web/test/intake-worker.test.ts","shared/test/intake.test.js"]
   },
   "trust_guardrails": {

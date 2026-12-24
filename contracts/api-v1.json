@@ -78,6 +78,16 @@
       "request": {"$ref": "#/$defs/Empty"}, "response": {"$ref": "#/$defs/AuthSignedOut"}
     },
     {
+      "method": "GET", "path": "/api/profile/theme",
+      "description": "The theme_preference saved on the caller's Core profile. Works without a license check because it reads no tenant data. synced is false and theme_preference is null when Core sign-in is off, or when Core is older, refuses or cannot be reached. Clients then keep their local value.",
+      "request": null, "response": {"$ref": "#/$defs/ProfileTheme"}
+    },
+    {
+      "method": "PUT", "path": "/api/profile/theme",
+      "description": "Save theme_preference on the caller's Core profile with the caller's own Core session. synced is false if Core did not confirm the change. Any other value returns 400 and changes nothing.",
+      "request": {"$ref": "#/$defs/ThemeInput"}, "response": {"$ref": "#/$defs/ProfileTheme"}
+    },
+    {
       "method": "GET", "path": "/api/health", "public": true,
       "description": "Public without credentials. Requests with Authorization or Cookie must supply a valid surface-bound session.",
       "request": null, "response": {"$ref": "#/$defs/Health"}
@@ -370,6 +380,18 @@
         "authenticated": {"type": "boolean"}, "sso_enabled": {"type": "boolean"},
         "sso_login_url": {"const": "/api/auth/sso/login"},
         "user": {"oneOf": [{"$ref": "#/$defs/AuthUser"}, {"type": "null"}]}
+      }
+    },
+    "ThemePreference": {"enum": ["system", "light", "dark"], "description": "system follows the operating system and is the default."},
+    "ThemeInput": {
+      "type": "object", "required": ["theme_preference"],
+      "properties": {"theme_preference": {"$ref": "#/$defs/ThemePreference"}}
+    },
+    "ProfileTheme": {
+      "type": "object", "required": ["theme_preference", "synced"],
+      "properties": {
+        "theme_preference": {"oneOf": [{"$ref": "#/$defs/ThemePreference"}, {"type": "null"}]},
+        "synced": {"type": "boolean"}
       }
     },
     "AuthLogin": {

@@ -23,6 +23,17 @@ it('runs the real WASI router with only header facts and the pathname',async()=>
   expect(invoke.mock.results.map(result=>result.value)).toEqual(['public-health','health','forbidden'])
 })
 
+it('only consults the profile module after the primary router accepts the write headers',async()=>{
+  const profile=vi.spyOn(wasi,'invokeProfile')
+  const path='/api/profile/theme'
+  const headers={'content-type':'application/json'}
+  expect((await send(path,{method:'PUT',headers:{...headers,origin:'https://other.test'}})).status).toBe(403)
+  expect(profile).not.toHaveBeenCalled()
+  expect((await send(path+'?ignored=1',{method:'PATCH',headers})).status).toBe(404)
+  expect(profile.mock.calls).toEqual([['route','PATCH',path]])
+  expect(env.TENANTS.get).not.toHaveBeenCalled()
+})
+
 it('rejects unexpected output before tenant dispatch',async()=>{
   vi.spyOn(wasi,'invoke').mockReturnValueOnce('unknown')
   expect((await send('/api/health')).status).toBe(400)

@@ -1,62 +1,69 @@
-.app-header{
-  --surface:#fffefa;--ink:#1f1e1d;--muted:#5b5c53;--line:#d9d9cf;--accent:#ad4828;--soft:#fff1e6;
-  --hover:#f2f1ed;--pressed:#e9e8e4;--scrim:rgba(31,30,29,.4);
-  --shadow:0 8px 24px rgba(31,30,29,.12),0 2px 6px rgba(31,30,29,.08);
-  position:sticky;top:0;z-index:100;height:48px;display:flex;align-items:center;padding:0 16px;
-  background:var(--surface);color:var(--ink);border-bottom:1px solid var(--line);font:14px/20px Inter,system-ui,sans-serif
-}
-.app-switcher{position:relative;min-width:0;max-width:240px}
-.app-header img{flex:none;border-radius:21.875%}
-.app-header button,.app-pill{
-  display:flex;align-items:center;gap:8px;min-height:0;height:32px;max-width:min(100%,240px);
-  padding:0 10px 0 6px;border:1px solid transparent;border-radius:9999px;
-  background:transparent;color:var(--ink);font-weight:600
+/* App switcher, page title, menu and account in the shared top bar. Colors come from blasto-ui.css. */
+.app-header{font:var(--blasto-text-base)/20px var(--blasto-font-body)}
+.app-header>.app-switcher{position:relative;flex:0 1 auto;min-width:0;max-width:240px}
+.app-pill img,.app-option img,.nav-item img{flex:none;border-radius:var(--blasto-radius-tile)}
+.app-header .app-pill{
+  display:flex;align-items:center;gap:8px;min-height:44px;max-width:min(100%,240px);padding:0 10px 0 6px;
+  border:1px solid transparent;border-radius:var(--blasto-radius-pill);background:transparent;color:var(--blasto-ink);font:inherit;font-weight:600
 }
 .app-pill span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.app-header svg{flex:none;color:var(--muted)}
-.app-header button:hover{background:var(--hover)}
-.app-header button:active{background:var(--pressed)}
-.app-header :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.app-header button[aria-expanded=true],.app-header button[aria-current],.app-header button[aria-selected=true]{background:var(--soft)}
-.app-pill[aria-expanded=true] svg{transform:rotate(180deg);color:var(--accent)}
-.app-menu,.app-header dialog{
-  background:var(--surface);color:var(--ink);border:1px solid var(--line);box-shadow:var(--shadow);
-  overflow:auto;max-height:calc(100dvh - 72px)
+.app-pill svg,.app-search svg{flex:none;color:var(--blasto-muted)}
+.app-header button.app-pill{cursor:pointer}
+.app-header button.app-pill:hover{background:var(--blasto-surface-hover)}
+.app-header button.app-pill[aria-expanded=true]{background:var(--blasto-module-soft);border-color:var(--blasto-module-border)}
+.app-pill[aria-expanded=true] svg{transform:rotate(180deg);color:var(--blasto-module-accent-text)}
+.app-menu,.account-menu,.app-header dialog{
+  background:var(--blasto-surface-raised);color:var(--blasto-ink);border:1px solid var(--blasto-line-strong);
+  box-shadow:var(--blasto-shadow-overlay);overflow:auto;max-height:calc(100dvh - 72px)
 }
-.app-menu{position:absolute;top:calc(100% + 6px);left:0;z-index:1000;width:min(240px,100vw - 24px);border-radius:10px;padding:6px}
-.app-caption{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);padding:6px 10px 4px}
-.app-header .app-option{width:100%;max-width:none;height:40px;padding:0 10px;gap:10px;border-radius:6px;font-weight:500}
+.app-menu,.account-menu{position:absolute;top:calc(100% + 6px);z-index:1000;border-radius:var(--blasto-radius-card);padding:6px}
+.app-menu{left:0;width:min(260px,100vw - 24px)}
+.app-caption{font:600 var(--blasto-text-eyebrow)/16px var(--blasto-font-body);text-transform:uppercase;letter-spacing:var(--blasto-tracking-eyebrow);color:var(--blasto-muted);padding:6px 10px 4px}
+.app-header .app-option{
+  display:flex;align-items:center;gap:10px;width:100%;min-height:44px;padding:0 10px;border:0;border-radius:var(--blasto-radius-md);
+  background:transparent;color:var(--blasto-ink);font:inherit;font-weight:500;text-align:left;cursor:pointer
+}
 .app-option+.app-option{margin-top:2px}
+.app-header .app-option:hover{background:var(--blasto-surface-hover)}
+.app-header .app-option:active{background:var(--blasto-bg-sunken)}
+.app-header .app-option:is([aria-current],[aria-selected=true]){background:var(--blasto-module-soft)}
 .app-header .app-option[aria-current]{font-weight:600}
-.app-option span{margin-left:auto;color:var(--accent);font-size:16px}
-.app-header .app-option:focus-visible,.app-option[aria-selected=true]{outline:2px solid var(--accent);outline-offset:-2px}
-.app-menu footer{display:flex;justify-content:space-between;border-top:1px solid var(--line);padding:8px 10px 2px;margin-top:6px;font-size:12px;color:var(--muted)}
-.app-header kbd{font:11px/16px ui-monospace,monospace;border:1px solid var(--muted);border-radius:4px;padding:1px 5px;color:var(--muted)}
-.app-header dialog{width:480px;max-width:calc(100vw - 32px);margin:max(48px,12vh) auto 0;max-height:calc(88dvh - 48px);border-radius:16px;padding:0}
-.app-header dialog::backdrop{background:var(--scrim)}
-.app-search{display:flex;align-items:center;gap:10px;height:48px;padding:0 16px;border-bottom:1px solid var(--line)}
-.app-search:focus-within{box-shadow:inset 0 -2px var(--accent)}
-.app-search input{background:transparent;flex:1;min-width:0;border:none;padding:0;font-size:15px}
+.app-option span{margin-left:auto;color:var(--blasto-module-accent-text);font-size:16px}
+.app-header .app-option:focus-visible,.app-option[aria-selected=true]{outline:2px solid var(--blasto-focus);outline-offset:-2px}
+.app-menu footer{display:flex;justify-content:space-between;border-top:1px solid var(--blasto-line);padding:8px 10px 2px;margin-top:6px;font-size:var(--blasto-text-xs);color:var(--blasto-muted)}
+.app-header kbd{font:11px/16px var(--blasto-font-mono);border:1px solid var(--blasto-line-strong);border-radius:4px;padding:1px 5px;color:var(--blasto-muted)}
+.app-header dialog{width:480px;max-width:calc(100vw - 32px);margin:max(48px,12vh) auto 0;max-height:calc(88dvh - 48px);border-radius:var(--blasto-radius-lg);padding:0}
+.app-header dialog::backdrop{background:rgba(20,19,24,.55)}
+.app-search{display:flex;align-items:center;gap:10px;height:52px;padding:0 16px;border-bottom:1px solid var(--blasto-line)}
+.app-search:focus-within{box-shadow:inset 0 -2px var(--blasto-focus)}
+.app-search input{background:transparent;flex:1;min-width:0;border:0;padding:0}
 .app-search input:focus-visible{outline:none}
-.app-search input::placeholder{color:var(--muted)}
 .app-header [role=listbox]{padding:6px}
-.app-header dialog .app-option{height:44px;padding:0 12px;gap:12px}
-.app-header [role=status]{padding:16px;text-align:center;color:var(--muted)}
+.app-header dialog [role=status]{padding:16px;text-align:center;color:var(--blasto-muted)}
+
+.app-menu-button{display:none}
+.topbar-module{display:none}
+.account{position:relative}
+.account-menu{right:0;width:min(320px,100vw - 24px);padding:12px}
+.scopes{margin:0;padding:4px 14px 10px;color:var(--blasto-muted);font-size:var(--blasto-text-sm)}
+.appearance{display:grid;gap:6px;padding:12px 14px;margin:8px 0;border-block:1px solid var(--blasto-line)}
+.appearance .theme-segmented{display:flex}
+.appearance .theme-segmented>button{padding:0 8px;min-width:0}
+.sheet-head{display:flex;align-items:center;justify-content:space-between}
+.blasto-nav-sheet nav+nav{margin-top:12px}
+.blasto-nav-sheet .eyebrow{margin:8px 14px}
+.blasto-nav-sheet .appearance .eyebrow{margin:0}
 @media(max-width:767px){
-  .app-header{padding-left:12px}
+  /* The page title already names the app here. Keep the name for screen readers. */
+  .app-header .app-pill>span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .app-header .app-pill{padding:0 6px;gap:4px}
   .app-menu footer{display:none}
-}
-@media(prefers-color-scheme:dark){
-  .app-header{
-    --surface:#282725;--ink:#f7f6f2;--muted:#a9a79d;--line:#3a3936;--accent:#f29a75;--soft:#2e2521;
-    --hover:#343331;--pressed:#3d3c3a;--scrim:rgba(0,0,0,.56);
-    --shadow:0 8px 24px rgba(0,0,0,.48),0 2px 6px rgba(0,0,0,.32)
-  }
-  .app-header img{box-shadow:0 0 0 1px rgba(169, 167, 157, 0.70)}
+  .app-header .app-menu-button{display:inline-grid}
+  .topbar-module{display:inline}
 }
 @media(prefers-reduced-motion:no-preference){
   .app-pill svg{transition:transform 120ms}
-  .app-menu{animation:show-apps 120ms cubic-bezier(.2,0,0,1)}
+  .app-menu,.account-menu{animation:show-apps 120ms cubic-bezier(.2,0,0,1)}
   .app-header dialog[open]{animation:show-jump 140ms ease-out}
 }
 @keyframes show-apps{from{opacity:0;transform:translateY(-4px)}}

@@ -18,9 +18,11 @@ Select a product, then Create draft. Choose the scope, enter the target IDs and 
 
 Check the targets and impact before selecting Confirm. Select Cancel if anything looks wrong. If the review expires after five minutes or the item changes, open it again. When Undo appears, you can reverse your own change while the item is still unchanged.
 
-## Change the language
+## Change the language or theme
 
-Select Español in the header. This browser remembers your choice.
+Open the account menu at the top right and select Español. This browser remembers your choice. On a phone, both settings are also at the end of the Menu.
+
+Under Appearance, choose System, Light or Dark. System follows your device. When Blasto Core supports it, your choice is saved to your Core profile and applies to your other Blasto apps. Otherwise it stays in this browser.
 
 ## Use Trust & Guardrails
 
@@ -38,7 +40,7 @@ To preview a correction without making changes, open the standard and select Sim
 
 ## Report a bug or request a feature
 
-Select Report a bug or request a feature in the toolbar. Choose the type, describe the issue and enter the repository as owner/repository. You can attach one PNG, JPEG or WebP image up to 512 KiB.
+Select Report a bug or request a feature on Overview or in the Menu. Choose the type, describe the issue and enter the repository as owner/repository. You can attach one PNG, JPEG or WebP image up to 512 KiB.
 
 ## Review intake
 

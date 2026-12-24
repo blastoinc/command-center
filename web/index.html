@@ -1,4 +1,15 @@
 <!doctype html>
-<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="en" data-module="command-center" data-blasto-module="command-center"><head><script>
+(function () {
+  var p = "system";
+  try {
+    var m = document.cookie.match(/(?:^|; )blasto_theme_preference=(system|light|dark)/);
+    p = (m && m[1]) || localStorage.getItem("blasto.theme_preference") || "system";
+  } catch (e) {}
+  if (p !== "light" && p !== "dark") p = "system";
+  document.documentElement.setAttribute("data-theme", p);
+})();
+</script>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta http-equiv="Content-Security-Policy" content="img-src 'self'">
 <title>Command Center Web</title></head><body><div id="root"></div><script type="module" src="/src/main.tsx"></script></body></html>

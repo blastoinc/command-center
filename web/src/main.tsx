@@ -1,3 +1,5 @@
+import './blasto-ui/blasto-ui.css'
+import './blasto-ui/blasto-ui.js'
 import {AppSwitcher,type SwitcherState} from './switcher'
 import {Intake,type Kind} from './intake'
 import {Billing} from './billing'
@@ -10,6 +12,9 @@ import helpEs from '../docs/es.md?raw'
 import {preferredLanguage} from './locale'
 import {Guardrails,discoverTrust,type Flags,type Screen} from './trust'
 import {SignIn,SignInErrorBanner,takeSignInError,type Auth} from './signin'
+import {ActionButton,StatusStrip,SubmitButton,ThemeControl,explain,kit,mayLeave,submitForm} from './ui'
+import {AccountMenu,MenuButton,NavSheet} from './shell'
+import {themeSync} from './theme'
 import './panels.js'
 import './styles.css'
 
@@ -23,26 +28,36 @@ type Home={
 }
 type Panels={
   help:(document:string)=>void,
-  run:(path:string,body:unknown)=>Promise<void>,voice:(lang:string)=>void,
+  run:(path:string,body:unknown,method?:string)=>Promise<void>,voice:(lang:string)=>void,
   item:(i:Item)=>void,standards:(product:string)=>void,roster:()=>void,history:()=>void,close:()=>void
 }
-type Factory=(element:HTMLElement,call:typeof request,refresh:()=>Promise<void>,home:()=>Home|null,
-  translate:(key:string)=>string,open:(screen:Screen|null)=>void)=>Panels
+type Factory=(element:HTMLElement,call:typeof request,refresh:()=>Promise<boolean>,home:()=>Home|null,
+  translate:(key:string)=>string,open:(screen:Screen|null)=>void,
+  ui:{explain:(error:unknown)=>Error,mayLeave:()=>boolean,onSection:(section:string|null)=>void})=>Panels
 const factory=(globalThis as unknown as {createPanels:Factory}).createPanels
 const language=()=>preferredLanguage(localStorage.getItem('language'),navigator.language)
+const lang=language()
+const catalog:Record<string,string>=lang==='es'?es:en
+const t=(k:string)=>Object.hasOwn(catalog,k)?catalog[k]:k
 async function request(method:string,path:string,body?:unknown){
   const result=await fetch('/api'+path,{method,headers:{'Content-Type':'application/json','Accept-Language':language()},
     body:method==='GET'?undefined:JSON.stringify(body)})
   if(result.status===402){
     const lock=await result.json().catch(()=>({}))
     if(lock.code==="LICENSE_SUSPENDED"&&new URL(lock.renewUrl).protocol==="https:")
-      root.render(<Billing url={lock.renewUrl} lang={language()}/>)
+      root.render(<Billing url={lock.renewUrl} lang={lang} t={t} check={licensed}/>)
     throw lock
   }
   if(!result.ok) throw Object.assign(await result.json().catch(()=>({})),{status:result.status})
   if(result.headers.get('content-type')?.startsWith('text/csv')) return result.blob()
   return result.json()
 }
+const fieldText=(form:HTMLFormElement)=>String(new FormData(form).get('prompt')??'')
+async function licensed(){
+  const {status}=await fetch('/api/home',{headers:{'Accept-Language':language()}})
+  return status!==402
+}
+const theme=themeSync(request,t)
 async function loadSwitcher():Promise<SwitcherState|null>{
   const {api_version,switcher}=await request('GET','/entitlements')
   if(api_version!=='1'||switcher?.current_app!=='command-center'||
@@ -57,12 +72,16 @@ function App(){
   const [report,setReport]=useState<Kind|null>(null)
   const [prompt,setPrompt]=useState('')
   const [screen,setScreen]=useState<Screen|null>(null)
+  const [section,setSection]=useState<string|null>(null)
+  const [apps,setApps]=useState<SwitcherState['entitled_apps']>([])
+  const [updated,setUpdated]=useState(0)
+  const [live,setLive]=useState(true)
+  const [leaving,setLeaving]=useState(false)
   const current=useRef<Home|null>(null)
   const drawer=useRef<HTMLElement>(null)
   const panels=useRef<Panels|null>(null)
   const sequence=useRef(0)
-  const lang=language()
-  const t=(k:string)=>Object.hasOwn(en,k)?(lang==='es'?es:en)[k as keyof typeof en]:k
+  const latest=useRef<Promise<boolean>>(Promise.resolve(false))
   function open(screen:Screen|null){
     if(screen) panels.current?.close()
     setScreen(screen)
@@ -73,11 +92,13 @@ function App(){
     current.current=null
     setHome(null)
   }
-  async function refresh(){
+  /** Resolves after the newest home has loaded, even if another refresh started meanwhile. */
+  function refresh(){return latest.current=load()}
+  async function load():Promise<boolean>{
     const id=++sequence.current
     try{
       const h=await request('GET','/home') as Home
-      if(id!==sequence.current)return
+      if(id!==sequence.current)return latest.current
       if(JSON.stringify(current.current?.me)!==JSON.stringify(h.me)||
         JSON.stringify(current.current?.modules)!==JSON.stringify(h.modules)) {
         panels.current?.close()
@@ -85,19 +106,20 @@ function App(){
         setScreen(null)
       } else h.trust=current.current?.trust
       current.current=h
-      setHome(h);setFailed(false);setAuth(null);setSignInError('')
+      setHome(h);setFailed(false);setAuth(null);setSignInError('');setUpdated(Date.now())
       void request('GET','/capabilities').then(discoverTrust).catch(()=>undefined).then(trust=>{
         if(id!==sequence.current||JSON.stringify(trust)===JSON.stringify(h.trust))return
         setScreen(null)
         current.current={...h,trust}
         setHome(current.current)
       })
+      return true
     }catch(e){
-      if(id!==sequence.current)return
+      if(id!==sequence.current)return latest.current
       clear()
       const me=(e as {status?:number}|undefined)?.status===401?
         await request('GET','/auth/session').catch(()=>null) as Auth|null:null
-      if(id!==sequence.current)return
+      if(id!==sequence.current)return latest.current
       const signedOut=me?.authenticated===false&&me.sso_enabled
       setAuth(signedOut?me:null)
       setFailed(!signedOut)
@@ -105,76 +127,132 @@ function App(){
         currentError==='network'||currentError==='identity_unavailable'?'':currentError)
       else setSignInError(currentError=>currentError||(
         (e as {status?:number}|undefined)?.status?'identity_unavailable':'network'))
+      return false
     }
   }
+  async function check(){
+    if(!await refresh())throw Error(t('signInErrorNetwork'))
+  }
   async function signOut(){
+    if(!mayLeave(t))return
     sequence.current++
     clear()
+    setLeaving(true)
     let logout:{logout_url:string}
-    try{logout=await request('POST','/auth/logout',{})}catch{setFailed(true);setSignInError('identity_unavailable');return}
+    try{logout=await request('POST','/auth/logout',{})}
+    catch{setLeaving(false);setFailed(true);setSignInError('identity_unavailable');return}
     // Core ends its own session and every other app's, then returns here.
     location.assign(logout.logout_url)
   }
+  // Leaving a changed form asks first.
+  const go=(next:()=>void)=>()=>{if(mayLeave(t))next()}
   useEffect(()=>{
-    document.documentElement.lang=lang
-    panels.current=factory(drawer.current!,request,refresh,()=>current.current,t,open)
+    kit().initTheme({onChange:theme.save})
+    panels.current=factory(drawer.current!,request,refresh,()=>current.current,t,open,
+      {explain:error=>explain(error,t),mayLeave:()=>mayLeave(t),onSection:setSection})
     void refresh()
     const timer=setInterval(refresh,30000)
     return ()=>clearInterval(timer)
   },[])
   const signedIn=home!==null
+  const user=home?home.me.tenant_id+'/'+home.me.user_id:''
+  useEffect(()=>{void theme.signedIn(user)},[user])
   useEffect(()=>{
     // A stream that receives 401 never reconnects, so open one per signed-in period.
     if(!signedIn)return
     const stream=new EventSource('/api/sync/stream')
+    let lost=0
     stream.onmessage=refresh
-    return ()=>stream.close()
+    stream.onopen=()=>{clearTimeout(lost);setLive(true)}
+    // The server ends each stream after 55 seconds. Report only a gap that lasts.
+    stream.onerror=()=>{clearTimeout(lost);lost=window.setTimeout(()=>setLive(false),8000)}
+    return ()=>{clearTimeout(lost);stream.close()}
   },[signedIn])
   const count=(status:string)=>home?.bots.filter(b=>b.status===status).length
+  const page=screen?'trust':section??(home?'home':auth?'signIn':'')
+  const pageLink=(name:string,action:()=>void)=><button type="button" key={name} className="nav-item"
+    aria-current={page===name?'page':undefined} onClick={go(action)}>{t(name)}</button>
+  const utilities=<>
+    <ThemeControl t={t}/>
+    <button type="button" className="nav-item" onClick={()=>{localStorage.setItem('language',lang==='es'?'en':'es');location.reload()}}>
+      {lang==='es'?'English':'Español'}</button>
+    {home&&<button type="button" className="nav-item" onClick={signOut}>{t('signOut')}</button>}
+  </>
+  const canReport=home?.me.permissions.includes('intake:submit')
+  const reportIssue=()=>setReport('bugs')
+  const guide=lang==='es'?helpEs:helpEn
   return <>
-    <header className="app-header">
-      <AppSwitcher key={JSON.stringify(home?.me)} session={home?.modules??null} load={loadSwitcher} t={t}/>
+    <header className="app-header blasto-topbar">
+      <AppSwitcher key={JSON.stringify(home?.me)} session={home?.modules??null} load={loadSwitcher} t={t} onApps={setApps}/>
+      <span className="topbar-title"><span className="topbar-module">Command Center{page&&' · '}</span>{t(page)}</span>
+      <MenuButton t={t}/>
+      <AccountMenu t={t}>
+        {home&&<p className="scopes">{[t(home.me.role),...home.me.store_ids,...home.me.team_ids].join(' · ')}</p>}
+        <button type="button" className="nav-item" onClick={go(()=>panels.current?.help(guide))}>{t('help')}</button>
+        {utilities}
+      </AccountMenu>
     </header>
+    <NavSheet apps={home?apps:[]} t={t}>
+      <nav aria-label={t('pages')}>
+        <p className="eyebrow">{t('pages')}</p>
+        {home&&<>
+          {pageLink('home',()=>{panels.current?.close();setScreen(null)})}
+          {home.modules.bots&&pageLink('bots',()=>panels.current?.roster())}
+          {home.modules.standards.map(x=>pageLink(x,()=>panels.current?.standards(x)))}
+          {home.modules.chief&&pageLink('history',()=>panels.current?.history())}
+          {home.trust&&pageLink('trust',()=>open({}))}
+          {canReport&&pageLink('intake_submit',reportIssue)}
+        </>}
+        <button type="button" className="nav-item" aria-current={page==='help'?'page':undefined} onClick={go(()=>panels.current?.help(guide))}>{t('help')}</button>
+      </nav>
+      {utilities}
+    </NavSheet>
     <main>
-    <div className="actions">
-      {home&&<small>{[t(home.me.role),...home.me.store_ids,...home.me.team_ids].join(' · ')}</small>}
-      {home?.me.permissions.includes('intake:submit')&&
-        <button type="button" onClick={()=>setReport('bugs')}>{t('intake_submit')}</button>}
-      <button type="button" onClick={()=>panels.current?.help(lang==='es'?helpEs:helpEn)}>{t('help')}</button>
-      <button onClick={()=>{localStorage.setItem('language',lang==='es'?'en':'es');location.reload()}}>
-        {lang==='es'?'English':'Español'}</button>
-      {home&&<button type="button" onClick={signOut}>{t('signOut')}</button>}</div>
-    {failed&&<section className="signin">
+    {leaving&&<StatusStrip kind="info" label={t('signingOut')} lang={lang} progress/>}
+    {failed&&<section className="signin card">
       <SignInErrorBanner error={signInError||'network'} t={t}/>
-      <button type="button" onClick={refresh}>{t('retry')}</button>
+      <ActionButton action={check} pending={t('checking')}>{t('retry')}</ActionButton>
     </section>}
-    {auth&&!home&&<SignIn auth={auth} t={t} error={signInError}/>}
+    {auth&&!home&&!leaving&&<SignIn auth={auth} t={t} error={signInError}/>}
     {home&&<>
-      {home.modules.chief&&<form onSubmit={e=>{
+      <section className="overview hero-banner">
+        <span className="module-pill">Command Center</span>
+        <h1 className="page-title">{t('home')}</h1>
+        <StatusStrip kind={live?'success':'warning'} label={t(live?'live':'reconnecting')} summary={t('updatedAt')}
+          at={updated} lang={lang}><ActionButton className="btn-ghost" action={check} pending={t('refreshing')}>{t('refresh')}</ActionButton>
+        </StatusStrip>
+      </section>
+      {home.modules.chief&&<form className="chief card" onSubmit={e=>{
         e.preventDefault()
-        if(prompt.trim())void panels.current?.run('/chief-of-staff/turn',{prompt})
-        setPrompt('')
+        if(prompt.trim()&&mayLeave(t))submitForm(e,async form=>{
+          const text=fieldText(form)
+          await panels.current?.run('/chief-of-staff/turn',{prompt:text})
+          setPrompt(typed=>typed===text?'':typed)
+        },{pending:t('sending')})
       }}>
-        <input aria-label={t('chief')} placeholder={t('ask')} value={prompt} onChange={e=>setPrompt(e.target.value)}/>
-        <button type="button" title={t('voice')} aria-label={t('voice')} onClick={()=>panels.current?.voice(lang)}>◉</button>
-        <button type="submit">{t('send')}</button>
-        <button type="button" onClick={()=>panels.current?.history()}>{t('history')}</button>
+        <label>{t('chief')}<input name="prompt" placeholder={t('ask')} value={prompt} onChange={e=>setPrompt(e.target.value)}/></label>
+        <div className="action-group">
+          <SubmitButton disabled={!prompt.trim()}>{t('send')}</SubmitButton>
+          <button type="button" className="btn btn-secondary" title={t('voice')} aria-label={t('voice')} onClick={go(()=>panels.current?.voice(lang))}>◉</button>
+          <button type="button" className="btn btn-secondary" onClick={go(()=>panels.current?.history())}>{t('history')}</button>
+        </div>
       </form>}
-      {home.activated.length>0&&<p>{t('activated')} · {home.activated.map(t).join(', ')} <button
-        onClick={()=>panels.current?.run('/entitlements/dismiss',{})}>{t('dismiss')}</button></p>}
-      {home.warnings.length>0&&<p>{t('usage')} · {home.warnings.at(-1)}%</p>}
-      <nav>
-        {home.trust&&<button onClick={()=>open({})}>{t('trust')}</button>}
-        {home.trust?.kill_switch&&<button className="stop" onClick={()=>open({tab:'kill_switch'})}>{t('emergency')}</button>}
-        {home.modules.bots&&<button onClick={()=>panels.current?.roster()}>{t('bots')} · {count('active')} {t('active')} · {count('blocked')} {t('blocked')}</button>}
-        {home.modules.standards.map(x=><button key={x} onClick={()=>panels.current?.standards(x)}>
+      {home.activated.length>0&&<div className="notice card"><span>{t('activated')} · {home.activated.map(t).join(', ')}</span>
+        <ActionButton action={async()=>panels.current?.run('/entitlements/dismiss',{})}>{t('dismiss')}</ActionButton></div>}
+      {home.warnings.length>0&&<p><span className="pill pill-warning">{t('usage')} · {home.warnings.at(-1)}%</span></p>}
+      <nav className="tiles" aria-label={t('pages')}>
+        {canReport&&<button type="button" className="btn btn-secondary" onClick={go(reportIssue)}>{t('intake_submit')}</button>}
+        {home.trust&&<button className="btn btn-secondary" onClick={go(()=>open({}))}>{t('trust')}</button>}
+        {home.trust?.kill_switch&&<button className="btn btn-danger" onClick={go(()=>open({tab:'kill_switch'}))}>{t('emergency')}</button>}
+        {home.modules.bots&&<button className="btn btn-secondary" onClick={go(()=>panels.current?.roster())}>{t('bots')} · {count('active')} {t('active')} · {count('blocked')} {t('blocked')}</button>}
+        {home.modules.standards.map(x=><button className="btn btn-secondary" key={x} onClick={go(()=>panels.current?.standards(x))}>
           {t(x)} · {home.summary[x].compliant===null?'-':home.summary[x].compliant+'%'} · {home.summary[x].hard_drift} {t('drift')}</button>)}
       </nav>
       <Intake key={JSON.stringify(home.me)} me={home.me} report={report} setReport={setReport} request={request} t={t} lang={lang}/>
       {home.me.permissions.includes('attention:read')&&<section aria-live="polite">
         <h2>{t('attention')}</h2>
         {!home.attention.length&&<p className="clear">✓　{t('clear')}</p>}
-        {home.attention.map(i=><button className="row" key={i.id} onClick={()=>panels.current?.item(i)}>
+        {home.attention.map(i=><button className="row card" key={i.id} onClick={go(()=>panels.current?.item(i))}>
           <strong>{i.title} {i.target_id}</strong><small>{t(i.reason)}　→</small></button>)}
       </section>}
     </>}
@@ -183,5 +261,7 @@ function App(){
       lang={lang} t={t} request={request} screen={screen} open={open} />}
   </>
 }
+document.documentElement.lang=lang
+kit().setStrings(Object.fromEntries(Object.entries(catalog).filter(([key])=>key.startsWith('ui_')).map(([key,text])=>[key.slice(3),text])))
 const root=createRoot(document.getElementById('root')!)
 root.render(<App/>)

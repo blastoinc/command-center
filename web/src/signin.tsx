@@ -55,9 +55,9 @@ export function SignInErrorBanner({error,t}:{error:string,t:(key:string)=>string
 }
 
 export function SignIn({auth,t,error}:{auth:Auth,t:(key:string)=>string,error?:string}){
-  return <section className="signin">
+  return <section className="signin card">
     <SignInErrorBanner error={error||''} t={t}/>
     <h2>{t('signIn')}</h2>
-    <a href={auth.sso_login_url}>{t('signInCore')}</a>
+    <a className="btn btn-primary" href={auth.sso_login_url}>{t('signInCore')}</a>
   </section>
 }

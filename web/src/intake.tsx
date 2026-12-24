@@ -1,4 +1,5 @@
 import {useEffect,useRef,useState,type FormEvent} from 'react'
+import {ActionButton,SubmitButton,submitForm} from './ui'
 import './intake.css'
 
 export type Kind='bugs'|'feature-requests'
@@ -13,28 +14,35 @@ type Failure={code?:string,error?:string,reason?:string,safe_response?:string,st
 const states=['new','scored','needs_info','ready','approved_for_pr','building','pr_opened','merged','rejected']
 const repoPattern='[a-zA-Z0-9_.\\-]{1,100}/[a-zA-Z0-9_.\\-]{1,100}'
 
-function Notice({t,error}:{t:Translate,error:Failure}){
+function failureMessage(t:Translate,error:Failure){
   if(error.code==='safety_blocked'||error.error==='safety_blocked')
-    return <div role="alert"><p>{error.reason||error.error}</p>{error.safe_response&&<p>{error.safe_response}</p>}</div>
+    return [error.reason||error.error,error.safe_response].filter(Boolean).join('\n')
   const key=error.status===401||error.status===403?'access':error.status===409?'conflict':
     error.status===429?'rate':error.status===400?'invalid':error.status===413||error.code==='image'?'imageError':'unavailable'
-  return <p role="alert">{t('intake_'+key)}</p>
+  return t('intake_'+key)
+}
+
+// A manual Retry must validate and read the current form, including any replacement key.
+function submitIntake(e:FormEvent<HTMLFormElement>,t:Translate,save:(form:HTMLFormElement)=>Promise<void>){
+  submitForm(e,form=>{
+    if(!form.reportValidity())throw Error(t('intake_invalid'))
+    return save(form)
+  })
 }
 
 // Reads are discarded when the view or principal changes. Mutations only run
 // from event handlers, never from an effect, an automatic retry or a refresh.
 function useAction(t:Translate){
   const [busy,setBusy]=useState(false)
-  const [error,setError]=useState<Failure>()
   const [message,setMessage]=useState('')
   async function run(work:()=>Promise<void>){
     if(busy)return
-    setBusy(true);setError(undefined);setMessage('')
+    setBusy(true);setMessage('')
     try{await work();setMessage(t('saved'))}
-    catch(e){setError(e as Failure||{})}
+    catch(e){throw Error(failureMessage(t,e as Failure||{}))}
     finally{setBusy(false)}
   }
-  return {busy,run,notice:error?<Notice error={error} t={t}/>:message?<p role="status">{message}</p>:null}
+  return {busy,run,notice:message?<p role="status">{message}</p>:null}
 }
 
 function useResource<T>({t,request}:Props,path:string){
@@ -51,7 +59,7 @@ function useResource<T>({t,request}:Props,path:string){
     }).catch(e=>{if(!closed)setError(e||{})})
     return ()=>{closed=true}
   },[path,revision,request])
-  const loading=error?<><Notice t={t} error={error}/><button onClick={reload}>{t('retry')}</button></>:
+  const loading=error?<><p role="alert">{failureMessage(t,error)}</p><button className="btn btn-secondary" onClick={reload}>{t('retry')}</button></>:
     <p role="status">{t('loading')}</p>
   return {data,reload,loading}
 }
@@ -86,7 +94,7 @@ function Gallery({urls,t}:{urls:string[],t:Translate}){
     }catch{return false}
   })
   return images.length?<div className="intake-gallery">{images.map((src,i)=>
-    <button key={i} aria-pressed={expanded===i} onClick={()=>setExpanded(i===expanded?undefined:i)}>
+    <button className="btn btn-secondary" key={i} aria-pressed={expanded===i} onClick={()=>setExpanded(i===expanded?undefined:i)}>
       <img src={src} loading="lazy" referrerPolicy="no-referrer" alt={t('intake_preview')+' '+(i+1)}/>
     </button>)}</div>:null
 }
@@ -97,7 +105,7 @@ type Feature={id:string,title:string,description:string,target_repo:string,state
   scores:{completeness:number,product_fit:number,blastospec_alignment:number},
   demand_count:number,duplicate_count:number,screenshots:string[],missing:string,pr_url:string}
 type QueueProps=Props&{manage:boolean,submit?:()=>void}
-type ItemTools={t:Translate,manage:boolean,number:(value:number)=>string,write:(method:string,path:string,body?:object)=>void}
+type ItemTools={t:Translate,manage:boolean,number:(value:number)=>string,write:(method:string,path:string,body?:object)=>Promise<void>}
 
 function BugCard({item:b,t,manage,number,write}:ItemTools&{item:Bug}){
   const path='bugs/'+encodeURIComponent(b.id)
@@ -116,9 +124,9 @@ function BugCard({item:b,t,manage,number,write}:ItemTools&{item:Bug}){
     <div className="intake-controls">
       {prLink(b.pr_url,t)}
       {manage&&!closed&&<>
-        <button className="intake-primary" disabled={!!b.pr_url||['building','pr_opened'].includes(b.status)}
-          onClick={()=>write('POST',path+'/auto-fix')}>{t('intake_fix')}</button>
-        <button onClick={()=>write('POST',path+'/dismiss')}>{t('dismiss')}</button>
+        <ActionButton className="btn-primary" disabled={!!b.pr_url||['building','pr_opened'].includes(b.status)}
+          action={()=>write('POST',path+'/auto-fix')}>{t('intake_fix')}</ActionButton>
+        <ActionButton action={()=>write('POST',path+'/dismiss')}>{t('dismiss')}</ActionButton>
       </>}
     </div>
   </article>
@@ -128,6 +136,7 @@ function FeatureCard({item:f,t,manage,number,write}:ItemTools&{item:Feature}){
   const [scope,setScope]=useState(f.scope)
   const [repo,setRepo]=useState(f.target_repo)
   const dirty=scope!==f.scope||repo!==f.target_repo
+  const canSave=dirty&&!!scope.trim()
   const path='feature-requests/'+encodeURIComponent(f.id)
   return <article>
     <div className="intake-heading">
@@ -145,14 +154,18 @@ function FeatureCard({item:f,t,manage,number,write}:ItemTools&{item:Feature}){
     {f.scope&&<p>{t('scope')} · {f.scope}</p>}
     {manage&&!f.pr_url&&!['building','pr_opened','merged','rejected'].includes(f.state)&&<>
       <details><summary>{t('intake_edit')}</summary>
-        <form onSubmit={e=>{e.preventDefault();write('PATCH',path,{scope:scope.trim(),target_repo:repo.trim()})}}>
-          <label>{t('scope')}<textarea required maxLength={4000} value={scope} onChange={e=>setScope(e.target.value)}/></label>
-          <label>{t('intake_target')}<input required pattern={repoPattern} value={repo} onChange={e=>setRepo(e.target.value)}/></label>
-          <button type="submit" disabled={!dirty||!scope.trim()}>{t('intake_save')}</button>
+        <form onSubmit={e=>submitIntake(e,t,form=>{
+          const fields=new FormData(form)
+          return write('PATCH',path,{scope:String(fields.get('scope')).trim(),target_repo:String(fields.get('target_repo')).trim()})
+        })}>
+          <label>{t('scope')}<textarea name="scope" required maxLength={4000} value={scope} onChange={e=>setScope(e.target.value)}/></label>
+          <label>{t('intake_target')}<input name="target_repo" required pattern={repoPattern} value={repo} onChange={e=>setRepo(e.target.value)}/></label>
+          <SubmitButton key={String(canSave)} disabled={!canSave}>{t('intake_save')}</SubmitButton>
         </form>
       </details>
-      <button className="intake-primary" disabled={dirty||!['ready','approved_for_pr'].includes(f.state)}
-        onClick={()=>write('POST',path+'/build-pr')}>{t('intake_build')}</button>
+      {/* Remove the old Retry control when an edit invalidates the build action. */}
+      <ActionButton key={String(dirty)} className="btn-primary" disabled={dirty||!['ready','approved_for_pr'].includes(f.state)}
+        action={()=>write('POST',path+'/build-pr')}>{t('intake_build')}</ActionButton>
       <small> {t(dirty?'intake_unsaved':'intake_manual')}</small>
     </>}
     {prLink(f.pr_url,t)}
@@ -182,8 +195,8 @@ function Queue(props:QueueProps&{kind:Kind}){
     <div className="intake-heading">
       <h2>{t('intake_'+kind)}</h2>
       <div className="intake-controls">
-        <button disabled={busy} onClick={reload}>{t('intake_refresh')}</button>
-        {submit&&<button onClick={submit}>{t(kind==='bugs'?'intake_report':'intake_request')}</button>}
+        <button className="btn btn-secondary" disabled={busy||!data} onClick={reload}>{t('intake_refresh')}</button>
+        {submit&&<button className="btn btn-secondary" onClick={submit}>{t(kind==='bugs'?'intake_report':'intake_request')}</button>}
       </div>
     </div>
     {notice}
@@ -219,16 +232,16 @@ function Preferences({t,request,config,reload}:Props&{config:Configuration,reloa
   const [builder,setBuilder]=useState(settings.pr_builder_mode)
   const {busy,run,notice}=useAction(t)
   const key=useRef<HTMLInputElement>(null)
-  function save(e:FormEvent<HTMLFormElement>){
-    e.preventDefault()
-    const fields=new FormData(e.currentTarget)
+  function save(form:HTMLFormElement){
+    const fields=new FormData(form)
+    const mode=fields.get('pr_builder_mode')
     const caps=Object.fromEntries(capNames.map(name=>[name,Number(fields.get(name))]))
-    run(async()=>{
+    return run(async()=>{
       // Read the unnamed, uncontrolled password field only for this request.
       const api_key=key.current?.value||undefined
       if(key.current)key.current.value=''
-      await request('PUT','/intake/settings',{scoring_mode:fields.get('scoring_mode'),pr_builder_mode:builder,
-        byok:builder==='byok'?{provider:fields.get('provider'),model:fields.get('model'),api_key}:{},caps})
+      await request('PUT','/intake/settings',{scoring_mode:fields.get('scoring_mode'),pr_builder_mode:mode,
+        byok:mode==='byok'?{provider:fields.get('provider'),model:fields.get('model'),api_key}:{},caps})
       reload()
     })
   }
@@ -238,13 +251,13 @@ function Preferences({t,request,config,reload}:Props&{config:Configuration,reloa
         {t('intake_license_'+name)} · {t(license[name]?'intake_enabled':'intake_disabled')}
       </strong>)}
     </div>
-    <form autoComplete="off" onSubmit={save}>
+    <form autoComplete="off" onSubmit={e=>submitIntake(e,t,save)}>
       <fieldset className="intake-list" disabled={busy}>
         <label>{t('intake_scoring')}<select name="scoring_mode" defaultValue={settings.scoring_mode||'deterministic_only'}>
           <option value="deterministic_only">{t('intake_deterministic')}</option>
           <option value="shortlist_ai">{t('intake_shortlist')}</option>
         </select></label>
-        <label>{t('intake_builder')}<select value={builder} onChange={e=>setBuilder(e.target.value as Settings['pr_builder_mode'])}>
+        <label>{t('intake_builder')}<select name="pr_builder_mode" value={builder} onChange={e=>setBuilder(e.target.value as Settings['pr_builder_mode'])}>
           <option value="core_managed">{t('intake_managed')}</option>
           <option value="byok">{t('intake_byok')}</option>
         </select></label>
@@ -262,7 +275,7 @@ function Preferences({t,request,config,reload}:Props&{config:Configuration,reloa
           <input required type="number" step={1} min={name.startsWith('storm_')?1:0} max={4294967295}
             name={name} defaultValue={settings.caps[name]}/>
         </label>)}</div>
-        <button type="submit">{t('intake_saveSettings')}</button>
+        <SubmitButton>{t('intake_saveSettings')}</SubmitButton>
       </fieldset>
       {notice}
     </form>
@@ -281,7 +294,7 @@ function IntakeKeys(props:Props){
   }
   function change(action:'create'|'rotate'|'revoke',id?:string,form?:HTMLFormElement){
     hide()
-    run(async()=>{
+    return run(async()=>{
       const path='/intake/keys'+(id?'/'+encodeURIComponent(id)+'/'+action:'')
       const result=await request('POST',path,form?{label:new FormData(form).get('label')}:{})
       if(action!=='revoke'&&reveal.current){
@@ -297,18 +310,18 @@ function IntakeKeys(props:Props){
     {notice}
     <div hidden={!visible}>
       <label>{t('intake_once')}<input readOnly ref={reveal} autoComplete="off" onFocus={e=>e.target.select()}/></label>
-      <button onClick={hide}>{t('close')}</button>
+      <button className="btn btn-secondary" onClick={hide}>{t('close')}</button>
     </div>
     {!data?loading:<fieldset disabled={busy||visible} className="intake-list">
-      <form onSubmit={e=>{e.preventDefault();change('create',undefined,e.currentTarget)}}>
+      <form onSubmit={e=>submitIntake(e,t,form=>change('create',undefined,form))}>
         <label>{t('intake_label')}<input name="label" required maxLength={80}/></label>
-        <button type="submit">{t('intake_createKey')}</button>
+        <SubmitButton>{t('intake_createKey')}</SubmitButton>
       </form>
       {data.keys.map(key=><article className="intake-heading" key={key.id}>
         <strong>{key.label} · ••••{key.last4}</strong>
         <div className="intake-controls">
-          <button onClick={()=>change('rotate',key.id)}>{t('intake_rotate')}</button>
-          <button onClick={()=>change('revoke',key.id)}>{t('revoke')}</button>
+          <ActionButton action={()=>change('rotate',key.id)}>{t('intake_rotate')}</ActionButton>
+          <ActionButton className="btn-danger" action={()=>change('revoke',key.id)}>{t('revoke')}</ActionButton>
         </div>
       </article>)}
     </fieldset>}
@@ -349,12 +362,10 @@ export function SubmissionModal({t,request,initial,close,submitted}:Props&{
     return ()=>element.close()
   },[])
   const detail=kind==='bugs'?'steps':'expected_outcome'
-  function submit(e:FormEvent<HTMLFormElement>){
-    e.preventDefault()
-    const form=e.currentTarget
+  function submit(form:HTMLFormElement){
     const fields=new FormData(form)
     const file=form.querySelector<HTMLInputElement>('input[type=file]')?.files?.[0]
-    run(async()=>{
+    return run(async()=>{
       const image=file?await screenshot(file):undefined
       if(!form.isConnected)return
       const text=(name:string)=>String(fields.get(name)||'').trim()
@@ -366,7 +377,7 @@ export function SubmissionModal({t,request,initial,close,submitted}:Props&{
   return <dialog ref={dialog} aria-labelledby="intake-submit-title" className="intake intake-dialog"
     onCancel={e=>{e.preventDefault();if(!busy)close()}}>
     <h2 id="intake-submit-title">{t('intake_submit')}</h2>
-    <form onSubmit={submit}>
+    <form onSubmit={e=>submitIntake(e,t,submit)}>
       <fieldset className="intake-list" disabled={busy}>
         <label>{t('intake_type')}<select value={kind} onChange={e=>setKind(e.target.value as Kind)}>
           <option value="bugs">{t('intake_bug')}</option>
@@ -379,8 +390,8 @@ export function SubmissionModal({t,request,initial,close,submitted}:Props&{
         <label>{t('intake_file')}<input type="file" accept="image/png,image/jpeg,image/webp"/></label>
         {notice}
         <div className="intake-controls">
-          <button type="submit">{t('intake_send')}</button>
-          <button type="button" onClick={close}>{t('cancel')}</button>
+          <SubmitButton key={kind}>{t('intake_send')}</SubmitButton>
+          <button type="button" className="btn btn-secondary" onClick={close}>{t('cancel')}</button>
         </div>
       </fieldset>
     </form>
@@ -409,11 +420,11 @@ export function Intake({me,report,setReport,...props}:Props&{
   const queue={...props,manage:can('manage'),submit:can('submit')?()=>setReport(view as Kind):undefined}
   return <div className="intake">
     {views.length>0&&<nav aria-label={t('intake_nav')}>
-      {views.map(tab=><button key={tab} aria-pressed={view===tab}
+      {views.map(tab=><button className="btn btn-secondary" key={tab} aria-pressed={view===tab}
         onClick={()=>{setSent(false);setView(view===tab?undefined:tab)}}>{t('intake_'+tab)}</button>)}
     </nav>}
     {sent&&<p role="status">{t('intake_sent')}</p>}
-    {view&&views.includes(view)&&<section key={revision}>
+    {view&&views.includes(view)&&<section className="card" key={revision}>
       {view==='bugs'?<BugQueue {...queue}/>:view==='feature-requests'?<FeatureRequestQueue {...queue}/>:<IntakeSettings {...props}/>}
     </section>}
     {report&&can('submit')&&<SubmissionModal {...props} initial={report} close={()=>setReport(null)} submitted={submitted}/>}

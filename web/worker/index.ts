@@ -7,8 +7,8 @@ import sync from '../../shared/sync-hub.js'
 import access from '../../shared/rbac.js'
 import trust from '../../shared/trust-guardrails.js'
 import {verifyBearer,type Binding,type SsoConfig} from './sso.ts'
-import {invoke} from './blasto-runtime'
-import {browserSession,handleAuth,ssoEnabled} from './core-sso.ts'
+import {invoke,invokeProfile} from './blasto-runtime'
+import {browserSession,handleAuth,profileTheme,ssoEnabled} from './core-sso.ts'
 
 type Data = Record<string, any>
 export type Env = SsoConfig & LicenseEnv & {
@@ -163,13 +163,16 @@ export default {
         const mode=method==='GET'
           ? (headers.has('authorization')||headers.has('cookie')?'GET':'GET-public')
           : `${write}-${format}-${source}`
-        const route=invoke(mode,url.pathname)
+        const primary=invoke(mode,url.pathname)
+        const route=primary==='tenant'?invokeProfile('route',method,url.pathname):primary
         switch(route){
           case 'missing': return json({},404)
           case 'forbidden': return json({},403)
           case 'public-health': return json({ok:true,model_id:ai.MODEL})
           case 'session': case 'backchannel': case 'start': case 'callback': case 'login': case 'logout':
             return await handleAuth(route,request,url,env,cookies,()=>authenticate(request,env,cookies))
+          case 'theme-read': case 'theme-write':
+            return await profileTheme(route,request,env,()=>authenticate(request,env,cookies))
           case 'health': case 'intake': case 'trust': case 'confirm': case 'tenant': break
           default: throw Error('Invalid Blasto route')
         }

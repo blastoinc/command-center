@@ -1,6 +1,7 @@
 // Browser sign-in through Blasto Core, the only account store. Core owns the sessions, so this Worker stores none.
 import {bearerClaims,clientOf,coreFetch,decode,issuerOf,project,requireValid,revoke,revoked,verifyToken,
   type Claims,type SsoConfig} from './sso.ts'
+import {invokeProfile} from './blasto-runtime'
 
 const LOGIN='/api/auth/sso/login'
 const CALLBACK='/api/auth/sso/callback'
@@ -204,6 +205,42 @@ async function backchannelLogout(request:Request,env:SsoConfig) {
   } catch {
     return fail('invalid_request',400)
   }
+}
+
+const themeField=(value:unknown)=>typeof value==='string'?JSON.stringify(value):'null'
+/** Reads or saves theme_preference on the caller's Core profile, using their own Core session.
+ * An older, refusing or unreachable Core returns synced false, so the browser keeps its own copy. */
+export async function profileTheme(route:'theme-read'|'theme-write',request:Request,env:SsoConfig,legacy:()=>Promise<unknown>) {
+  let sid:unknown
+  if(ssoEnabled(env)) {
+    const authorization=request.headers.get('authorization')??''
+    try {
+      const claims=/^Bearer\b/i.test(authorization)?
+        await bearerClaims(authorization,env).then(found=>{project(found);return found}).catch(()=>null):
+        await browserClaims(request,env)
+      if(!claims) return json({},401)
+      sid=claims.sid
+    } catch {
+      return fail('identity_unavailable',503)
+    }
+  } else if(!await legacy()) return json({},401)
+  let theme='null'
+  if(route==='theme-write') {
+    const raw=await request.text()
+    if(raw.length>65536) return json({},413)
+    let field:unknown
+    try{field=JSON.parse(raw)?.theme_preference}catch{return fail('invalid_request',400)}
+    theme=invokeProfile('preference',themeField(field))
+    if(theme==='null') return fail('invalid_request',400)
+  }
+  let saved='null'
+  if(typeof sid==='string') try {
+    const response=await coreFetch(env,new Request(coreUrl(env,'/api/profile/theme'),{method:request.method,redirect:'error',
+      headers:{authorization:'Bearer '+sid,...(route==='theme-write'&&{'content-type':'application/json'})},
+      body:route==='theme-write'?JSON.stringify({theme_preference:JSON.parse(theme)}):undefined,signal:AbortSignal.timeout(10000)}))
+    if(response.ok) saved=themeField((await response.json() as Claims|null)?.theme_preference)
+  } catch {}
+  return json(JSON.parse(invokeProfile('result',theme,saved)))
 }
 
 type Session={identity:Claims}

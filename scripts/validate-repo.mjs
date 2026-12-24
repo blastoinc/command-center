@@ -1,5 +1,6 @@
 import {readFileSync,readdirSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
+import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 import rbac from '../shared/rbac.js';
 import engine from '../shared/standards-engine.js';
@@ -13,11 +14,14 @@ process.chdir(fileURLToPath(new URL('..',import.meta.url)));
 const read=file=>readFileSync(file,'utf8');
 const json=file=>JSON.parse(read(file));
 const banned=['blasto'+'333','fore'+'man'];
+// Vendored byte for byte and checked by hash below, so house style does not apply.
+const vendored='./web/src/blasto-ui';
 const ignored=['.git','node_modules','build','dist','.wrangler','coverage'];
 function scan(path){
   for(const entry of readdirSync(path,{withFileTypes:true})){
     if(ignored.includes(entry.name)||entry.isSymbolicLink()) continue;
     const file=path+'/'+entry.name;
+    if(file===vendored) continue;
     if(entry.isDirectory()){scan(file);continue;}
     if(/\.(json|blastospec|arb)$/.test(file)) json(file);
     const source=read(file);
@@ -61,6 +65,13 @@ assert.equal(new Set(s.routes).size,s.routes.length);
 for(const route of ['home','health','capabilities','rbac/me','bots','standards','audit','sync/stream','attention'])
   assert(s.routes.includes('GET /api/'+route));
 assert(read('web/index.html').includes('<title>Command Center Web</title>'));
+const kit=s.ui.kit;
+assert.equal(json(kit.path+'/version.json').version,kit.version);
+for(const [name,hash] of Object.entries(kit.sha256))
+  assert.equal(createHash('sha256').update(read(kit.path+'/'+name)).digest('hex'),hash,name+' differs from '+kit.source);
+const page=read('web/index.html');
+assert(page.includes('<head>'+read(kit.path+'/theme-head-snippet.html')),'The theme snippet must come first in <head>');
+for(const name of s.ui.module.attributes) assert(page.includes(name+'="'+s.id+'"'),name);
 const web=read('web/src/main.tsx');
 assert(s.capabilities.includes('help-assistant'));
 for(const locale of ['en','es']){
@@ -145,5 +156,8 @@ function parity(en,es){
   }
   return keys(en).length;
 }
+const strings=[...read(s.ui.kit.path+'/blasto-ui.js').match(/en: \{([\s\S]*?)\n    \}/)[1].matchAll(/(\w+): "/g)].map(m=>'ui_'+m[1]);
+assert(strings.length>0);
+assert.deepEqual(keys(json('shared/locales/en.json')).filter(k=>k.startsWith('ui_')),strings.sort());
 const common=parity(json('shared/locales/en.json'),json('shared/locales/es.json'));
 console.log('Validated v5 specs, v1 API, names, JSON and EN/ES parity for',common,'shared keys.');
