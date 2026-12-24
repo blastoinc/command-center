@@ -1,0 +1,184 @@
+import {useEffect,useRef,useState} from 'react'
+import './switcher.css'
+
+export type Destination={
+  id:string,name:string,icon_key:string,web_url:string,uri_scheme:string|null,sso_handoff:boolean
+}
+export type SwitcherState={current_app:'command-center',revision:number,entitled_apps:Destination[]}
+type Translate=(key:string)=>string
+type Modifier={ctrlKey:boolean,metaKey:boolean,button?:number}
+
+function filterApps(apps:Destination[],query:string){
+  const term=query.trim().toLowerCase()
+  return apps.filter(app=>app.name.toLowerCase().includes(term))
+}
+function move(key:string,index:number,count:number){
+  if(!count)return 0
+  if(key==='Home')return 0
+  if(key==='End')return count-1
+  return (index+(key==='ArrowUp'?-1:1)+count)%count
+}
+function navigate(app:Destination,event:Modifier){
+  if(event.ctrlKey||event.metaKey||event.button===1)window.open(app.web_url,'_blank','noopener,noreferrer')
+  else window.location.assign(app.web_url)
+}
+
+function Icon({name}:{name:string}){
+  return <img src={'/repo-icons/'+name+'.svg'} width="20" height="20" alt="" aria-hidden="true"/>
+}
+const brand=<><Icon name="command-center"/><span>Command Center</span></>
+const menuId='blasto-app-switcher-menu'
+
+export function Switcher({state,t}:{state:SwitcherState|null,t:Translate}){
+  if(!state||state.entitled_apps.length<=1)return <div className="app-pill">{brand}</div>
+  return <Interactive state={state} t={t}/>
+}
+
+function Interactive({state,t}:{state:SwitcherState,t:Translate}){
+  const {current_app,entitled_apps:apps}=state
+  const [mode,setMode]=useState<'menu'|'jump'|null>(null)
+  const [query,setQuery]=useState('')
+  const [index,setIndex]=useState(0)
+  const root=useRef<HTMLDivElement>(null)
+  const trigger=useRef<HTMLButtonElement>(null)
+  const dialog=useRef<HTMLDialogElement>(null)
+  const search=useRef<HTMLInputElement>(null)
+  const previous=useRef<HTMLElement|null>(null)
+  const menu=mode==='menu'
+  const rows=menu?apps:filterApps(apps,query)
+  const selected=Math.min(index,rows.length-1)
+  function close(){
+    dialog.current?.close()
+    setMode(null)
+    const target=previous.current
+    previous.current=null
+    if(target?.isConnected)target.focus()
+    else trigger.current?.focus()
+  }
+  function choose(app:Destination,event:Modifier){
+    if(app.id===current_app)previous.current=trigger.current
+    close()
+    if(app.id!==current_app)navigate(app,event)
+  }
+  useEffect(()=>{
+    function shortcut(e:KeyboardEvent){
+      if(!(e.metaKey||e.ctrlKey)||e.key.toLowerCase()!=='k'||e.altKey||e.isComposing)return
+      if(mode!=='jump'&&document.querySelector('dialog[open]'))return
+      e.preventDefault()
+      if(mode==='jump'){search.current?.focus();return}
+      previous.current=mode==='menu'||document.activeElement===document.body?trigger.current:document.activeElement as HTMLElement
+      setQuery('');setIndex(0);setMode('jump')
+    }
+    function outside(e:MouseEvent){
+      if(mode==='menu'&&!root.current?.contains(e.target as Node))close()
+    }
+    window.addEventListener('keydown',shortcut)
+    document.addEventListener('click',outside)
+    return ()=>{
+      window.removeEventListener('keydown',shortcut)
+      document.removeEventListener('click',outside)
+    }
+  },[mode])
+  useEffect(()=>{
+    if(mode==='jump'){
+      dialog.current?.showModal()
+      search.current?.focus()
+    }
+  },[mode])
+  const active=rows[selected]?.id
+  useEffect(()=>{
+    if(!mode||!active)return
+    const row=document.getElementById('switch-'+active)
+    if(mode==='menu')row?.focus()
+    else row?.scrollIntoView({block:'nearest'})
+  },[mode,active])
+
+  const label=t('switcher_menu_label')
+  const list=rows.map((app,i)=><button type="button" key={app.id} id={'switch-'+app.id}
+    className="app-option" role={menu?'menuitemradio':'option'} tabIndex={-1}
+    aria-current={app.id===current_app?'page':undefined} aria-checked={menu?app.id===current_app:undefined}
+    aria-selected={menu?undefined:i===selected} onFocus={()=>{if(menu)setIndex(i)}}
+    onMouseDown={e=>e.preventDefault()} onClick={e=>choose(app,e)}
+    onAuxClick={e=>{if(e.button===1)choose(app,e)}}>
+    <Icon name={app.icon_key}/>{app.name}
+    {app.id===current_app&&<span aria-label={t('switcher_current_badge')} role="img">✓</span>}
+  </button>)
+  return <div className="app-switcher" ref={root} onKeyDown={e=>{
+    if(!mode||e.nativeEvent.isComposing)return
+    if(e.key==='Escape'){e.preventDefault();close()}
+    else if(e.key==='Tab'){
+      if(menu)close()
+      else e.preventDefault()
+    }else if(['ArrowDown','ArrowUp'].includes(e.key)||(menu&&['Home','End'].includes(e.key))){
+      e.preventDefault()
+      setIndex(move(e.key,selected,rows.length))
+    }else if(e.key==='Enter'||(menu&&e.key===' ')){
+      e.preventDefault()
+      if(rows[selected])choose(rows[selected],e)
+    }
+  }}>
+    <button type="button" className="app-pill" ref={trigger} aria-label={t('switcher_aria_label')}
+      aria-haspopup="menu" aria-controls={menuId} aria-expanded={menu} aria-keyshortcuts="Meta+K Control+K"
+      onClick={()=>{if(menu)close();else{setIndex(0);setMode('menu')}}}
+      onKeyDown={e=>{
+        if(!menu&&['ArrowDown','ArrowUp'].includes(e.key)){
+          e.preventDefault();setIndex(e.key==='ArrowUp'?apps.length-1:0);setMode('menu')
+        }
+      }}>
+      {brand}<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+        <path d="M3 5l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
+      </svg>
+    </button>
+    {menu&&<div className="app-menu">
+      <div className="app-caption">{label}</div>
+      <div id={menuId} role="menu" aria-label={label}>{list}</div>
+      <footer>{t('switcher_shortcut_hint')}<kbd>{/Mac/.test(navigator.platform)?'⌘K':'Ctrl K'}</kbd></footer>
+    </div>}
+    {mode==='jump'&&<dialog ref={dialog} role="dialog" aria-modal="true" aria-label={t('switcher_aria_label')}
+      onCancel={e=>{e.preventDefault();close()}} onClick={e=>{if(e.target===e.currentTarget)close()}}>
+      <div className="app-search">
+        <svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+          <circle cx="7" cy="7" r="5"/><path d="M11 11l4 4"/>
+        </svg>
+        <input ref={search} role="combobox" aria-expanded="true" aria-autocomplete="list"
+          aria-controls="switch-results" aria-activedescendant={active?'switch-'+active:undefined}
+          aria-label={label} placeholder={t('switcher_search_placeholder')} value={query}
+          onChange={e=>{setQuery(e.target.value);setIndex(0)}}/>
+        <kbd>Esc</kbd>
+      </div>
+      <div role="listbox" id="switch-results" aria-label={label}>{list}</div>
+      {!rows.length&&<div role="status">{t('switcher_no_results')}</div>}
+    </dialog>}
+  </div>
+}
+
+export function AppSwitcher({session,load,t}:{session:object|null,load:()=>Promise<SwitcherState|null>,t:Translate}){
+  const [state,setState]=useState<SwitcherState|null>(null)
+  useEffect(()=>{
+    if(!session){setState(null);return}
+    let sequence=0,last=0
+    async function refresh(){
+      if(last&&(document.hidden||Date.now()-last<60000))return
+      last=Date.now()
+      const id=++sequence
+      try{
+        const next=await load()
+        if(id===sequence)setState(next)
+      }catch(error){
+        if(id!==sequence)return
+        const status=(error as {status?:number})?.status
+        if(status&&status<500)setState(null)
+        last=0
+      }
+    }
+    void refresh()
+    window.addEventListener('focus',refresh)
+    document.addEventListener('visibilitychange',refresh)
+    return ()=>{
+      sequence++
+      window.removeEventListener('focus',refresh)
+      document.removeEventListener('visibilitychange',refresh)
+    }
+  },[session,load])
+  return <Switcher state={session?state:null} t={t}/>
+}

@@ -1,3 +1,4 @@
+import {AppSwitcher,type SwitcherState} from './switcher'
 import {Billing} from './billing'
 import {useEffect,useRef,useState} from 'react'
 import {createRoot} from 'react-dom/client'
@@ -40,6 +41,12 @@ async function request(method:string,path:string,body?:unknown){
   if(!result.ok) throw Object.assign(await result.json().catch(()=>({})),{status:result.status})
   if(result.headers.get('content-type')?.startsWith('text/csv')) return result.blob()
   return result.json()
+}
+async function loadSwitcher():Promise<SwitcherState|null>{
+  const {api_version,switcher}=await request('GET','/entitlements')
+  if(api_version!=='1'||switcher?.current_app!=='command-center'||
+    !Number.isInteger(switcher.revision)||switcher.revision<0||!Array.isArray(switcher.entitled_apps))return null
+  return switcher
 }
 function App(){
   const [home,setHome]=useState<Home|null>(null)
@@ -97,10 +104,10 @@ function App(){
     }
   }
   async function signOut(){
-    let logout:{logout_url:string}
-    try{logout=await request('POST','/auth/logout',{})}catch{setFailed(true);setSignInError('identity_unavailable');return}
     sequence.current++
     clear()
+    let logout:{logout_url:string}
+    try{logout=await request('POST','/auth/logout',{})}catch{setFailed(true);setSignInError('identity_unavailable');return}
     // Core ends its own session and every other app's, then returns here.
     location.assign(logout.logout_url)
   }
@@ -120,13 +127,17 @@ function App(){
     return ()=>stream.close()
   },[signedIn])
   const count=(status:string)=>home?.bots.filter(b=>b.status===status).length
-  return <><main>
-    <header><strong>Command Center Web</strong>
+  return <>
+    <header className="app-header">
+      <AppSwitcher key={JSON.stringify(home?.me)} session={home?.modules??null} load={loadSwitcher} t={t}/>
+    </header>
+    <main>
+    <div className="actions">
       {home&&<small>{[t(home.me.role),...home.me.store_ids,...home.me.team_ids].join(' · ')}</small>}
       <button type="button" onClick={()=>panels.current?.help(lang==='es'?helpEs:helpEn)}>{t('help')}</button>
       <button onClick={()=>{localStorage.setItem('language',lang==='es'?'en':'es');location.reload()}}>
         {lang==='es'?'English':'Español'}</button>
-      {home&&<button type="button" onClick={signOut}>{t('signOut')}</button>}</header>
+      {home&&<button type="button" onClick={signOut}>{t('signOut')}</button>}</div>
     {failed&&<section className="signin">
       <SignInErrorBanner error={signInError||'network'} t={t}/>
       <button type="button" onClick={refresh}>{t('retry')}</button>

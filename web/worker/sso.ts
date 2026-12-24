@@ -1,3 +1,4 @@
+import navigation from '../../shared/app-switcher.js'
 import access from '../../shared/rbac.js'
 import entitlements from '../../shared/entitlements.js'
 
@@ -121,7 +122,7 @@ export function project(claims:Claims) {
   requireValid(manifest.tenant_id===tenant_id)
   const {surface,cc_surface}=claims
   requireValid(surface===undefined || cc_surface===undefined || surface===cc_surface)
-  return {identity,manifest,surface:surface===undefined?cc_surface:surface,adapter:claims.adapter===true}
+  return {identity,manifest,adminOperator:navigation.adminPermission(claims.permissions),surface:surface===undefined?cc_surface:surface,adapter:claims.adapter===true}
 }
 
 export async function bearerClaims(authorization:string,config:SsoConfig) {

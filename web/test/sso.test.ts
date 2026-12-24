@@ -1,5 +1,5 @@
 import {afterEach,expect,it,vi} from 'vitest'
-import {coreFixture,client,rule} from './core-fixture'
+import {coreFixture,client,rule,signed} from './core-fixture'
 
 afterEach(()=>{vi.unstubAllGlobals()})
 async function setup(alg?:string,issuer?:string){
@@ -211,4 +211,34 @@ it('rejects insecure HTTP configuration and prefers the service binding when pre
   env.ASTRA={fetch:async()=>Response.json({model_id:env.ASTRA_MODEL_ID,text:'Binding'})}
   expect(await turn()).toMatchObject({text:'Binding'})
   expect(calls.every(r=>r.method==='GET')).toBe(true)
+})
+
+it('uses only signed license products and Core Admin grants on the entitlement routes',async()=>{
+  const {request,sign,env,mockFetch}=await setup()
+  env.COMMAND_CENTER_URL='https://cc.test'
+  env.VIBE_URL='https://vibe.test'
+  env.PULSE_URL='https://pulse.test'
+  const instance_urls={admin:'https://operators.test',core:'https://tenant.test'}
+  const entitlements={products:['command-center','admin','core','vibe']}
+  let license=signed({entitlements,instance_urls})
+  vi.stubGlobal('fetch',async(input:RequestInfo|URL,init?:RequestInit)=>{
+    const req=new Request(input,init)
+    return new URL(req.url).pathname==='/api/v1/licenses/checkin'?Response.json(license):mockFetch(req)
+  })
+  const path='entitlements'
+  expect((await request('',path)).status).toBe(401)
+  const token=await sign({permissions:['command_center:read','command_center:admin'],product_scopes:['core','pulse']})
+  const core={id:'core',icon_key:'core',name:'Blasto Core',web_url:'https://tenant.test',uri_scheme:null,sso_handoff:true}
+  for(const response of [await request(token,path),await request(token,path+'/sync',{operator:true,products:['pulse']})]){
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({api_version:'1',products:['pulse'],
+      switcher:{current_app:'command-center',revision:expect.any(Number),entitled_apps:[core]}})
+  }
+  const operator=await sign({permissions:['command_center:read','admin:operate'],product_scopes:['core']})
+  expect(await (await request(operator,path)).json()).toMatchObject({switcher:{entitled_apps:[core,
+    {id:'admin',name:'Blasto Admin',icon_key:'admin',uri_scheme:null,web_url:'https://operators.test',sso_handoff:true}]}})
+  license=signed({entitlements,instance_urls,access:'suspended_unpaid',state:'suspended_unpaid'})
+  const suspended=await request(operator,path)
+  expect(suspended.status).toBe(402)
+  expect(await suspended.json()).toEqual({error:'suspended_unpaid',code:'LICENSE_SUSPENDED',renewUrl:license.renewUrl})
 })

@@ -2,9 +2,8 @@
 *{box-sizing:border-box}
 body{margin:0}
 main{max-width:860px;margin:6vh auto;padding:1rem 5%}
-header,nav,form,.row{display:flex;align-items:center;gap:.55rem;flex-wrap:wrap}
-header{margin-bottom:3rem;justify-content:space-between}
-header strong{letter-spacing:-.03em;font-size:1.2rem}
+.actions,nav,form,.row{display:flex;align-items:center;gap:.55rem;flex-wrap:wrap}
+.actions{margin-bottom:3rem;justify-content:space-between}
 small,label,summary{color:#47605f}
 button,select,input,textarea{font:inherit;color:inherit;border:1px solid var(--line);border-radius:10px;background:white;padding:.65rem .85rem;min-height:44px;max-width:100%}
 button,summary,select{cursor:pointer}
@@ -26,7 +25,7 @@ h2{font-size:1.25rem;font-weight:600;letter-spacing:-.02em}
 .row{width:100%;text-align:left;margin:.55rem 0;padding:1.15rem;justify-content:space-between}
 .row small{color:#963b23}
 .clear{padding:1.5rem;border:1px solid #c0ded4;border-radius:12px;color:var(--teal);background:#eaf6f0}
-aside{position:fixed;right:0;top:0;bottom:0;overflow:auto;width:min(100%,490px);background:white;padding:1.5rem;box-shadow:-15px 0 60px #122f3226;overflow-wrap:anywhere}
+aside{position:fixed;right:0;top:48px;bottom:0;overflow:auto;width:min(100%,490px);background:white;padding:1.5rem;box-shadow:-15px 0 60px #122f3226;overflow-wrap:anywhere}
 aside button{margin:.3rem .3rem .3rem 0}
 aside>button:first-child{float:right}
 aside h2{min-height:45px}
