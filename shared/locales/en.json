@@ -257,5 +257,16 @@
   "trust_cap_exceeded": "This action exceeds a limit or lacks a required usage bound.",
   "signIn": "Sign in",
   "signOut": "Sign out",
-  "signInCore": "Sign in with Blasto Core"
+  "signInCore": "Sign in with Blasto Core",
+  "signInErrorTitle": "Sign-in failed",
+  "signInErrorInvalidCredentials": "The username or password is incorrect. Check both and try again.",
+  "signInErrorInvalidRequest": "The sign-in request is incomplete or invalid. Try again.",
+  "signInErrorInvalidState": "This sign-in attempt expired or is no longer valid. Start sign-in again.",
+  "signInErrorFailed": "Sign-in could not be completed. Try again.",
+  "signInErrorAccessDenied": "This account does not have access to Command Center.",
+  "signInErrorMfaRequired": "A verification code is required. Complete verification and try again.",
+  "signInErrorUnavailable": "The sign-in service is unavailable. Try again in a few minutes.",
+  "signInErrorNotConfigured": "Sign-in is not configured. Contact your administrator.",
+  "signInErrorTurnstile": "The security check could not be completed. Try again.",
+  "signInErrorNetwork": "Could not connect. Check your network and try again."
 }

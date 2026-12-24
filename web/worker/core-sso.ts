@@ -14,6 +14,15 @@ const utf8=new TextEncoder()
 
 const json=(data:unknown,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'no-store'}})
 const fail=(error:string,status:number)=>json({error},status)
+const AUTH_ERRORS=new Set(['invalid_request','invalid_credentials','invalid_state','sign_in_failed',
+  'access_denied','mfa_required','identity_unavailable','sso_not_configured','turnstile_failed'])
+const wantsHtml=(request:Request)=>/\btext\/html\b/i.test(request.headers.get('accept')||'')
+async function browserAuthFailure(request:Request,response:Response) {
+  if(response.ok||response.status===302||request.method!=='GET'||!wantsHtml(request)) return response
+  const body=await response.clone().json().catch(()=>({})) as {error?:unknown}
+  const error=typeof body.error==='string'&&AUTH_ERRORS.has(body.error)?body.error:'sign_in_failed'
+  return redirect('/?signin_error='+error)
+}
 const TURNSTILE='https://challenges.cloudflare.com/turnstile/v0/siteverify'
 const ACTION='login'
 const trim=(value?:string)=>value?.trim()||''
@@ -219,11 +228,11 @@ export async function handleAuth(request:Request,url:URL,env:SsoConfig,cookies:s
     }
     const known=['GET '+LOGIN,'GET '+CALLBACK,'POST /api/auth/login','POST /api/auth/logout'].includes(route)
     if(!known) return json({},404)
-    if(!enabled) return fail('sso_not_configured',503)
-    if(route==='GET '+LOGIN) return await start(url,env,cookies)
-    if(route==='GET '+CALLBACK) return await callback(request,url,env,cookies)
+    if(!enabled) return await browserAuthFailure(request,fail('sso_not_configured',503))
+    if(route==='GET '+LOGIN) return await browserAuthFailure(request,await start(url,env,cookies))
+    if(route==='GET '+CALLBACK) return await browserAuthFailure(request,await callback(request,url,env,cookies))
     return await (url.pathname==='/api/auth/login'?login(request,url,env,cookies):logout(request,url,env,cookies))
   } catch {
-    return fail('identity_unavailable',503)
+    return await browserAuthFailure(request,fail('identity_unavailable',503))
   }
 }

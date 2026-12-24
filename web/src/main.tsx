@@ -7,7 +7,7 @@ import helpEn from '../docs/en.md?raw'
 import helpEs from '../docs/es.md?raw'
 import {preferredLanguage} from './locale'
 import {Guardrails,discoverTrust,type Flags,type Screen} from './trust'
-import {SignIn,type Auth} from './signin'
+import {SignIn,SignInErrorBanner,takeSignInError,type Auth} from './signin'
 import './panels.js'
 import './styles.css'
 
@@ -45,6 +45,7 @@ function App(){
   const [home,setHome]=useState<Home|null>(null)
   const [failed,setFailed]=useState(false)
   const [auth,setAuth]=useState<Auth|null>(null)
+  const [signInError,setSignInError]=useState(()=>takeSignInError(location.search,url=>history.replaceState(null,'',url)))
   const [prompt,setPrompt]=useState('')
   const [screen,setScreen]=useState<Screen|null>(null)
   const current=useRef<Home|null>(null)
@@ -73,7 +74,7 @@ function App(){
         setScreen(null)
       } else h.trust=current.current?.trust
       current.current=h
-      setHome(h);setFailed(false);setAuth(null)
+      setHome(h);setFailed(false);setAuth(null);setSignInError('')
       void request('GET','/capabilities').then(discoverTrust).catch(()=>undefined).then(trust=>{
         if(id!==sequence.current||JSON.stringify(trust)===JSON.stringify(h.trust))return
         setScreen(null)
@@ -89,11 +90,15 @@ function App(){
       const signedOut=me?.authenticated===false&&me.sso_enabled
       setAuth(signedOut?me:null)
       setFailed(!signedOut)
+      if(signedOut) setSignInError(currentError=>
+        currentError==='network'||currentError==='identity_unavailable'?'':currentError)
+      else setSignInError(currentError=>currentError||(
+        (e as {status?:number}|undefined)?.status?'identity_unavailable':'network'))
     }
   }
   async function signOut(){
     let logout:{logout_url:string}
-    try{logout=await request('POST','/auth/logout',{})}catch{setFailed(true);return}
+    try{logout=await request('POST','/auth/logout',{})}catch{setFailed(true);setSignInError('identity_unavailable');return}
     sequence.current++
     clear()
     // Core ends its own session and every other app's, then returns here.
@@ -122,8 +127,11 @@ function App(){
       <button onClick={()=>{localStorage.setItem('language',lang==='es'?'en':'es');location.reload()}}>
         {lang==='es'?'English':'Español'}</button>
       {home&&<button type="button" onClick={signOut}>{t('signOut')}</button>}</header>
-    {failed&&<button onClick={refresh}>{t('invalid')} · {t('retry')}</button>}
-    {auth&&!home&&<SignIn auth={auth} t={t}/>}
+    {failed&&<section className="signin">
+      <SignInErrorBanner error={signInError||'network'} t={t}/>
+      <button type="button" onClick={refresh}>{t('retry')}</button>
+    </section>}
+    {auth&&!home&&<SignIn auth={auth} t={t} error={signInError}/>}
     {home&&<>
       {home.modules.chief&&<form onSubmit={e=>{
         e.preventDefault()

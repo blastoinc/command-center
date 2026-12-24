@@ -257,5 +257,16 @@
   "trust_cap_exceeded": "Esta acción supera un límite o carece de un límite de consumo obligatorio.",
   "signIn": "Iniciar sesión",
   "signOut": "Cerrar sesión",
-  "signInCore": "Iniciar sesión con Blasto Core"
+  "signInCore": "Iniciar sesión con Blasto Core",
+  "signInErrorTitle": "No se pudo iniciar sesión",
+  "signInErrorInvalidCredentials": "El usuario o la contraseña no son correctos. Compruébelos e inténtelo de nuevo.",
+  "signInErrorInvalidRequest": "La solicitud de inicio de sesión está incompleta o no es válida. Inténtelo de nuevo.",
+  "signInErrorInvalidState": "Este intento de inicio de sesión ha caducado o ya no es válido. Vuelva a iniciar sesión.",
+  "signInErrorFailed": "No se pudo completar el inicio de sesión. Inténtelo de nuevo.",
+  "signInErrorAccessDenied": "Esta cuenta no tiene acceso a Command Center.",
+  "signInErrorMfaRequired": "Se requiere un código de verificación. Complete la verificación e inténtelo de nuevo.",
+  "signInErrorUnavailable": "El servicio de inicio de sesión no está disponible. Inténtelo de nuevo en unos minutos.",
+  "signInErrorNotConfigured": "El inicio de sesión no está configurado. Póngase en contacto con su administrador.",
+  "signInErrorTurnstile": "No se pudo completar la comprobación de seguridad. Inténtelo de nuevo.",
+  "signInErrorNetwork": "No se pudo conectar. Compruebe su red e inténtelo de nuevo."
 }

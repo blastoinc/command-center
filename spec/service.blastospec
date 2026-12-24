@@ -39,6 +39,7 @@
     "env":{"url":"CORE_SSO_URL","client_id":"CORE_SSO_CLIENT_ID","client_secret":"CORE_SSO_CLIENT_SECRET"},
     "aliases":{"url":"SSO_ISSUER_URL","client_id":"SSO_CLIENT_ID"},"default_client_id":"command-center",
     "native_client_ids":["command-center-desktop","command-center-mobile"],
+    "browser_errors":"Failed browser GET /api/auth/sso/login and GET /api/auth/sso/callback requests redirect to /?signin_error= with a public error code. The sign-in card shows that failure in a high-contrast alert.",
     "binding":"CORE","cookie":"cc_session","introspection_cache_seconds":15,
     "turnstile":{
       "optional":true,
