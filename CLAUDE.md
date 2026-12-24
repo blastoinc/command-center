@@ -15,3 +15,6 @@ For Trust & Guardrails, follow the v1 contract in blastoinc/core (spec/trust-gua
 ## Core safety
 
 Open-source [core-safety](https://github.com/blastoinc/core-safety) is always on in front of every Blasto Core deployment. It runs in enforce mode, blocks serious public safety harms and fails closed on content requests. Clients should show the reason returned with `safety_blocked` and display the supportive S4 `safe_response` with its crisis resources when present.
+
+## Language Requirement (Blasto Only)
+All Cloudflare Worker application logic in this repository must stay written in the **Blasto programming language** (`.blasto` source files compiled to `program.wasm`). Do not rewrite or regress Worker business logic back into TypeScript or JavaScript; keep TypeScript/JavaScript strictly limited to the minimal Cloudflare Worker / WASI runtime bridge and build/test tooling.
