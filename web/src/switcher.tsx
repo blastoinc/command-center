@@ -9,6 +9,12 @@ export type SwitcherState={current_app:'command-center',revision:number,entitled
 type Translate=(key:string)=>string
 type Modifier={ctrlKey:boolean,metaKey:boolean,button?:number}
 
+export const APP_ORDER=['command-center','core','vibe','pulse','bots','admin'] as const
+export const APP_NAMES:Record<(typeof APP_ORDER)[number],string>={
+  'command-center':'Command Center',core:'Blasto Core',vibe:'Blasto Vibe',
+  pulse:'Blasto Pulse',bots:'Blasto Bots',admin:'Blasto Admin'
+}
+
 function filterApps(apps:Destination[],query:string){
   const term=query.trim().toLowerCase()
   return apps.filter(app=>app.name.toLowerCase().includes(term))
@@ -20,8 +26,37 @@ function move(key:string,index:number,count:number){
   return (index+(key==='ArrowUp'?-1:1)+count)%count
 }
 function navigate(app:Destination,event:Modifier){
+  if(!app.web_url)return
   if(event.ctrlKey||event.metaKey||event.button===1)window.open(app.web_url,'_blank','noopener,noreferrer')
   else window.location.assign(app.web_url)
+}
+
+export function siblingOrigin(id:string,hostname:string){
+  const host=hostname.toLowerCase()
+  const slug=id==='command-center'?'command':id
+  if(host==='dev.blasto.dev'||host.endsWith('.dev.blasto.dev'))return 'https://'+slug+'.dev.blasto.dev'
+  if(host==='blasto.dev'||host.endsWith('.blasto.dev'))return 'https://'+slug+'.blasto.dev'
+  return ''
+}
+function pageHost(){
+  return typeof location==='undefined'?{hostname:'',origin:''}:{hostname:location.hostname,origin:location.origin}
+}
+function scheme(id:string){
+  return id==='core'||id==='admin'?null:'blasto-'+id+'://'
+}
+/** Entitled and configured URLs win. Blasto hosts fill any missing sibling origin. */
+export function menuApps(entitled:Destination[]|undefined,hostname=pageHost().hostname,origin=pageHost().origin):Destination[]{
+  const known=new Map((entitled??[]).map(app=>[app.id,app]))
+  const apps:Destination[]=[]
+  for(const id of APP_ORDER){
+    const current=known.get(id)
+    const web_url=current?.web_url||siblingOrigin(id,hostname)||(id==='command-center'?origin.replace(/\/$/,''):'')
+    if(!web_url&&id!=='command-center')continue
+    apps.push({
+      id,name:APP_NAMES[id],icon_key:id,web_url:web_url||origin,uri_scheme:current?.uri_scheme??scheme(id),sso_handoff:true
+    })
+  }
+  return apps
 }
 
 function Icon({name}:{name:string}){
@@ -30,13 +65,14 @@ function Icon({name}:{name:string}){
 const brand=<><Icon name="command-center"/><span>Command Center</span></>
 const menuId='blasto-app-switcher-menu'
 
-export function Switcher({state,t}:{state:SwitcherState|null,t:Translate}){
-  if(!state||state.entitled_apps.length<=1)return <div className="app-pill">{brand}</div>
-  return <Interactive state={state} t={t}/>
+export function Switcher({state,t,hostname,origin}:{
+  state:SwitcherState|null,t:Translate,hostname?:string,origin?:string
+}){
+  return <Interactive apps={menuApps(state?.entitled_apps,hostname,origin)} t={t}/>
 }
 
-function Interactive({state,t}:{state:SwitcherState,t:Translate}){
-  const {current_app,entitled_apps:apps}=state
+function Interactive({apps,t}:{apps:Destination[],t:Translate}){
+  const current_app='command-center'
   const [mode,setMode]=useState<'menu'|'jump'|null>(null)
   const [query,setQuery]=useState('')
   const [index,setIndex]=useState(0)
@@ -47,7 +83,7 @@ function Interactive({state,t}:{state:SwitcherState,t:Translate}){
   const previous=useRef<HTMLElement|null>(null)
   const menu=mode==='menu'
   const rows=menu?apps:filterApps(apps,query)
-  const selected=Math.min(index,rows.length-1)
+  const selected=Math.min(index,Math.max(rows.length-1,0))
   function close(){
     dialog.current?.close()
     setMode(null)
@@ -125,7 +161,7 @@ function Interactive({state,t}:{state:SwitcherState,t:Translate}){
       onClick={()=>{if(menu)close();else{setIndex(0);setMode('menu')}}}
       onKeyDown={e=>{
         if(!menu&&['ArrowDown','ArrowUp'].includes(e.key)){
-          e.preventDefault();setIndex(e.key==='ArrowUp'?apps.length-1:0);setMode('menu')
+          e.preventDefault();setIndex(e.key==='ArrowUp'?Math.max(apps.length-1,0):0);setMode('menu')
         }
       }}>
       {brand}<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
@@ -135,7 +171,7 @@ function Interactive({state,t}:{state:SwitcherState,t:Translate}){
     {menu&&<div className="app-menu">
       <div className="app-caption">{label}</div>
       <div id={menuId} role="menu" aria-label={label}>{list}</div>
-      <footer>{t('switcher_shortcut_hint')}<kbd>{/Mac/.test(navigator.platform)?'⌘K':'Ctrl K'}</kbd></footer>
+      <footer>{t('switcher_shortcut_hint')}<kbd>{typeof navigator!=='undefined'&&/Mac/.test(navigator.platform)?'⌘K':'Ctrl K'}</kbd></footer>
     </div>}
     {mode==='jump'&&<dialog ref={dialog} role="dialog" aria-modal="true" aria-label={t('switcher_aria_label')}
       onCancel={e=>{e.preventDefault();close()}} onClick={e=>{if(e.target===e.currentTarget)close()}}>
@@ -160,7 +196,7 @@ export function AppSwitcher({session,load,t,onApps}:{
 }){
   const [state,setState]=useState<SwitcherState|null>(null)
   // The navigation sheet lists the same destinations.
-  useEffect(()=>onApps?.(state?.entitled_apps??[]),[state,onApps])
+  useEffect(()=>onApps?.(menuApps(state?.entitled_apps)),[state,onApps])
   useEffect(()=>{
     if(!session){setState(null);return}
     let sequence=0,last=0

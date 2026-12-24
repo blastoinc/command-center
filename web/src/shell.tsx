@@ -23,16 +23,25 @@ export function NavSheet({apps,t,children}:{apps:Destination[],t:Translate,child
     <div className="blasto-nav-sheet" id={sheetId} ref={sheet} aria-label={t('menu')} hidden>
       <div className="sheet-head"><strong>{t('menu')}</strong>
         <button type="button" className="icon-btn" aria-label={t('ui_close')} data-blasto-nav-close="">✕</button></div>
-      {apps.length>1&&<nav aria-label={t('switcher_menu_label')}>
+      {apps.length>0&&<nav aria-label={t('switcher_menu_label')}>
         <p className="eyebrow">{t('switcher_menu_label')}</p>
-        {apps.map(app=><a key={app.id} className="nav-item" href={app.web_url}
+        {apps.map(app=><a key={app.id} className="nav-item" href={app.web_url||'#'}
           aria-current={app.id==='command-center'?'page':undefined}
-          onClick={e=>{if(app.id==='command-center')e.preventDefault()}}>
+          onClick={e=>{if(app.id==='command-center'||!app.web_url)e.preventDefault()}}>
           <img src={'/repo-icons/'+app.icon_key+'.svg'} width="20" height="20" alt=""/>{app.name}</a>)}
       </nav>}
       {children}
     </div>
   </>
+}
+export function TopBar({switcher,nav,signedIn,signOut,t}:{
+  switcher:ReactNode,nav:ReactNode,signedIn:boolean,signOut?:()=>void,t:Translate
+}){
+  return <header className="app-header blasto-topbar">
+    {switcher}
+    <div className="blasto-topbar-nav">{nav}</div>
+    {signedIn&&signOut&&<button type="button" className="btn btn-ghost blasto-topbar-signout" onClick={signOut}>{t('signOut')}</button>}
+  </header>
 }
 export function AccountMenu({t,children}:{t:Translate,children:ReactNode}){
   const [open,setOpen]=useState(false)

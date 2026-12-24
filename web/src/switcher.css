@@ -1,6 +1,9 @@
 /* App switcher, page title, menu and account in the shared top bar. Colors come from blasto-ui.css. */
 .app-header{font:var(--blasto-text-base)/20px var(--blasto-font-body)}
 .app-header>.app-switcher{position:relative;flex:0 1 auto;min-width:0;max-width:240px}
+.blasto-topbar-nav{display:flex;align-items:center;gap:8px;flex:1 1 auto;min-width:0}
+.blasto-topbar-nav .topbar-title{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.blasto-topbar-signout{margin-left:auto;flex:none;min-height:44px;padding:0 12px;white-space:nowrap}
 .app-pill img,.app-option img,.nav-item img{flex:none;border-radius:var(--blasto-radius-tile)}
 .app-header .app-pill{
   display:flex;align-items:center;gap:8px;min-height:44px;max-width:min(100%,240px);padding:0 10px 0 6px;
@@ -56,6 +59,7 @@
 @media(max-width:767px){
   /* The page title already names the app here. Keep the name for screen readers. */
   .app-header .app-pill>span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .blasto-topbar-signout{padding:0 8px}
   .app-header .app-pill{padding:0 6px;gap:4px}
   .app-menu footer{display:none}
   .app-header .app-menu-button{display:inline-grid}

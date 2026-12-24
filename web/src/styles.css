@@ -1,4 +1,5 @@
 /* Command Center layout on top of blasto-ui.css. Every color comes from the shared 06 Light and 03 Dark tokens. */
+:root{--blasto-topbar-h:56px}
 body{margin:0}
 main{width:100%;max-width:860px;margin:0 auto;padding:24px max(16px,env(safe-area-inset-right,0px)) calc(48px + env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px))}
 h2{font:600 var(--blasto-text-section-title)/var(--blasto-leading-tight) var(--blasto-font-heading);letter-spacing:-.02em}
