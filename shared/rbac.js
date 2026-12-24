@@ -1,16 +1,16 @@
 'use strict';
 
-const viewer = ['bots:read','standards:read','attention:read','chief_of_staff:tier0','entitlements:read'];
-const operator = [...viewer,'attention:act','bots:direct','bots:pause','chief_of_staff:tier1'];
+const viewer = ['bots:read','standards:read','attention:read','chief_of_staff:tier0','entitlements:read','intake:read'];
+const operator = [...viewer,'attention:act','bots:direct','bots:pause','chief_of_staff:tier1','intake:submit'];
 const lead = [...operator,'bots:approve','chief_of_staff:tier2','audit:read','standards:author',
   'standards:remediate','standards:exception'];
-const manager = [...lead,'standards:publish','standards:rollback'];
-const permissions = Object.freeze([...manager,'rbac:manage']);
+const manager = [...lead,'standards:publish','standards:rollback','intake:manage'];
+const permissions = Object.freeze([...manager,'rbac:manage','intake:settings']);
 const roles = Object.freeze({owner:permissions,admin:permissions,store_manager:Object.freeze(manager),
   team_lead:Object.freeze(lead),operator:Object.freeze(operator),viewer:Object.freeze(viewer)});
 // What each Core permission for the command_center app adds. None implies another, so Core can deny any of them.
 const coreGrants = {'command_center:read':viewer,'command_center:operate':operator.slice(viewer.length),
-  'command_center:manage':manager.slice(operator.length),'command_center:admin':['rbac:manage']};
+  'command_center:manage':manager.slice(operator.length),'command_center:admin':['rbac:manage','intake:settings']};
 
 function check(condition, status=400) {
   if (!condition) throw Object.assign(new Error(status===403?'Forbidden':'Invalid request'),{status});

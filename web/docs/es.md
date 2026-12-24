@@ -35,3 +35,15 @@ En Permisos de conectores, los propietarios pueden emitir autorizaciones breves 
 Abra Parada de emergencia, seleccione el ámbito y elija Pausar todo. Compruebe las cantidades de trabajos detenidos, aprobaciones canceladas y autorizaciones revocadas. Si recibe una alerta de un disyuntor, restablezca cada regla abierta del bot y luego reanude la actividad del bot indicando el motivo. Al reanudar no se recuperan los trabajos cancelados.
 
 Para obtener una vista previa sin realizar cambios, abra la norma y seleccione Simular la corrección junto al destino. Para continuar, seleccione Aplicar norma y revise el impacto. Si Core solicita una aprobación, revise la solicitud, apruébela y vuelva a seleccionar Aplicar norma.
+
+## Informar de un error o solicitar una función
+
+Seleccione Informar de un error o solicitar una función en la barra de herramientas. Seleccione el tipo, describa el problema e indique el repositorio como propietario/repositorio. Puede adjuntar una imagen PNG, JPEG o WebP de hasta 512 KiB.
+
+## Revisar los informes
+
+Abra Cola de errores para filtrar los informes por estado, repositorio u origen. Compruebe los pasos para reproducir el error y el alcance del impacto antes de solicitar una corrección automática. Abra Cola de solicitudes de funciones para consultar la puntuación combinada y la información que falta. Primero guarde los cambios de alcance o de repositorio de destino. La creación de una función solo comienza cuando usted selecciona Crear PR.
+
+## Gestionar la recepción y la IA
+
+En Configuración de la organización, abra Recepción e IA para comprobar las licencias, configurar la puntuación y establecer límites de uso. Blasto Core cifra la clave del proveedor para esta organización. Guarde la nueva clave de recepción en un lugar seguro al crearla o rotarla. Solo se mostrará una vez.

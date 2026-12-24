@@ -1,0 +1,32 @@
+.intake{overflow-wrap:anywhere}
+.intake nav{margin:1rem 0}
+.intake button[aria-pressed=true],.intake .intake-primary{background:var(--teal);color:white}
+.intake button:disabled,.intake fieldset:disabled{opacity:.6;cursor:default}
+.intake section,.intake-dialog{color:inherit;background:white;border:1px solid var(--line);border-radius:18px;padding:clamp(.8rem,3vw,1.5rem)}
+.intake section{margin-bottom:2rem}
+.intake .intake-heading,.intake .intake-controls{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap}
+.intake .intake-heading{justify-content:space-between}
+.intake h2,.intake h3{margin:.5rem 0;line-height:1.3}
+.intake h3{font-size:1.05rem}
+.intake article{padding:1.25rem 0;border-top:1px solid var(--line)}
+.intake p{margin:.6rem 0;white-space:pre-line}
+.intake pre{max-height:13rem;overflow:auto;white-space:pre-wrap}
+.intake a{color:var(--teal)}
+.intake .intake-score,.intake .intake-warning{display:inline-block;font-size:.9rem;padding:.25rem .55rem;border-radius:7px;background:#eaf6f0;color:var(--teal)}
+.intake .intake-warning{background:#fff1e6;color:#893218}
+.intake .intake-grid{display:grid;gap:.65rem;align-items:end;grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr))}
+.intake .intake-grid>*{min-width:0}
+.intake dl{padding:.7rem 1rem;background:#f4f6f4;border-radius:10px}
+.intake dt{font-size:.85rem;color:#47605f}
+.intake dd{margin:0;font-size:1.1rem;font-weight:600}
+.intake form{display:block;box-shadow:none;margin:.8rem 0;padding:1rem}
+.intake .intake-list{margin:0;padding:0;border:0;min-width:0}
+.intake input,.intake select,.intake textarea{border:1px solid var(--line);min-width:0;width:100%;margin:.25rem 0 .7rem}
+.intake .intake-gallery{display:flex;gap:.5rem;flex-wrap:wrap;margin:1rem 0}
+.intake-gallery button{padding:.25rem}
+.intake-gallery img{display:block;object-fit:contain;width:8rem;height:6rem;max-width:100%}
+.intake-gallery button[aria-pressed=true]{width:100%}
+.intake-gallery button[aria-pressed=true] img{width:100%;height:auto;max-height:65vh}
+.intake-dialog{width:min(94vw,34rem);max-height:92dvh;box-shadow:0 20px 60px #122f3240}
+.intake-dialog::backdrop{background:#122f3270}
+.intake-dialog form{padding:0;border:0;margin-bottom:0}

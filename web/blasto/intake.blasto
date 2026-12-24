@@ -1,0 +1,278 @@
+// Intake is a tenant-wide Core service. The host supplies only verified
+// principal facts, never a user-selected tenant, role or surface.
+export interface IntakeRequest {
+    method: string; path: string; query: boolean; verified: boolean;
+    surface: string; account: boolean; stores: string[]; teams: string[];
+    productScoped: boolean; permissions: string[]; adapter: boolean;
+    body: string; length: u32;
+}
+
+export function segment(value: string, alphabet: string, limit: u32): boolean {
+    if (value.length === 0 || value.length > limit) return false;
+    for (let i = 0; i < value.length; i++) {
+        if (!alphabet.includes(value.charAt(i) ?? "")) return false;
+    }
+    return true;
+}
+
+export function identifier(value: string): boolean {
+    return segment(value, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-", 100);
+}
+
+export function repository(value: string): boolean {
+    if (const parts: string[] = value.split("/")) {
+        const alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.";
+        if (parts.length !== 2) return false;
+        for (const part of parts) {
+            if (!segment(part, alphabet, 100) || part === "." || part === "..") return false;
+        }
+        return true;
+    } else {
+        return false;
+    }
+}
+
+// Path is relative to /api. Reject encoded separators, additional segments
+// and unsupported verbs before any credential can be sent to Core.
+export function operation(method: string, path: string): string {
+    if (path === "/intake/bugs" || path === "/intake/feature-requests") {
+        if (method === "GET") return "read";
+        if (method === "POST") return "submit";
+    }
+    if (path === "/intake/settings") {
+        if (method === "GET" || method === "PUT") return "settings";
+    }
+    if (path === "/intake/keys") {
+        if (method === "GET" || method === "POST") return "settings";
+    }
+    if (const parts: string[] = path.split("/")) {
+        if (parts.length < 4 || parts[0] !== "" || parts[1] !== "intake" || !identifier(parts[3])) return "";
+        if (method === "PATCH" && parts.length === 4 && parts[2] === "feature-requests") return "manage";
+        if (method !== "POST" || parts.length !== 5) return "";
+        if (parts[2] === "bugs" && (parts[4] === "auto-fix" || parts[4] === "dismiss")) return "manage";
+        if (parts[2] === "feature-requests" && parts[4] === "build-pr") return "manage";
+        if (parts[2] === "keys" && (parts[4] === "rotate" || parts[4] === "revoke")) return "settings";
+        return "";
+    } else {
+        return "";
+    }
+}
+
+export function screenshot(value: string): boolean {
+    const png = "data:image/png;base64,";
+    const jpeg = "data:image/jpeg;base64,";
+    const webp = "data:image/webp;base64,";
+    if (!value.startsWith(png) && !value.startsWith(jpeg) && !value.startsWith(webp)) return false;
+    const encoded = value.startsWith(png) ? value.stripPrefix(png) : value.startsWith(jpeg) ? value.stripPrefix(jpeg) : value.stripPrefix(webp);
+    if (const data: bytes = Bytes.fromBase64(encoded)) {
+        if (data.length < 12 || data.length > 524288) return false;
+        const header = Bytes.toHex(data.slice(0, 12));
+        if (value.startsWith(png)) return header.startsWith("89504e470d0a1a0a");
+        if (value.startsWith(jpeg)) return header.startsWith("ffd8ff");
+        return header.startsWith("52494646") && header.endsWith("57454250");
+    } else {
+        return false;
+    }
+}
+
+export function submission(path: string, body: string): boolean {
+    if (const fields: Map<string,string> = JSON.parse(body)) {
+        const extra = path === "/intake/bugs" ? "steps" : "expected_outcome";
+        const allowed = ["title", "description", "target_repo", "screenshot", extra];
+        for (const key of fields.keys()) {
+            if (!allowed.includes(key)) return false;
+        }
+        const title = fields.get("title") ?? "";
+        const description = fields.get("description") ?? "";
+        const detail = fields.get(extra) ?? "";
+        if (title.trim() === "" || title.length > 200 || description.trim() === "" ||
+            description.length > 8000 || detail.length > 4000 || !repository(fields.get("target_repo") ?? "")) return false;
+        return !fields.has("screenshot") || screenshot(fields.get("screenshot") ?? "");
+    } else {
+        return false;
+    }
+}
+
+export interface Caps {
+    daily_token_cap: u32; requests_per_minute: u32; max_open_prs: u32;
+    queue_backpressure_threshold: u32; storm_breaker_window_seconds: u32; storm_breaker_error_threshold: u32;
+}
+export interface SettingsInput { scoring_mode: string; pr_builder_mode: string; byok: Map<string,string>; caps: Caps; }
+export function validModes(scoring: string, builder: string): boolean {
+    return (scoring === "deterministic_only" || scoring === "shortlist_ai") &&
+        (builder === "core_managed" || builder === "byok");
+}
+
+export function settings(body: string): boolean {
+    if (const data: SettingsInput = JSON.parse(body)) {
+        if (!validModes(data.scoring_mode, data.pr_builder_mode)) return false;
+        if (data.caps.storm_breaker_window_seconds === 0 || data.caps.storm_breaker_error_threshold === 0) return false;
+        const key = data.byok;
+        if (data.pr_builder_mode === "core_managed") return key.size === 0;
+        if (!key.has("provider") || !key.has("model")) return false;
+        for (const field of key.keys()) {
+            const value = key.get(field) ?? "";
+            if (field !== "provider" && field !== "model" && field !== "api_key") return false;
+            if (value.trim() === "" || value.length > (field === "api_key" ? 4096 : 128)) return false;
+        }
+        return true;
+    } else {
+        return false;
+    }
+}
+
+export interface Edit { scope: string; target_repo: string; }
+export interface NewKey { label: string; }
+export function validBody(method: string, path: string, body: string): boolean {
+    if (method === "PUT") return settings(body);
+    if (method === "PATCH") {
+        if (const edit: Edit = JSON.parse(body)) {
+            return repository(edit.target_repo) && edit.scope.trim() !== "" && edit.scope.length <= 4000;
+        } else {
+            return false;
+        }
+    }
+    if (method === "POST" && path === "/intake/keys") {
+        if (const key: NewKey = JSON.parse(body)) {
+            return key.label.trim() !== "" && key.label.length <= 80;
+        } else {
+            return false;
+        }
+    }
+    return body === "{}";
+}
+
+export function refusal(status: u32): string {
+    return '{"status":' + status.toString() + ',"body":{}}';
+}
+
+export function intakeRequest(input: string): string {
+    if (const req: IntakeRequest = JSON.parse(input)) {
+        const action = operation(req.method, req.path);
+        if (action === "") return refusal(404);
+        if (!req.verified || req.adapter || req.surface === "carplay" ||
+            !req.permissions.includes("intake:" + action)) return refusal(403);
+        // Scoped users can report issues but cannot browse or act on the entire account.
+        if (action !== "submit" && (!req.account || req.stores.length > 0 || req.teams.length > 0 || req.productScoped)) return refusal(403);
+        if (req.query) return refusal(400);
+        if (action === "submit") {
+            if (req.length > 786432) return refusal(413);
+            if (!submission(req.path, req.body)) return refusal(400);
+        } else {
+            if (req.length > 65536) return refusal(413);
+            if (!validBody(req.method, req.path, req.body)) return refusal(400);
+        }
+        return "forward";
+    } else {
+        return refusal(400);
+    }
+}
+
+// Only a checked success envelope may cross back to the browser. Exact record
+// decoding also rejects unexpected secret fields, including on list calls.
+export interface Bug {
+    id: string; title: string; description: string; status: string; repo: string; source: string;
+    severity: u32; occurrences: u32; blast_radius: string; blastospec_violation: boolean;
+    stack_trace: string; repro: string; pr_url: string;
+}
+export interface Bugs { ok: boolean; tenant_id: string; bugs: Bug[]; }
+export interface Scores { completeness: u32; product_fit: u32; blastospec_alignment: u32; }
+export interface Feature {
+    id: string; title: string; description: string; state: string; target_repo: string;
+    scope: string; score: u32; scores: Scores; demand_count: u32; duplicate_count: u32;
+    screenshots: string[]; missing: string; pr_url: string;
+}
+export interface Features { ok: boolean; tenant_id: string; feature_requests: Feature[]; }
+export interface Settings {
+    scoring_mode: string; pr_builder_mode: string; provider: string;
+    model: string; key_configured: boolean; caps: Caps;
+}
+export interface License { intake: boolean; auto_pr: boolean; }
+export interface Preferences { ok: boolean; tenant_id: string; settings: Settings; license: License; }
+export interface MaskedKey { id: string; label: string; last4: string; }
+export interface Keys { ok: boolean; tenant_id: string; keys: MaskedKey[]; }
+export interface Issued { ok: boolean; tenant_id: string; secret: string; }
+export interface Accepted { ok: boolean; tenant_id: string; }
+
+export function readReply(path: string, tenant: string, body: string): boolean {
+    if (path === "/intake/bugs") {
+        if (const queue: Bugs = JSON.parse(body)) {
+            for (const bug of queue.bugs) {
+                if (bug.severity > 100 || !identifier(bug.id)) return false;
+            }
+            return queue.ok && queue.tenant_id === tenant;
+        } else {
+            return false;
+        }
+    }
+    if (path === "/intake/feature-requests") {
+        if (const queue: Features = JSON.parse(body)) {
+            const states = ["new", "scored", "needs_info", "ready", "approved_for_pr", "building", "pr_opened", "merged", "rejected"];
+            for (const item of queue.feature_requests) {
+                if (!states.includes(item.state) || !identifier(item.id) || item.score > 100 ||
+                    item.scores.completeness > 100 || item.scores.product_fit > 100 || item.scores.blastospec_alignment > 100) return false;
+            }
+            return queue.ok && queue.tenant_id === tenant;
+        } else {
+            return false;
+        }
+    }
+    if (path === "/intake/settings") {
+        if (const data: Preferences = JSON.parse(body)) {
+            return data.ok && data.tenant_id === tenant && validModes(data.settings.scoring_mode, data.settings.pr_builder_mode);
+        } else {
+            return false;
+        }
+    }
+    if (path === "/intake/keys") {
+        if (const data: Keys = JSON.parse(body)) {
+            for (const key of data.keys) {
+                if (!identifier(key.id) || key.last4.length !== 4) return false;
+            }
+            return data.ok && data.tenant_id === tenant;
+        } else {
+            return false;
+        }
+    }
+    return false;
+}
+
+export function writeReply(method: string, path: string, tenant: string, body: string): boolean {
+    if (method === "POST" && (path === "/intake/keys" || path.endsWith("/rotate"))) {
+        if (const key: Issued = JSON.parse(body)) {
+            return key.ok && key.tenant_id === tenant && key.secret.trim() !== "";
+        } else {
+            return false;
+        }
+    }
+    if (const ack: Accepted = JSON.parse(body)) {
+        return ack.ok && ack.tenant_id === tenant;
+    } else {
+        return false;
+    }
+}
+
+export interface CoreReply {
+    method: string; path: string; tenant: string; status: u32; body: string;
+    code: string; error: string; reason: string; safe_response: string;
+}
+export interface Blocked { code: string; error: string; safe_response: string; }
+export function intakeResponse(input: string): string {
+    if (const res: CoreReply = JSON.parse(input)) {
+        if (res.code === "safety_blocked" || res.error === "safety_blocked") {
+            const reason = res.reason !== "" ? res.reason : res.error;
+            const block: Blocked = {code: "safety_blocked", error: reason, safe_response: res.safe_response};
+            return '{"status":403,"body":' + JSON.stringify(block) + '}';
+        }
+        if (res.status >= 400 && res.status < 500) return refusal(res.status);
+        if (res.status < 200 || res.status >= 300) return refusal(503);
+        if (res.method === "GET") {
+            if (readReply(res.path, res.tenant, res.body)) return "pass";
+        } else {
+            if (writeReply(res.method, res.path, res.tenant, res.body)) return "pass";
+        }
+        return refusal(503);
+    } else {
+        return refusal(503);
+    }
+}
