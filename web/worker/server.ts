@@ -7,35 +7,35 @@ import {Readable} from 'node:stream'
 import {nativeState} from './adapters/state'
 import worker from './index'
 import {local} from './local'
+import {configure,decide,names} from './blasto-runtime'
 
 const config=process.env
 const storage=await nativeState(config)
 const identity=config.IDENTITY_URL?new URL(config.IDENTITY_URL):null
-if(identity&&identity.protocol!=='https:') throw Error('HTTPS required for identity')
-const env=storage.bind({...config,OBJECTS:objects(config),SEND:smtp(config),ASTRA_MODEL_ID:config.ASTRA_MODEL_ID??'astra-6.3-ultra',
+if(identity) configure('adapter.identity',{protocol:identity.protocol})
+const env=storage.bind({...config,OBJECTS:objects(config),SEND:smtp(config),ASTRA_MODEL_ID:config.ASTRA_MODEL_ID??names().model,
   IDENTITY:identity?{fetch:req=>fetch(new URL('/session',identity),{headers:req.headers,redirect:'error'})}:undefined})
-const mime:Record<string,string>={'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg':'image/svg+xml','.png':'image/png','.woff2':'font/woff2'}
+type Step={do:'health'|'api'|'missing'|'file',path:string,type:string,limit:number}
 const server=createServer(async(req,res)=>{
   try{
     const host=req.headers.host||''
-    if(!/^[a-z0-9.\-\[\]:]+$/i.test(host)||!req.url?.startsWith('/')) throw Error()
+    decide('adapter.open',{host,target:req.url})
     const url=new URL('https://'+host+req.url)
     if(local(url,config.BLASTO_LOCAL_MODE)) url.protocol='http:'
-    if(url.pathname==='/healthz'){res.end('ok');return}
-    if(!url.pathname.startsWith('/api/')){
-      const path=extname(url.pathname)?url.pathname:'/index.html'
-      const type=mime[extname(path)]
-      if(!type){res.writeHead(404).end();return}
-      const file=await readFile(resolve('dist','.'+path)).catch(()=>null)
+    const step=decide<Step>('adapter.route',{path:url.pathname,extension:extname(url.pathname)})
+    if(step.do==='health'){res.end('ok');return}
+    if(step.do==='missing'){res.writeHead(404).end();return}
+    if(step.do==='file'){
+      const file=await readFile(resolve('dist','.'+step.path)).catch(()=>null)
       if(!file){res.writeHead(404).end();return}
-      res.writeHead(200,{'Content-Type':type}).end(file)
+      res.writeHead(200,{'Content-Type':step.type}).end(file)
       return
     }
     const chunks:Buffer[]=[]
     let size=0
     for await(const chunk of req){
       size+=chunk.length
-      if(size>262144){res.writeHead(413).end();return}
+      if(size>step.limit){res.writeHead(413).end();return}
       chunks.push(chunk)
     }
     const headers=new Headers()

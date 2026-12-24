@@ -1,0 +1,196 @@
+import { Facts, among, brief, count, copyPair, defined, fact, isBoolean, isList, isNumber, isScalar, isTrue, item, field, number, object, onlyKeys, pair, quote, raw, text, units, within, wordList } from "./facts.blasto";
+import { validIdentifier } from "./access.blasto";
+
+// Conditions for a standard. A group holds conditions, and a leaf compares one field.
+export function ruleOperators(): string { return "eq neq gt gte lt lte in not_in contains regex exists range"; }
+export function ruleCatalog(): string {
+    return object([pair("scope", wordList("global store team region environment tenant_group")),
+        pair("severity", wordList("info warn error critical")),
+        pair("enforcement_mode", wordList("advisory warn enforce")),
+        pair("operators", wordList(ruleOperators())), pair("groups", wordList("all any not"))]);
+}
+export function groupOf(f: Facts, node: string): string {
+    return defined(f, node + "/all") ? "all" : defined(f, node + "/any") ? "any" : defined(f, node + "/not") ? "not" : "";
+}
+export function fieldOk(f: Facts, path: string): boolean {
+    if (!brief(f, path)) return false;
+    if (const parts: string[] = text(f, path).split(".")) {
+        return parts.every(part => validIdentifier(part));
+    } else {
+        return false;
+    }
+}
+// Limit patterns to simple atoms and character classes without backreferences.
+export function patternOk(f: Facts, path: string): boolean {
+    const value = text(f, path);
+    if (!brief(f, path) || !within(value, 128)) return false;
+    let repeats = 0;
+    for (let i = 0; i < value.length; i++) {
+        const letter = value.charAt(i);
+        if (letter === "(" || letter === ")" || letter === "|") return false;
+        if (letter === "+" || letter === "*" || letter === "?" || letter === "{") repeats++;
+    }
+    for (const digit of ["1", "2", "3", "4", "5", "6", "7", "8", "9"]) {
+        if (value.includes("\\" + digit)) return false;
+    }
+    return repeats <= 2;
+}
+export function operandOk(f: Facts, op: string, value: string): boolean {
+    if (op === "range") {
+        return isList(f, value) && count(f, value) === 2 && isNumber(f, value + "/0") && isNumber(f, value + "/1") &&
+            number(f, value + "/0") <= number(f, value + "/1");
+    }
+    if (op === "in" || op === "not_in") {
+        for (let i = 0; i < count(f, value); i++) {
+            if (!isScalar(f, item(value, i))) return false;
+        }
+        return count(f, value) > 0;
+    }
+    if (op === "exists") return !defined(f, value) || isBoolean(f, value);
+    if (op === "regex") return patternOk(f, value);
+    if (among("gt gte lt lte", op)) return isNumber(f, value);
+    return isScalar(f, value);
+}
+export function ruleOk(f: Facts, node: string, depth: u32): boolean {
+    if (depth >= 10 || !fact(f, node).startsWith("o")) return false;
+    const group = groupOf(f, node);
+    if (group === "") {
+        return among(ruleOperators(), text(f, node + "/op")) && fieldOk(f, node + "/field") &&
+            onlyKeys(f, node, "field op value") && operandOk(f, text(f, node + "/op"), node + "/value");
+    }
+    if (!onlyKeys(f, node, group)) return false;
+    if (group === "not") return ruleOk(f, node + "/not", depth + 1);
+    const children = node + "/" + group;
+    for (let i = 0; i < count(f, children); i++) {
+        if (!ruleOk(f, item(children, i), depth + 1)) return false;
+    }
+    return count(f, children) > 0;
+}
+
+// The value a field names, as a fact. Arrays and text also have a length.
+export function lookup(f: Facts, data: string, name: string): string {
+    let at = data;
+    let parts: string[] = name.split(".");
+    for (let i = 0; i < parts.length; i++) {
+        const key = parts[i];
+        const parent = fact(f, at);
+        if (key === "length" && (parent.startsWith("a") || parent.startsWith("s"))) {
+            if (i + 1 !== parts.length) return "";
+            return "n" + (parent.startsWith("a") ? count(f, at).toString() : units(text(f, at)).toString());
+        }
+        at = field(at, key);
+        if (!defined(f, at)) return "";
+    }
+    return fact(f, at);
+}
+export function lookupJson(f: Facts, data: string, name: string): string {
+    const value = lookup(f, data, name);
+    if (value === "") return "null";
+    if (value.startsWith("n")) return value.stripPrefix("n");
+    return raw(f, data + "/" + name.replaceAll(".", "/"));
+}
+export function isPlain(value: string): boolean {
+    return value.startsWith("s") || value.startsWith("n") || value.startsWith("b");
+}
+export function anyEqual(f: Facts, list: string, value: string): boolean {
+    if (!isPlain(value)) return false;
+    for (let i = 0; i < count(f, list); i++) {
+        if (fact(f, item(list, i)) === value) return true;
+    }
+    return false;
+}
+export function leafHolds(f: Facts, node: string, data: string): boolean {
+    const op = text(f, node + "/op");
+    const actual = lookup(f, data, text(f, node + "/field"));
+    const wanted = fact(f, node + "/value");
+    if (op === "exists") return (actual !== "") === (wanted !== "b0");
+    if (actual === "") return false;
+    if (op === "eq") return isPlain(actual) && actual === wanted;
+    if (op === "neq") return !isPlain(actual) || actual !== wanted;
+    if (op === "in") return anyEqual(f, node + "/value", actual);
+    if (op === "not_in") return !anyEqual(f, node + "/value", actual);
+    if (op === "regex") return isTrue(f, "/matches/" + node.replaceAll("/", "~1"));
+    if (op === "contains") {
+        const at = data + "/" + text(f, node + "/field").replaceAll(".", "/");
+        if (actual.startsWith("a")) return anyEqual(f, at, wanted);
+        return actual.startsWith("s") && wanted.startsWith("s") && actual.stripPrefix("s").includes(wanted.stripPrefix("s"));
+    }
+    if (!actual.startsWith("n")) return false;
+    if (const x = float(actual.stripPrefix("n"))) {
+        if (op === "range") return number(f, node + "/value/0") <= x && x <= number(f, node + "/value/1");
+        const limit = number(f, node + "/value");
+        if (op === "gt") return x > limit;
+        if (op === "gte") return x >= limit;
+        if (op === "lt") return x < limit;
+        return x <= limit;
+    } else {
+        return false;
+    }
+}
+
+export interface Verdict { ok: boolean; fields: string; }
+export function leafVerdict(f: Facts, node: string, data: string): Verdict {
+    const actual = lookupJson(f, data, text(f, node + "/field"));
+    return {ok: leafHolds(f, node, data), fields: raw(f, node).stripSuffix("}") + ',"actual":' + actual + "}"};
+}
+export function joined(left: string, right: string): string {
+    return left === "" ? right : right === "" ? left : left + "," + right;
+}
+// Whether the data meets the conditions, and the leaves that explain the answer.
+export function judge(f: Facts, node: string, data: string): Verdict {
+    const group = groupOf(f, node);
+    if (group === "") return leafVerdict(f, node, data);
+    if (group === "not") {
+        const child = judge(f, node + "/not", data);
+        return {ok: !child.ok, fields: child.fields};
+    }
+    let held = "";
+    let broken = "";
+    let passes = 0;
+    const children = node + "/" + group;
+    for (let i = 0; i < count(f, children); i++) {
+        const child = judge(f, item(children, i), data);
+        if (child.ok) {
+            passes++;
+            held = joined(held, child.fields);
+        } else {
+            broken = joined(broken, child.fields);
+        }
+    }
+    const ok = group === "all" ? passes === count(f, children) : passes > 0;
+    return {ok: ok, fields: ok ? held : broken};
+}
+
+// Patterns run on the host, only after every rule check has passed. Each entry names
+// its leaf, the pattern and the text to try, or null if there is nothing to match.
+export function patterns(f: Facts, node: string, data: string): string {
+    const group = groupOf(f, node);
+    if (group === "") {
+        if (text(f, node + "/op") !== "regex") return "";
+        const actual = lookup(f, data, text(f, node + "/field"));
+        const usable = actual.startsWith("s") && within(actual.stripPrefix("s"), 1024);
+        return quote(node) + ":" + object([copyPair(f, "pattern", node + "/value"),
+            pair("text", usable ? quote(actual.stripPrefix("s")) : "null")]);
+    }
+    if (group === "not") return patterns(f, node + "/not", data);
+    let out = "";
+    for (let i = 0; i < count(f, node + "/" + group); i++) {
+        out = joined(out, patterns(f, item(node + "/" + group, i), data));
+    }
+    return out;
+}
+// Ask the host to run the patterns first. An empty string means none are waiting.
+export function askPatterns(f: Facts, node: string, data: string): string {
+    if (defined(f, "/matches")) return "";
+    const needed = patterns(f, node, data);
+    return needed === "" ? "" : '{"ok":{"do":"match","patterns":{' + needed + "}}}";
+}
+// A new rule needs its patterns compiled once before it is stored.
+export function compileRules(f: Facts, node: string): string { return askPatterns(f, node, "/none"); }
+export function ruleVerdict(f: Facts): string {
+    if (!ruleOk(f, "/rules", 0)) return '{"fail":400}';
+    const ask = askPatterns(f, "/rules", "/data");
+    if (ask !== "") return ask;
+    const result = judge(f, "/rules", "/data");
+    return '{"ok":{"do":"verdict","ok":' + (result.ok ? "true" : "false") + ',"fields":[' + (result.ok ? "" : result.fields) + "]}}";
+}

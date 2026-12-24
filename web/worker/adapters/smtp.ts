@@ -2,14 +2,16 @@ import {connect,type Socket} from 'node:net'
 import {connect as secure} from 'node:tls'
 import {createInterface} from 'node:readline'
 import {message,type Sender} from './bindings'
+import {configure} from '../blasto-runtime'
 
 export function smtp(env:NodeJS.ProcessEnv):Sender{
   return async(to,subject,text)=>{
-    const host=env.SMTP_HOST
-    if(!host) throw Error('Missing SMTP_HOST')
+    const host=env.SMTP_HOST!
+    const plan=configure<{tls:boolean,port:number,starttls:boolean}>('adapter.smtp',{host:Boolean(host),secure:env.SMTP_SECURE,
+      port:env.SMTP_PORT?Number(env.SMTP_PORT):undefined,user:Boolean(env.SMTP_USER)})
     const mail=message(env.EMAIL_FROM||'',to,subject,text)
-    const tls=env.SMTP_SECURE==='true'
-    const port=Number(env.SMTP_PORT||(tls?465:587))
+    const {tls}=plan
+    const port=env.SMTP_PORT?Number(env.SMTP_PORT):plan.port
     let socket:Socket=tls?secure({host,port,servername:host}):connect({host,port})
     function reader(){
       socket.setTimeout(15000,()=>socket.destroy(Error('SMTP timeout')))
@@ -28,7 +30,7 @@ export function smtp(env:NodeJS.ProcessEnv):Sender{
     try{
       await command(220)
       await command(250,'EHLO localhost')
-      if(!tls&&(env.SMTP_USER||port===587)){
+      if(plan.starttls){
         await command(220,'STARTTLS')
         lines.close()
         socket=secure({socket,servername:host})

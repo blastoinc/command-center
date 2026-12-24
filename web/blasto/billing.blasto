@@ -1,0 +1,74 @@
+import { Facts, among, copyPair, done, fact, fail, flag, isList, isNumber, isTrue, listHas, number, object, pair, present, reply, text, textPair, tidy, truthy, whole } from "./facts.blasto";
+
+export function digits(value: string): boolean {
+    for (let i = 0; i < value.length; i++) {
+        if (!"0123456789".includes(value.charAt(i))) return false;
+    }
+    return value !== "";
+}
+// An ISO date and time. The host sends the time it stands for.
+export function dated(f: Facts, name: string): boolean {
+    const value = text(f, "/m/" + name);
+    return digits(value.slice(0, 4)) && value.slice(4, 5) === "-" && digits(value.slice(5, 7)) && value.slice(7, 8) === "-" &&
+        digits(value.slice(8, 10)) && value.slice(10, 11) === "T" && value.slice(8, 10).length === 2 && isNumber(f, "/times/" + name);
+}
+// Read a license whose Ed25519 signature the host has verified. The tenant must match,
+// and the license must cover Command Center.
+export function licenseTerms(f: Facts): string {
+    const products = "/m/entitlements/products";
+    if ((text(f, "/tenant") !== "" && fact(f, "/m/tenant_id") !== fact(f, "/tenant")) || !isList(f, products) ||
+        (!listHas(f, products, "command-center") && !listHas(f, products, "*")) ||
+        !isNumber(f, "/m/offlineGraceHours") || number(f, "/m/offlineGraceHours") < 0.0 || !dated(f, "issuedAt") || !dated(f, "nextCheckInAt") ||
+        (fact(f, "/m/expires_at") !== "z" && !dated(f, "expires_at"))) return fail(400);
+    const urls = present(f, "/m/instance_urls") ? "/m/instance_urls" : "/m/entitlements/instance_urls";
+    return done(object([copyPair(f, "products", products), copyPair(f, "instance_urls", urls), copyPair(f, "renewUrl", "/m/renewUrl")]));
+}
+export function graceHours(f: Facts): float {
+    if (!isNumber(f, "/grace")) return -1.0;
+    const own = number(f, "/grace");
+    const signed = number(f, "/m/offlineGraceHours");
+    return own < signed ? own : signed;
+}
+export function licenseState(f: Facts): string {
+    const now = number(f, "/now");
+    const due = number(f, "/times/nextCheckInAt");
+    const ended = isNumber(f, "/times/expires_at") && now >= number(f, "/times/expires_at");
+    if (text(f, "/m/access") !== "active" || !among("active grace", text(f, "/m/state")) || number(f, "/times/issuedAt") > now ||
+        ended || !isNumber(f, "/grace") || now >= due + graceHours(f) * 3600000.0) return done('"suspended_unpaid"');
+    return done(now < due ? '"active"' : '"grace"');
+}
+
+export function plainHttps(f: Facts, path: string): boolean {
+    return text(f, path + "/protocol") === "https:" && isTrue(f, path + "/open");
+}
+// Where to check in, and for which tenant. A single-tenant installation can hold a
+// license for a tenant that its sessions do not name.
+export function licensePlan(f: Facts): string {
+    if (truthy(f, "/configured") && !plainHttps(f, "/admin")) return fail(400);
+    const origin = truthy(f, "/configured") ? text(f, "/admin/origin") : "https://admin.blasto.dev";
+    const other = tidy(text(f, "/license_tenant"));
+    return done(object([textPair("checkin", origin + "/api/v1/licenses/checkin"), textPair("renewUrl", origin + "/billing"),
+        textPair("tenant", other === "" ? text(f, "/tenant") : other),
+        pair("offline", flag(isNumber(f, "/grace") && number(f, "/grace") > 0.0))]));
+}
+export function licenseFresh(f: Facts): string {
+    return done(flag(!isTrue(f, "/force") && text(f, "/state") === "active" && isNumber(f, "/checked") &&
+        number(f, "/now") - number(f, "/checked") < 60000.0));
+}
+export function answered(f: Facts): boolean { return isNumber(f, "/status") && whole(f, "/status", 0) < 500; }
+// An outage may use the previous license while it lasts. A signed refusal ends it at once.
+export function licenseOutage(f: Facts): string {
+    if (answered(f)) return done('"read"');
+    const state = text(f, "/state");
+    return done(state === "active" || state === "grace" ? '"previous"' : '"deny"');
+}
+export function licenseAnswer(f: Facts): string {
+    const status = whole(f, "/status", 0);
+    const state = text(f, "/state");
+    if (status === 200 && (state === "active" || state === "grace")) return done('{"grant":true}');
+    const signed = (status === 200 || status === 402) && state !== "" && plainHttps(f, "/renew");
+    return done(object([pair("grant", "false"), signed ? copyPair(f, "renewUrl", "/renew/href") : ""]));
+}
+export function suspended(f: Facts): string {
+    return reply(402, object([textPair("error", "suspended_unpaid"), textPair("code", "LICENSE_SUSPENDED"), copyPair(f, "renewUrl", "/renewUrl")]));
+}

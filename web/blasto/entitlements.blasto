@@ -1,0 +1,89 @@
+import { Facts, among, count, defined, done, fact, fail, flag, isCount, isObject, item, listHas, object, pair, quote, raw, text, whole, wordList } from "./facts.blasto";
+import { areIds, canTouch, holds, isId } from "./access.blasto";
+
+export function manifestOk(f: Facts, m: string): boolean {
+    if (!isObject(f, m) || !isId(f, m + "/tenant_id") || !isId(f, m + "/package_tier") || !areIds(f, m + "/products") ||
+        !areIds(f, m + "/bots") || !areIds(f, m + "/standards")) return false;
+    for (let i = 0; i < count(f, m + "/standards"); i++) {
+        const name = text(f, item(m + "/standards", i));
+        if ((name !== "vibe" && name !== "pulse") || !listHas(f, m + "/products", name)) return false;
+    }
+    if (!among("usage_pack fair_use_pause", text(f, m + "/policy")) || !isCount(f, m + "/revision")) return false;
+    for (const key of ["/monthly_allowance", "/rpm", "/tpm"]) {
+        if (whole(f, m + key, 0) <= 0) return false;
+    }
+    return !defined(f, m + "/pack_turns") || isCount(f, m + "/pack_turns");
+}
+
+export function entitledTo(f: Facts, m: string, r: string): boolean {
+    if (!isObject(f, r) || fact(f, m + "/tenant_id") !== fact(f, r + "/tenant_id")) return false;
+    const bot = text(f, r + "/bot_id");
+    if (bot === "") return listHas(f, m + "/standards", text(f, r + "/product"));
+    if (!listHas(f, m + "/bots", bot) && !listHas(f, m + "/bots", text(f, r + "/role_category"))) return false;
+    for (let i = 0; i < count(f, r + "/product_scope"); i++) {
+        if (!listHas(f, m + "/products", text(f, item(r + "/product_scope", i)))) return false;
+    }
+    return true;
+}
+
+export function readGrant(f: Facts, r: string): string {
+    return text(f, r + "/bot_id") !== "" ? "bots:read" : "standards:read";
+}
+// A person sees a resource when the plan includes it and their grant and scope cover it.
+export function visibleTo(f: Facts, person: string, m: string, r: string): boolean {
+    return entitledTo(f, m, r) && canTouch(f, person, readGrant(f, r), r);
+}
+
+export function ownsProduct(f: Facts, name: string): boolean {
+    return listHas(f, "/m/products", name) &&
+        (!fact(f, "/p/product_scopes").startsWith("a") || listHas(f, "/p/product_scopes", name));
+}
+export function ownedList(f: Facts, path: string, scoped: boolean): string {
+    let out = "";
+    for (let i = 0; i < count(f, path); i++) {
+        const name = text(f, item(path, i));
+        if (!scoped || ownsProduct(f, name)) out += (out === "" ? "" : " ") + name;
+    }
+    return out;
+}
+export function ownedProducts(f: Facts): string { return ownedList(f, "/m/products", true); }
+export function ownedStandards(f: Facts): string {
+    return holds(f, "/p", "standards:read") ? ownedList(f, "/m/standards", true) : "";
+}
+export function hasBots(f: Facts): boolean { return holds(f, "/p", "bots:read") && count(f, "/m/bots") > 0; }
+export function hasChief(f: Facts): boolean { return holds(f, "/p", "chief_of_staff:tier0"); }
+export function sameTenant(f: Facts): boolean { return fact(f, "/p/tenant_id") === fact(f, "/m/tenant_id"); }
+
+export function modulePairs(f: Facts): string {
+    return [pair("included", "true"), pair("products", wordList(ownedProducts(f))),
+        pair("standards", wordList(ownedStandards(f))), pair("bots", flag(hasBots(f))), pair("chief", flag(hasChief(f)))].join(",");
+}
+
+export function added(f: Facts, key: string): string {
+    let out = "";
+    for (let i = 0; i < count(f, "/next/" + key); i++) {
+        const name = text(f, item("/next/" + key, i));
+        if (!listHas(f, "/m/" + key, name)) out += (out === "" ? "" : " ") + name;
+    }
+    return wordList(out);
+}
+export function keeps(f: Facts, key: string): boolean {
+    for (let i = 0; i < count(f, "/m/" + key); i++) {
+        if (!listHas(f, "/next/" + key, text(f, item("/m/" + key, i)))) return false;
+    }
+    return true;
+}
+// Additive renewals keep private history and pins. Revocations quarantine them, because
+// a context key ends with the manifest revision.
+export function provision(f: Facts): string {
+    if (fact(f, "/next/tenant_id") !== fact(f, "/m/tenant_id") ||
+        whole(f, "/next/revision", -1) <= whole(f, "/m/revision", -1)) return fail(409);
+    if (!manifestOk(f, "/next")) return fail(400);
+    const additive = keeps(f, "products") && keeps(f, "standards") && keeps(f, "bots");
+    return done(object([
+        pair("activation", object([pair("products", added(f, "products")), pair("standards", added(f, "standards")),
+            pair("bots", added(f, "bots"))])),
+        additive ? pair("advance", object([pair("from", quote("," + raw(f, "/m/revision") + "]")),
+            pair("to", quote("," + raw(f, "/next/revision") + "]"))])) : "",
+    ]));
+}

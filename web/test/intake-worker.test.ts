@@ -2,6 +2,7 @@ import {afterEach,expect,it,vi} from 'vitest'
 import worker from '../worker'
 import {coreFixture} from './core-fixture'
 import {invoke} from '../worker/blasto-runtime'
+import bridge from '../../shared/blasto.js'
 
 const ack={ok:true,tenant_id:'a'}
 const caps={daily_token_cap:0,requests_per_minute:45,max_open_prs:3,queue_backpressure_threshold:60,
@@ -154,4 +155,26 @@ it('checks nonempty queue records including score ranges, states and unexpected 
       expect((await send('GET',path)).status).toBe(503)
     }
   }
+})
+
+it('gives the program no character of a key while Core and the caller still get the real one',async()=>{
+  const {send,calls,respond}=await setup()
+  const program=vi.spyOn(bridge,'line')
+  const key='sk-'+crypto.randomUUID()
+  const secret='bik_'+crypto.randomUUID()
+  respond(()=>Response.json({...ack,secret}))
+  const issued=await send('POST','keys',{label:'CI'})
+  expect(issued.status).toBe(200)
+  expect(await issued.json()).toMatchObject({secret})
+  respond(()=>Response.json(ack))
+  const update={...settings,scoring_mode:'shortlist_ai',pr_builder_mode:'byok',byok:{provider:'service',model:'fast',api_key:key}}
+  expect((await send('PUT','settings',update)).status).toBe(200)
+  const sent=calls.at(-1)!
+  const seen=JSON.stringify(program.mock.calls.map(call=>call.slice(1)))
+  program.mockRestore()
+  expect(seen).toContain('intake-request')
+  expect(seen).toContain('intake-response')
+  expect(seen).not.toContain(key.slice(3))
+  expect(seen).not.toContain(secret.slice(4))
+  expect(await sent.json()).toEqual(update)
 })

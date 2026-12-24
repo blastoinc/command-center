@@ -1,0 +1,119 @@
+import { Facts, among, clip, copyPair, count, defined, done, fact, fail, failWith, flag, isCount, isSpace, isText, isTrue, item, object, pair, raw, text, textPair, truthy, number, whole } from "./facts.blasto";
+import { joined } from "./rules.blasto";
+
+export function modelId(): string { return "astra-6.3-ultra"; }
+export function wrongModel(): string { return failWith(503, "model", "null"); }
+// Every model name that was sent must be the pinned one.
+export function modelsOk(f: Facts, path: string): boolean {
+    for (let i = 0; i < count(f, path); i++) {
+        if (text(f, item(path, i)) !== modelId()) return false;
+    }
+    return true;
+}
+export function pinModel(f: Facts): string { return modelsOk(f, "/models") ? done("true") : wrongModel(); }
+
+export function laneOf(f: Facts): u32 {
+    const surface = text(f, "/surface");
+    if (truthy(f, "/voice") || surface === "carplay" || surface === "voice") return 1;
+    return surface === "scheduled" || surface === "background" ? 3 : 2;
+}
+// Voice answers fast or not at all. Scheduled work waits so it does not arrive in bursts.
+export function planTurn(f: Facts): string {
+    if (!modelsOk(f, "/models")) return wrongModel();
+    if (!among("conversation scheduled_brief", text(f, "/kind"))) return fail(400);
+    const lane = laneOf(f);
+    return done(object([pair("lane", lane.toString()), pair("spread", lane === 3 ? "30000" : "0"),
+        pair("max_output_tokens", lane === 1 ? "128" : "640"), pair("waits", lane === 1 ? "[0,100]" : "[0,300,600]"),
+        pair("jitter", "100"), pair("window", lane === 1 ? "2400" : "15000"), pair("from_start", flag(lane === 1))]));
+}
+export function laneAnswer(f: Facts): string { return done(laneOf(f).toString()); }
+// The last free slot is kept for voice.
+export function admits(f: Facts): string {
+    const slots = whole(f, "/slots", 1);
+    const active = whole(f, "/active", 0);
+    return done(flag(active < slots && !(slots > 1 && active === slots - 1 && whole(f, "/lane", 2) !== 1)));
+}
+
+// Usage starts again each calendar month. An answer of null keeps the current record.
+export function ledger(f: Facts): string {
+    if (defined(f, "/u") && fact(f, "/u/month") === fact(f, "/month")) return done("null");
+    return done(object([copyPair(f, "month", "/month"), pair("turns", "0"), pair("warnings", "[]"),
+        copyPair(f, "rpm", "/m/rpm"), copyPair(f, "tpm", "/m/tpm"), copyPair(f, "at", "/now")]));
+}
+export function refill(f: Facts, key: string): float {
+    const cap = number(f, "/m/" + key);
+    const passed = number(f, "/now") - number(f, "/u/at");
+    const level = number(f, "/u/" + key) + (passed > 0.0 ? passed : 0.0) / 60000.0 * cap;
+    return level < cap ? level : cap;
+}
+export function failed(key: string, usage: string): string {
+    return done(object([textPair("do", "fail"), textPair("key", key), pair("retry", flag(key !== "allowance")), pair("usage", usage)]));
+}
+export function admitAttempt(f: Facts): string {
+    const remaining = whole(f, "/deadline", 0) - whole(f, "/now", 0);
+    if (remaining <= 0) return failed("capacity", "");
+    const extra = text(f, "/m/policy") === "usage_pack" ? whole(f, "/m/pack_turns", 0) : 0;
+    if (whole(f, "/u/turns", 0) + whole(f, "/reserved", 0) >= whole(f, "/m/monthly_allowance", 0) + extra) return failed("allowance", "");
+    const rpm = refill(f, "rpm");
+    const tpm = refill(f, "tpm");
+    const cost = number(f, "/estimate");
+    const open = rpm >= 1.0 && tpm >= cost;
+    return done(object([textPair("do", open ? "send" : "retry"), pair("remaining", remaining.toString()),
+        pair("usage", object([pair("rpm", (open ? rpm - 1.0 : rpm).toString()), pair("tpm", (open ? tpm - cost : tpm).toString()),
+            copyPair(f, "at", "/now")]))]));
+}
+
+// Spoken answers keep four sentences and 480 characters.
+export function spokenText(value: string): string {
+    let out = "";
+    let rest = value;
+    let ends = 0;
+    let gap = false;
+    let last = "";
+    for (let i = 0; i < 8192 && rest !== "" && out.length < 480; i++) {
+        const letter = rest.slice(0, 1);
+        rest = rest.slice(1, rest.chars());
+        if (gap && isSpace(letter)) continue;
+        if (!gap && isSpace(letter) && (last === "." || last === "!" || last === "?")) {
+            gap = true;
+            continue;
+        }
+        if (gap) {
+            ends++;
+            if (ends === 4) return clip(out, 480);
+            out += " ";
+            gap = false;
+        }
+        out += letter;
+        last = letter;
+    }
+    // Trailing space after a sentence joins an empty part.
+    return clip(gap && ends < 3 ? out + " " : out, 480);
+}
+export function tokensOf(f: Facts, key: string): i64 { return isCount(f, "/result/" + key) ? whole(f, "/result/" + key, 0) : 0; }
+export function refund(f: Facts): string { return object([pair("tpm", (number(f, "/u/tpm") + number(f, "/estimate")).toString())]); }
+
+// Bill a turn only when the pinned model answered it.
+export function settle(f: Facts): string {
+    const status = whole(f, "/status", 0);
+    if (status === 429) return done(object([textPair("do", "retry"), pair("usage", refund(f))]));
+    if (isTrue(f, "/broken") || status >= 400) return failed("outage", refund(f));
+    if (text(f, "/result/model_id") !== modelId()) return failWith(503, "model", refund(f));
+    if (!isText(f, "/result/text")) return failed("outage", refund(f));
+    const input = tokensOf(f, "input_tokens");
+    const output = tokensOf(f, "output_tokens");
+    const level = number(f, "/u/tpm") + (input + output > 0 ? number(f, "/estimate") - float(input) - float(output) : 0.0);
+    const turns = whole(f, "/u/turns", 0) + 1;
+    let warnings = "";
+    for (const mark of [80, 100]) {
+        const seen = raw(f, "/u/warnings");
+        const old = ("," + seen.stripPrefix("[").stripSuffix("]") + ",").includes("," + mark.toString() + ",");
+        if (old || turns * 100 >= whole(f, "/m/monthly_allowance", 0) * i64(mark)) warnings = joined(warnings, mark.toString());
+    }
+    const answer = text(f, "/result/text");
+    return done(object([textPair("do", "answer"), textPair("text", whole(f, "/lane", 2) === 1 ? spokenText(answer) : clip(answer, 4096)),
+        textPair("outcome", whole(f, "/attempt", 0) > 0 ? "retried" : "ok"),
+        pair("tokens", object([pair("input_tokens", input.toString()), pair("cached_tokens", tokensOf(f, "cached_tokens").toString()),
+            pair("output_tokens", output.toString())])),
+        pair("usage", object([pair("tpm", level.toString()), pair("turns", turns.toString()), pair("warnings", "[" + warnings + "]")]))]));
+}

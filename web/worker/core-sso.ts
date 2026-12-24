@@ -1,58 +1,45 @@
 // Browser sign-in through Blasto Core, the only account store. Core owns the sessions, so this Worker stores none.
-import {bearerClaims,clientOf,coreFetch,decode,issuerOf,project,requireValid,revoke,revoked,verifyToken,
+// The program decides every step and reply. This file holds the credentials and calls Core with them.
+import {bearerClaims,coreFetch,decode,envFacts,personFacts,project,requireValid,revoke,revoked,settings,verifyToken,
   type Claims,type SsoConfig} from './sso.ts'
-import {invokeProfile} from './blasto-runtime'
+import {decide,invokeProfile,isReply,json,names,send,type Reply} from './blasto-runtime'
 
-const LOGIN='/api/auth/sso/login'
-const CALLBACK='/api/auth/sso/callback'
-const LOGOUT_EVENT='http://schemas.openid.net/event/backchannel-logout'
-const SCOPE='openid profile email'
-const SESSION='cc_session'
-const STATE='blasto_sso_state'
-const CACHE_MS=15000
 const utf8=new TextEncoder()
+type Step=Reply|null
+const reason=(code:string)=>send(decide<Reply>('identity.outcome',{code}))
+const isBearer=(authorization:string)=>/^Bearer\b/i.test(authorization)
 
-const json=(data:unknown,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'no-store'}})
-const fail=(error:string,status:number)=>json({error},status)
-const AUTH_ERRORS=new Set(['invalid_request','invalid_credentials','invalid_state','sign_in_failed',
-  'access_denied','mfa_required','identity_unavailable','sso_not_configured','turnstile_failed'])
-const wantsHtml=(request:Request)=>/\btext\/html\b/i.test(request.headers.get('accept')||'')
 async function browserAuthFailure(request:Request,response:Response) {
-  if(response.ok||response.status===302||request.method!=='GET'||!wantsHtml(request)) return response
+  if(response.ok||request.method!=='GET') return response
   const body=await response.clone().json().catch(()=>({})) as {error?:unknown}
-  const error=typeof body.error==='string'&&AUTH_ERRORS.has(body.error)?body.error:'sign_in_failed'
-  return redirect('/?signin_error='+error)
+  const page=decide<{location:string}|null>('identity.browser',{status:response.status,method:request.method,
+    accept:request.headers.get('accept')??'',error:body.error})
+  return page?redirect(page.location):response
 }
-const TURNSTILE='https://challenges.cloudflare.com/turnstile/v0/siteverify'
-const ACTION='login'
-const trim=(value?:string)=>value?.trim()||''
-/** Off when neither key is set. Both keys, or TURNSTILE_REQUIRED=true, enforce verification. */
-function turnstileMode(env:SsoConfig) {
-  const site=trim(env.TURNSTILE_SITE_KEY),secret=trim(env.TURNSTILE_SECRET_KEY)
-  if(!site&&!secret&&env.TURNSTILE_REQUIRED!=='true') return 'off'
-  return site&&secret?'on':'broken'
-}
-async function verifyTurnstile(request:Request,env:SsoConfig,token:unknown,hostname:string) {
-  if(typeof token!=='string'||!token||token.length>2048) return fail('turnstile_failed',403)
+async function verifyTurnstile(request:Request,env:SsoConfig,token:string,hostname:string) {
+  let ok=false
+  let result:Claims={}
   try {
     const ip=request.headers.get('CF-Connecting-IP')
-    const response=await fetch(TURNSTILE,{method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),
-      headers:{'content-type':'application/x-www-form-urlencoded'},
-      body:new URLSearchParams({secret:trim(env.TURNSTILE_SECRET_KEY),response:token,...(ip&&{remoteip:ip})})})
-    if(!response.ok) return fail('turnstile_failed',503)
-    const result=await response.json() as {success?:unknown,hostname?:unknown,action?:unknown}
-    if(result.success===true&&result.hostname===hostname&&result.action===ACTION) return null
-    return fail('turnstile_failed',403)
-  } catch {
-    return fail('turnstile_failed',503)
-  }
+    const response=await fetch(names().identity.turnstile,{method:'POST',redirect:'error',
+      signal:AbortSignal.timeout(names().identity.timeout_ms),headers:{'content-type':'application/x-www-form-urlencoded'},
+      body:new URLSearchParams({secret:env.TURNSTILE_SECRET_KEY!.trim(),response:token,...(ip&&{remoteip:ip})})})
+    if(response.ok) {
+      const {success,hostname:host,action}=await response.json() as Claims
+      result={success,hostname:host,action}
+      ok=true
+    }
+  } catch {}
+  return decide<Step>('identity.challenge',{ok,result,hostname})
 }
 function redirect(location:string) {
   return new Response(null,{status:302,headers:{Location:location,'Cache-Control':'no-store','Referrer-Policy':'no-referrer'}})
 }
 // The Worker adds Secure to every cookie except on local HTTP.
-const setCookie=(name:string,value:string,path:string,age:number)=>
-  `${name}=${value}; Path=${path}; HttpOnly; SameSite=Lax; Max-Age=${age}`
+function setCookie(name:'session'|'state',value:string,facts:object) {
+  const rule=decide<{name:string,attributes:string}>('identity.cookie',{name,...facts})
+  return rule.name+'='+value+rule.attributes
+}
 function readCookie(request:Request,name:string) {
   return request.headers.get('cookie')?.split(/; */).find(item=>item.startsWith(name+'='))?.slice(name.length+1)??''
 }
@@ -61,26 +48,25 @@ const encode=(bytes:Uint8Array)=>
 const random=()=>encode(crypto.getRandomValues(new Uint8Array(32)))
 
 /** Browser sign-in needs a confidential client, because only that may introspect sessions. */
-export const ssoEnabled=(env:SsoConfig)=>
-  Boolean(env.CORE_SSO_CLIENT_SECRET&&(env.CORE_SSO_URL||env.SSO_ISSUER_URL))
-const coreUrl=(env:SsoConfig,path:string)=>issuerOf(env).replace(/\/$/,'')+path
+export const ssoEnabled=(env:SsoConfig)=>settings(env).browser
 function post(env:SsoConfig,path:string,data:Record<string,string>) {
-  return coreFetch(env,new Request(coreUrl(env,path),{method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),
-    body:new URLSearchParams({...data,client_id:clientOf(env)!,client_secret:env.CORE_SSO_CLIENT_SECRET!})}))
+  const {base,client}=settings(env)
+  return coreFetch(env,new Request(base+path,{method:'POST',redirect:'error',
+    signal:AbortSignal.timeout(names().identity.timeout_ms),
+    body:new URLSearchParams({...data,client_id:client,client_secret:env.CORE_SSO_CLIENT_SECRET!})}))
 }
 
 // The cookie is "<sid>.<expires>.<HMAC>". Core still decides whether the session is good.
 const hmacKey=(env:SsoConfig)=>crypto.subtle.importKey('raw',utf8.encode(env.CORE_SSO_CLIENT_SECRET),
   {name:'HMAC',hash:'SHA-256'},false,['sign','verify'])
-const signedText=(value:string)=>utf8.encode(SESSION+':'+value)
+const signedText=(value:string)=>utf8.encode(names().identity.session_cookie+':'+value)
 async function sessionCookie(env:SsoConfig,{sid,exp}:Claims) {
-  requireValid(typeof exp==='number')
   const value=sid+'.'+exp
   const signature=await crypto.subtle.sign('HMAC',await hmacKey(env),signedText(value))
-  return setCookie(SESSION,value+'.'+encode(new Uint8Array(signature)),'/',Math.max(0,exp-Math.floor(Date.now()/1000)))
+  return setCookie('session',value+'.'+encode(new Uint8Array(signature)),{exp,now:Math.floor(Date.now()/1000)})
 }
 async function cookieSid(request:Request,env:SsoConfig) {
-  const [sid,exp,signature,extra]=readCookie(request,SESSION).split('.')
+  const [sid,exp,signature,extra]=readCookie(request,names().identity.session_cookie).split('.')
   if(!signature||extra!==undefined||!(Number(exp)*1000>Date.now())) return null
   try {
     return await crypto.subtle.verify('HMAC',await hmacKey(env),decode(signature),signedText(sid+'.'+exp))?sid:null
@@ -96,89 +82,101 @@ async function introspect(env:SsoConfig,sid:string):Promise<Claims|null> {
   const saved=cache.get(sid)
   if(saved&&saved.until>Date.now()) return saved.claims
   cache.delete(sid)
-  const response=await post(env,'/introspect',{token:sid,app:'command_center'})
+  const response=await post(env,'/introspect',{token:sid,app:names().identity.app})
   requireValid(response.ok)
   const claims=await response.json() as Claims
   // A logout can arrive while Core answers.
-  if(claims.active!==true||claims.sid!==sid||revoked(sid)) return null
-  try{project(claims)}catch{return null}
+  if(!decide<boolean>('identity.lives',{active:claims.active,same:claims.sid===sid,ended:revoked(sid),
+    claims:personFacts(claims)})) return null
   if(cache.size>=1000) cache.clear()
-  cache.set(sid,{until:Date.now()+CACHE_MS,claims})
+  cache.set(sid,{until:Date.now()+names().identity.check_ms,claims})
   return claims
 }
 async function browserClaims(request:Request,env:SsoConfig) {
   const sid=await cookieSid(request,env)
   return sid?await introspect(env,sid):null
 }
+/** The claims of the caller, or null if their credential is not good. Throws if Core cannot answer for a cookie. */
+async function callerClaims(request:Request,env:SsoConfig):Promise<Claims|null> {
+  const authorization=request.headers.get('authorization')??''
+  if(!isBearer(authorization)) return browserClaims(request,env)
+  try {
+    const claims=await bearerClaims(authorization,env)
+    project(claims)
+    return claims
+  } catch {
+    return null
+  }
+}
 export async function browserSession(request:Request,env:SsoConfig) {
   const claims=await browserClaims(request,env)
   return claims&&project(claims)
 }
-
-function account({sub,username,preferred_username,email,role,permissions}:Claims) {
-  return {id:sub,username:username??preferred_username??null,email:email??null,role,permissions:permissions??[]}
-}
-async function refusal(response:Response,rejected:Response) {
+async function refusal(response:Response,password=false) {
   const {error}=await response.json().catch(()=>({})) as {error?:string}
-  if(error==='invalid_grant') return rejected
-  if(error==='access_denied'||error==='mfa_required') return fail(error,403)
-  return error==='invalid_request'?fail(error,400):fail('identity_unavailable',503)
+  return send(decide<Reply>('identity.refusal',{error,password}))
 }
 
 async function start(url:URL,env:SsoConfig,cookies:string[]) {
   const state=random(),nonce=random(),verifier=random()
-  const challenge=encode(new Uint8Array(await crypto.subtle.digest('SHA-256',utf8.encode(verifier))))
-  cookies.push(setCookie(STATE,[state,nonce,verifier].join('.'),'/api/auth/sso',600))
-  return redirect(coreUrl(env,'/authorize?')+new URLSearchParams({response_type:'code',client_id:clientOf(env)!,
-    redirect_uri:url.origin+CALLBACK,scope:SCOPE,state,nonce,code_challenge:challenge,code_challenge_method:'S256'}))
+  const code_challenge=encode(new Uint8Array(await crypto.subtle.digest('SHA-256',utf8.encode(verifier))))
+  cookies.push(setCookie('state',[state,nonce,verifier].join('.'),{}))
+  return redirect(decide('identity.authorize',{env:envFacts(env),origin:url.origin,state,nonce,code_challenge}).location)
 }
 async function callback(request:Request,url:URL,env:SsoConfig,cookies:string[]) {
-  const [state,nonce,verifier]=readCookie(request,STATE).split('.')
-  cookies.push(setCookie(STATE,'','/api/auth/sso',0))
-  if(!verifier||url.searchParams.get('state')!==state) return fail('invalid_state',400)
+  const [state,nonce,verifier]=readCookie(request,names().identity.state_cookie).split('.')
+  cookies.push(setCookie('state','',{clear:true}))
   const code=url.searchParams.get('code')
-  if(url.searchParams.get('error')==='access_denied') return fail('access_denied',403)
-  if(!code) return fail('sign_in_failed',400)
-  const response=await post(env,'/token',{grant_type:'authorization_code',code,code_verifier:verifier,
-    redirect_uri:url.origin+CALLBACK})
-  if(!response.ok) return refusal(response,fail('sign_in_failed',400))
+  const refused=decide<Step>('identity.callback',{state:Boolean(verifier)&&url.searchParams.get('state')===state,
+    error:url.searchParams.get('error'),code:Boolean(code)})
+  if(refused) return send(refused)
+  const response=await post(env,'/token',{grant_type:'authorization_code',code:code!,code_verifier:verifier,
+    redirect_uri:url.origin+names().identity.callback})
+  if(!response.ok) return refusal(response)
   const {id_token}=await response.json() as {id_token:string}
   const {sid,sub,nonce:returned}=await verifyToken(id_token,env)
-  if(returned!==nonce||typeof sid!=='string') return fail('sign_in_failed',400)
-  const claims=await introspect(env,sid)
-  if(!claims||claims.sub!==sub) return fail('access_denied',403)
-  cookies.push(await sessionCookie(env,claims))
+  const mismatch=decide<Step>('identity.landed',{nonce:returned===nonce,sid:typeof sid==='string'})
+  if(mismatch) return send(mismatch)
+  const claims=await introspect(env,sid as string)
+  const denied=decide<Step>('identity.admitted',{known:claims!==null,same:claims?.sub===sub})
+  if(denied) return send(denied)
+  cookies.push(await sessionCookie(env,claims!))
   return redirect('/')
 }
 
+const kindOf=(value:unknown)=>value===undefined?'missing':typeof value!=='string'?'other':value?'text':'blank'
 // Password sign-in for clients released before single sign-on. Core checks the password.
 async function login(request:Request,url:URL,env:SsoConfig,cookies:string[]) {
   const raw=await request.text()
-  if(raw.length>65536) return json({},413)
-  let body:Record<string,string>
-  try{body={...JSON.parse(raw)}}catch{return fail('invalid_request',400)}
-  const mode=turnstileMode(env)
-  if(mode==='broken') return fail('turnstile_failed',503)
-  if(mode==='on') {
-    const blocked=await verifyTurnstile(request,env,body['cf-turnstile-response'],url.hostname)
-    if(blocked) return blocked
+  let body:Record<string,string>={}
+  let parsed=true
+  try{body={...JSON.parse(raw)}}catch{parsed=false}
+  const token:unknown=body['cf-turnstile-response']
+  const step=decide<Reply|{do:string}>('identity.login',{length:raw.length,parsed,token:typeof token==='string'?token.length:0,
+    env:{TURNSTILE_SITE_KEY:env.TURNSTILE_SITE_KEY,TURNSTILE_REQUIRED:env.TURNSTILE_REQUIRED,
+      turnstile_secret:Boolean(env.TURNSTILE_SECRET_KEY?.trim())}})
+  if(isReply(step)) return send(step)
+  if(step.do==='challenge') {
+    const blocked=await verifyTurnstile(request,env,token as string,url.hostname)
+    if(blocked) return send(blocked)
   }
   const {password,surface,mfa_code}=body
   const username=body.username||body.email
-  if(!username||!password||[username,password,surface,mfa_code].some(x=>x!==undefined&&typeof x!=='string'))
-    return fail('invalid_request',400)
-  const response=await post(env,'/token',{grant_type:'password',scope:SCOPE,username,password,
+  const invalid=decide<Step>('identity.fields',{fields:{username:kindOf(username),password:kindOf(password),
+    surface:kindOf(surface),mfa_code:kindOf(mfa_code)}})
+  if(invalid) return send(invalid)
+  const response=await post(env,'/token',{grant_type:'password',scope:names().identity.scope,username,password,
     ...(surface&&{surface}),...(mfa_code&&{mfa_code})})
-  if(!response.ok) return refusal(response,fail('invalid_credentials',401))
+  if(!response.ok) return refusal(response,true)
   const {sid,access_token}=await response.json() as {sid:string,access_token:string}
   const claims=await introspect(env,sid)
   if(!claims) {
     await post(env,'/revoke',{token:sid}).catch(()=>{})
-    return fail('access_denied',403)
+    return reason('access_denied')
   }
-  // The cookie is always a web session. Other surfaces must use the token, which carries the signed surface.
-  if(!surface||surface==='web') cookies.push(await sessionCookie(env,claims))
-  return json({ok:true,user:account(claims),token:access_token})
+  const {cookie,body:reply}=decide<{cookie:boolean,body:object}>('identity.signedin',{surface,claims:personFacts(claims)})
+  if(cookie) cookies.push(await sessionCookie(env,claims))
+  return json({...reply,token:access_token})
 }
 async function logout(request:Request,url:URL,env:SsoConfig,cookies:string[]) {
   const authorization=request.headers.get('authorization')
@@ -190,20 +188,19 @@ async function logout(request:Request,url:URL,env:SsoConfig,cookies:string[]) {
     // Best effort. The browser also ends its Core session at logout_url.
     await post(env,'/revoke',{token:sid}).catch(()=>{})
   }))
-  cookies.push(setCookie(SESSION,'','/',0))
-  return json({ok:true,logout_url:coreUrl(env,'/logout?post_logout_redirect_uri=')+encodeURIComponent(url.origin+'/')})
+  cookies.push(setCookie('session','',{clear:true}))
+  return send(decide<Reply>('identity.logout',{env:envFacts(env),origin:url.origin}))
 }
 async function backchannelLogout(request:Request,env:SsoConfig) {
   const raw=await request.text()
-  if(raw.length>65536) return json({},413)
+  if(raw.length>names().identity.body_limit) return reason('too_large')
   try {
-    const claims=await verifyToken(new URLSearchParams(raw).get('logout_token')??'',env,'logout+jwt')
-    const event=(claims.events as Claims|undefined)?.[LOGOUT_EVENT]
-    requireValid(event && typeof event==='object' && typeof claims.sid==='string' && claims.nonce===undefined)
-    revoke(claims.sid)
-    return json({ok:true})
+    const {events,sid,nonce}=await verifyToken(new URLSearchParams(raw).get('logout_token')??'',env,'logout+jwt')
+    const reply=decide<Reply>('identity.backchannel',{sid:typeof sid==='string',claims:{events,nonce:nonce===undefined?undefined:true}})
+    if(reply.status===200) revoke(sid as string)
+    return send(reply)
   } catch {
-    return fail('invalid_request',400)
+    return reason('invalid_request')
   }
 }
 
@@ -212,38 +209,37 @@ const themeField=(value:unknown)=>typeof value==='string'?JSON.stringify(value):
  * An older, refusing or unreachable Core returns synced false, so the browser keeps its own copy. */
 export async function profileTheme(route:'theme-read'|'theme-write',request:Request,env:SsoConfig,legacy:()=>Promise<unknown>) {
   let sid:unknown
-  if(ssoEnabled(env)) {
-    const authorization=request.headers.get('authorization')??''
+  const {browser,base}=settings(env)
+  if(browser) {
     try {
-      const claims=/^Bearer\b/i.test(authorization)?
-        await bearerClaims(authorization,env).then(found=>{project(found);return found}).catch(()=>null):
-        await browserClaims(request,env)
-      if(!claims) return json({},401)
+      const claims=await callerClaims(request,env)
+      if(!claims) return reason('signed_out')
       sid=claims.sid
     } catch {
-      return fail('identity_unavailable',503)
+      return reason('identity_unavailable')
     }
-  } else if(!await legacy()) return json({},401)
+  } else if(!await legacy()) return reason('signed_out')
+  const write=route==='theme-write'
   let theme='null'
-  if(route==='theme-write') {
+  if(write) {
     const raw=await request.text()
-    if(raw.length>65536) return json({},413)
+    if(raw.length>names().identity.body_limit) return reason('too_large')
     let field:unknown
-    try{field=JSON.parse(raw)?.theme_preference}catch{return fail('invalid_request',400)}
+    try{field=JSON.parse(raw)?.theme_preference}catch{return reason('invalid_request')}
     theme=invokeProfile('preference',themeField(field))
-    if(theme==='null') return fail('invalid_request',400)
+    if(theme==='null') return reason('invalid_request')
   }
   let saved='null'
   if(typeof sid==='string') try {
-    const response=await coreFetch(env,new Request(coreUrl(env,'/api/profile/theme'),{method:request.method,redirect:'error',
-      headers:{authorization:'Bearer '+sid,...(route==='theme-write'&&{'content-type':'application/json'})},
-      body:route==='theme-write'?JSON.stringify({theme_preference:JSON.parse(theme)}):undefined,signal:AbortSignal.timeout(10000)}))
+    const response=await coreFetch(env,new Request(base+'/api/profile/theme',{method:request.method,redirect:'error',
+      headers:{authorization:'Bearer '+sid,...(write&&{'content-type':'application/json'})},
+      body:write?JSON.stringify({theme_preference:JSON.parse(theme)}):undefined,
+      signal:AbortSignal.timeout(names().identity.timeout_ms)}))
     if(response.ok) saved=themeField((await response.json() as Claims|null)?.theme_preference)
   } catch {}
   return json(JSON.parse(invokeProfile('result',theme,saved)))
 }
 
-type Session={identity:Claims}
 type AuthRoute='session'|'backchannel'|'start'|'callback'|'login'|'logout'
 /** The public /api/auth routes. legacy resolves a session when browser sign-in through Core is off. */
 export async function handleAuth(route:AuthRoute,request:Request,url:URL,env:SsoConfig,cookies:string[],
@@ -252,21 +248,15 @@ export async function handleAuth(route:AuthRoute,request:Request,url:URL,env:Sso
   try {
     if(route==='backchannel') return await backchannelLogout(request,env)
     if(route==='session') {
-      const authorization=request.headers.get('authorization')??''
-      let claims:Claims|null
-      if(!enabled) {
-        const session=await legacy() as Session|null
-        claims=session&&{...session.identity,sub:session.identity.user_id}
-      } else if(/^Bearer\b/i.test(authorization)) {
-        claims=await bearerClaims(authorization,env).then(found=>{project(found);return found}).catch(()=>null)
-      } else claims=await browserClaims(request,env)
-      return json({authenticated:Boolean(claims),sso_enabled:enabled,sso_login_url:LOGIN,user:claims&&account(claims)})
+      const session=enabled?null:await legacy()
+      const claims=enabled?await callerClaims(request,env):session&&{...session.identity,sub:session.identity.user_id}
+      return send(decide<Reply>('identity.session',{enabled,claims:claims&&personFacts(claims)}))
     }
-    if(!enabled) return await browserAuthFailure(request,fail('sso_not_configured',503))
+    if(!enabled) return await browserAuthFailure(request,reason('sso_not_configured'))
     if(route==='start') return await browserAuthFailure(request,await start(url,env,cookies))
     if(route==='callback') return await browserAuthFailure(request,await callback(request,url,env,cookies))
     return await (route==='login'?login(request,url,env,cookies):logout(request,url,env,cookies))
   } catch {
-    return await browserAuthFailure(request,fail('identity_unavailable',503))
+    return await browserAuthFailure(request,reason('identity_unavailable'))
   }
 }

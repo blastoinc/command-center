@@ -1,0 +1,176 @@
+import { Facts, among, copyPair, defined, done, fact, fail, flag, isNumber, isObject, isSpace, isTrue, object, pair, present, quote, raw, reply, text, textPair, truthy, whole } from "./facts.blasto";
+import { holds, inScope, isId } from "./access.blasto";
+import { knownSurface } from "./plane.blasto";
+import { modelId } from "./gateway.blasto";
+
+export function localName(host: string): boolean {
+    if (host === "localhost" || host === "127.0.0.1" || host === "[::1]") return true;
+    if (!host.endsWith(".localhost")) return false;
+    let labels: string[] = host.stripSuffix(".localhost").split(".");
+    const letters = "abcdefghijklmnopqrstuvwxyz0123456789-";
+    for (const label of labels) {
+        if (label === "") return false;
+        for (let i = 0; i < label.length; i++) {
+            if (!letters.includes(label.charAt(i))) return false;
+        }
+    }
+    return true;
+}
+export function isLocal(f: Facts, url: string): boolean {
+    return text(f, "/local") === "true" && among("http: https:", text(f, url + "/protocol")) && localName(text(f, url + "/hostname"));
+}
+export function localAnswer(f: Facts): string {
+    const local = isLocal(f, "/url");
+    return done(object([pair("local", flag(local)), pair("secure", flag(!(local && text(f, "/url/protocol") === "http:")))]));
+}
+// Describe a request to the router. Only local installations accept other local origins.
+export function openRequest(f: Facts): string {
+    const cors = isObject(f, "/origin") && isLocal(f, "/url") && isLocal(f, "/origin");
+    const method = text(f, "/method");
+    const same = cors || !defined(f, "/source") || fact(f, "/source") === fact(f, "/url/origin");
+    const mode = method === "GET" ? (isTrue(f, "/credentials") ? "GET" : "GET-public") :
+        (method === "POST" ? "POST" : "write") + (text(f, "/type").startsWith("application/json") ? "-json" : "-other") + (same ? "-same" : "-cross");
+    return done(object([textPair("mode", mode), pair("preflight", flag(cors && method === "OPTIONS")),
+        cors ? pair("headers", object([copyPair(f, "Access-Control-Allow-Origin", "/source"),
+            textPair("Access-Control-Allow-Credentials", "true"),
+            textPair("Access-Control-Allow-Headers", "Authorization,Content-Type,Accept-Language"),
+            textPair("Access-Control-Allow-Methods", "GET,POST,PUT,PATCH,DELETE")])) : ""]));
+}
+// Answer the routes that need no session, and refuse unknown router results.
+export function routeStep(f: Facts): string {
+    const route = text(f, "/route");
+    if (route === "missing") return reply(404, "{}");
+    if (route === "forbidden") return reply(403, "{}");
+    if (route === "public-health") return health();
+    if (among("session backchannel start callback login logout", route)) return done('"auth"');
+    if (among("theme-read theme-write", route)) return done('"theme"');
+    return among("health intake trust confirm tenant", route) ? done('"session"') : fail(400);
+}
+export function health(): string { return reply(200, '{"ok":true,"model_id":' + quote(modelId()) + "}"); }
+
+// A session must carry its signed surface, and both names for it must agree.
+export function surfaceRefusal(f: Facts): string {
+    if (!present(f, "/surface")) return reply(403, '{"error":"surface_required"}');
+    return knownSurface(f, "/surface") && (!defined(f, "/cc_surface") || fact(f, "/cc_surface") === fact(f, "/surface")) ?
+        "" : reply(401, "{}");
+}
+export function sessionStep(f: Facts): string {
+    if (!isTrue(f, "/known")) return reply(401, "{}");
+    const refused = surfaceRefusal(f);
+    if (refused !== "") return refused;
+    if (text(f, "/route") === "health") return health();
+    return isId(f, "/tenant") && fact(f, "/tenant") === fact(f, "/manifest_tenant") ? done("null") : reply(403, "{}");
+}
+export function surfaceStep(f: Facts): string {
+    const refused = surfaceRefusal(f);
+    return refused === "" ? done("null") : refused;
+}
+// Check the size, then name the headers that may travel to the tenant. Intake sends
+// one credential. A deployment without Core sends none.
+export function forwardPlan(f: Facts): string {
+    const route = text(f, "/route");
+    const intake = route === "intake";
+    if (whole(f, "/length", 0) > (intake ? 1048576 : 65536)) return reply(413, "{}");
+    let headers = "[]";
+    if (isTrue(f, "/core")) {
+        if (intake && among("authorization cookie", text(f, "/credential"))) {
+            headers = "[" + raw(f, "/credential") + ',"origin","accept-language"]';
+        } else if (!intake && (route === "trust" || route === "confirm")) {
+            headers = '["authorization","cookie","origin","accept-language"]';
+        }
+    }
+    return done(object([pair("headers", headers), pair("session_only", flag(intake)),
+        textPair("locale", text(f, "/language").startsWith("es") ? "es" : "en")]));
+}
+export function coreHeaders(f: Facts): string {
+    if (!truthy(f, "/surface")) return done("[]");
+    return done('["' + (isTrue(f, "/authorization") ? "authorization" : "cookie") + '","origin","accept-language"]');
+}
+export function failureReply(f: Facts): string {
+    const kind = text(f, "/kind");
+    if (kind === "storage") return reply(503, '{"error":"storage_unavailable"}');
+    const sent = whole(f, "/status", 400);
+    const status = kind === "model" ? 503 : sent >= 200 && sent <= 599 ? sent : 400;
+    return reply(u32(status), '{"error":"' + (status === 503 ? "model_unavailable" : "request_failed") + '"}');
+}
+// A configured service must be plain HTTPS. A token never travels anywhere else.
+export function serviceUrl(f: Facts): string {
+    if (text(f, "/url/protocol") !== "https:" || !isTrue(f, "/url/plain")) return fail(400);
+    return done(quote(text(f, "/url/origin") + text(f, "/url/pathname").stripSuffix("/") + (text(f, "/name") === "ASTRA" ? "/turn" : "/dispatch")));
+}
+
+export function tenantOpen(f: Facts): string {
+    const newer = !isNumber(f, "/known") || whole(f, "/revision", 0) > whole(f, "/known", 0);
+    return done(object([pair("force", flag(text(f, "/method") !== "GET" || newer)),
+        pair("navigation", flag(among("/entitlements /entitlements/sync", text(f, "/path"))))]));
+}
+// Reads leave the state alone. A newer signed manifest replaces the stored one, and an older one is refused.
+export function tenantState(f: Facts): string {
+    if (fact(f, "/tenant") !== fact(f, "/stored/tenant_id") || fact(f, "/manifest/tenant_id") !== fact(f, "/stored/tenant_id")) return reply(403, "{}");
+    const newer = whole(f, "/manifest/revision", 0) > whole(f, "/stored/revision", 0);
+    if (whole(f, "/manifest/revision", 0) < whole(f, "/stored/revision", 0)) return reply(409, "{}");
+    const writes = text(f, "/method") !== "GET" && !isTrue(f, "/intake") && !text(f, "/path").startsWith("/trust/");
+    return done(object([pair("dirty", flag(newer || writes)), pair("provision", flag(newer))]));
+}
+export function tenantStep(f: Facts): string {
+    const method = text(f, "/method");
+    const path = text(f, "/path");
+    if (method === "GET" && path === "/sync/stream") return done('"stream"');
+    if (method === "POST" && path === "/entitlements/sync") return holds(f, "/p", "rbac:manage") ? done('"entitlements"') : fail(403);
+    if (method === "POST" && path === "/bots/telemetry") {
+        return isTrue(f, "/adapter") && isTrue(f, "/p/account") && inScope(f, "/p", "/r") ? done('"telemetry"') : reply(403, "{}");
+    }
+    return done('"call"');
+}
+export function exportHeaders(f: Facts): string {
+    return done(text(f, "/path") === "/trust/audit/export" ?
+        '{"Content-Type":"text/csv","Content-Disposition":"attachment; filename=\\"audit.csv\\""}' : "null");
+}
+// How long to wait before the next delivery, in milliseconds.
+export function alarmDelay(f: Facts): string {
+    const event = text(f, "/event");
+    return done(event === "suspended" ? "60000" : event === "failed" ? "30000" : "100");
+}
+
+export function storageError(message: string): string { return done(object([textPair("error", message)])); }
+export function workerStorage(f: Facts): string {
+    if (isTrue(f, "/bound")) return done('{"use":"bound"}');
+    const backend = truthy(f, "/backend") ? text(f, "/backend") : "cloudflare";
+    if (backend === "d1") return isTrue(f, "/db") ? done('{"use":"d1"}') : storageError("STORAGE_BACKEND=d1 requires the DB binding");
+    if (backend === "hyperdrive") return storageError('STORAGE_BACKEND=hyperdrive requires main = "worker/hyperdrive.ts"');
+    return among("cloudflare sqlite postgres", backend) ? done('{"use":"local"}') : storageError("Invalid STORAGE_BACKEND");
+}
+export function nativeStorage(f: Facts): string {
+    const backend = truthy(f, "/backend") ? text(f, "/backend") : "sqlite";
+    if (among("d1 hyperdrive", backend)) {
+        return storageError("STORAGE_BACKEND=" + backend + " requires Cloudflare Workers. Use mysql with DATABASE_URL on Node.");
+    }
+    if (!among("sqlite postgres mysql", backend)) return storageError("Invalid STORAGE_BACKEND");
+    return backend !== "sqlite" && !isTrue(f, "/url") ? storageError("Missing DATABASE_URL") : done(object([textPair("use", backend)]));
+}
+
+export function mailAddress(value: string): boolean {
+    let sides = 1;
+    let filled = 0;
+    for (let i = 0; i < value.length; i++) {
+        const letter = value.charAt(i);
+        if (letter === "<" || letter === ">" || isSpace(letter)) return false;
+        if (letter === "@") {
+            if (filled === 0) return false;
+            sides++;
+            filled = 0;
+        } else {
+            filled++;
+        }
+    }
+    return sides === 2 && filled > 0;
+}
+// A plain-text message. Addresses and subjects cannot add header lines.
+export function mailMessage(f: Facts): string {
+    const subject = text(f, "/subject");
+    if (!mailAddress(text(f, "/from")) || !mailAddress(text(f, "/to")) || subject.includes("\r") || subject.includes("\n")) return fail(400);
+    const lines = text(f, "/text").replaceAll("\r\n", "\n").replaceAll("\r", "\n").replaceAll("\n", "\r\n");
+    return done(quote(["From: " + text(f, "/from"), "To: " + text(f, "/to"),
+        "Subject: =?UTF-8?B?" + Bytes.toBase64(Bytes.fromString(subject)) + "?=", "MIME-Version: 1.0",
+        "Content-Type: text/plain; charset=utf-8", "Content-Transfer-Encoding: 8bit", "", lines].join("\r\n")));
+}

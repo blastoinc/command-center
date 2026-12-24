@@ -1,90 +1,37 @@
 import program, { profile } from "#blasto-program";
+import bridge from "../../shared/blasto.js";
+
+// The shared control plane uses the same bundled module as the Worker.
+bridge.bind(program);
 
 export function invoke(op: string, input = "") {
-  return run(program, op, input);
+  return bridge.line(program, op, input);
 }
 
 export function invokeProfile(op: "route" | "preference" | "result", first: string, second = "") {
-  return run(profile, op, first, second);
+  return bridge.line(profile, op, first, second);
 }
 
-// Implement the WASI Preview 1 imports used by generated programs. Give each
-// invocation fresh memory, argv and stdout. Never compile code from a request.
-function run(program: WebAssembly.Module, ...values: string[]) {
-  if (values.some(value => value.includes("\0"))) throw new Error("Invalid WASI argument");
-  const maxBytes = 65536;
-  const encoder = new TextEncoder();
-  const args = ["blasto", ...values].map((s) => encoder.encode(s + "\0"));
-  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-  let output = "";
-  let remaining = maxBytes + 1; // Include the final newline from println!
-  const exit = new Error("normal exit");
-  const memory = () =>
-    new DataView((instance.exports.memory as WebAssembly.Memory).buffer);
-  const instance = new WebAssembly.Instance(program, {
-    wasi_snapshot_preview1: {
-      args_sizes_get(count: number, size: number) {
-        memory().setUint32(count, args.length, true);
-        memory().setUint32(
-          size,
-          args.reduce((n, s) => n + s.length, 0),
-          true,
-        );
-        return 0;
-      },
-      args_get(argv: number, offset: number) {
-        const view = memory();
-        for (const arg of args) {
-          view.setUint32(argv, offset, true);
-          new Uint8Array(view.buffer, offset, arg.length).set(arg);
-          argv += 4;
-          offset += arg.length;
-        }
-        return 0;
-      },
-      environ_sizes_get(count: number, size: number) {
-        memory().setUint32(count, 0, true);
-        memory().setUint32(size, 0, true);
-        return 0;
-      },
-      environ_get() {
-        return 0;
-      },
-      clock_time_get(clock: number, _precision: bigint, ptr: number) {
-        const ms = clock === 1 ? performance.now() : Date.now();
-        memory().setBigUint64(ptr, BigInt(Math.floor(ms)) * 1000000n, true);
-        return 0;
-      },
-      fd_write(fd: number, vectors: number, count: number, written: number) {
-        if (fd !== 1) return 8; // EBADF
-        const view = memory();
-        let total = 0;
-        for (let i = 0; i < count; i++) {
-          const ptr = view.getUint32(vectors + 8 * i, true);
-          const size = view.getUint32(vectors + 8 * i + 4, true);
-          if (size > remaining)
-            throw new RangeError(`Blasto output exceeds ${maxBytes} bytes`);
-          remaining -= size;
-          output += decoder.decode(new Uint8Array(view.buffer, ptr, size), {
-            stream: true,
-          });
-          total += size;
-        }
-        view.setUint32(written, total, true);
-        return 0;
-      },
-      proc_exit(code: number) {
-        if (code === 0) throw exit;
-        throw new Error("WASI command failed");
-      },
-    },
-  });
-  try {
-    (instance.exports._start as () => void)();
-  } catch (error) {
-    if (error !== exit) throw error;
-  }
-  output += decoder.decode();
-  if (!output.endsWith("\n")) throw new Error("Missing output");
-  return output.slice(0, -1);
+/** One decision by the Blasto program. Throws an error with the status that it returns, or
+ * with status 503 if the program stops or its answer does not have the shape in shared/answers.js. */
+export function decide<T = any>(op: string, facts: unknown): T {
+  return bridge.decide(op, facts) as T;
 }
+
+/** A startup or adapter setting. Throws the message that the program returns. */
+export function configure<T = any>(op: string, facts: unknown): T {
+  const answer = decide(op, facts);
+  if (answer.error) throw new Error(answer.error);
+  return answer as T;
+}
+
+export type Reply = { status: number; body: unknown };
+/** A step either names what to do next or is the finished reply. */
+export const isReply = (step: unknown): step is Reply =>
+  step !== null && typeof step === "object" && "status" in step && "body" in step;
+
+export const json = (data: unknown, status = 200) =>
+  Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
+export const send = ({ status, body }: Reply) => json(body, status);
+/** Names and limits that the program defines. */
+export const names = () => bridge.catalog();

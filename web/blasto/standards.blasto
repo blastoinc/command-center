@@ -1,0 +1,173 @@
+import { Facts, among, brief, copyPair, count, defined, fact, isList, isNumber, isObject, isText, isTrue, item, listHas, number, object, pair, present, quote, raw, text, textPair, truthy, units, within } from "./facts.blasto";
+import { areIds, isId } from "./access.blasto";
+import { askPatterns, joined, judge, ruleOk } from "./rules.blasto";
+
+export function standardActionNames(): string {
+    return "create edit publish rollback toggle evaluate exceptions remediate archive";
+}
+export function standardGrant(action: string): string {
+    if (action === "create" || action === "edit") return "standards:author";
+    if (action === "publish" || action === "toggle" || action === "archive") return "standards:publish";
+    if (action === "evaluate" || action === "remediate") return "standards:remediate";
+    if (action === "rollback") return "standards:rollback";
+    return action === "exceptions" ? "standards:exception" : "";
+}
+
+export function createOk(f: Facts, input: string): boolean {
+    const kind = text(f, input + "/scope/type");
+    const ids = input + "/scope/ids";
+    return among("vibe pulse", text(f, input + "/product")) &&
+        among("global store team region environment tenant_group", kind) && areIds(f, ids) &&
+        (kind === "global") === (count(f, ids) === 0);
+}
+export function newStandard(f: Facts, input: string, id: string): string {
+    return object([copyPair(f, "tenant_id", "/p/tenant_id"), copyPair(f, "standard_id", id),
+        copyPair(f, "product", input + "/product"),
+        pair("scope", object([copyPair(f, "type", input + "/scope/type"), copyPair(f, "ids", input + "/scope/ids")])),
+        copyPair(f, "owner", "/p/user_id"), pair("history", "[]"), pair("enabled", "true"), pair("drift", "[]"),
+        pair("exceptions", "[]")]);
+}
+
+export function sourceOf(f: Facts, r: string, input: string, name: string): string {
+    if (defined(f, input + "/" + name)) return input + "/" + name;
+    return (present(f, r + "/draft") ? r + "/draft/" : r + "/live/") + name;
+}
+export function draftValue(f: Facts, r: string, input: string, name: string): string {
+    const value = raw(f, sourceOf(f, r, input, name));
+    return value === "" && name === "description" ? '""' : value;
+}
+export function draftLabel(name: string, spanish: boolean): string {
+    if (name === "name") return spanish ? "nombre" : "name";
+    if (name === "description") return spanish ? "descripción" : "description";
+    if (name === "rules_payload") return spanish ? "condiciones" : "conditions";
+    if (name === "severity") return spanish ? "gravedad" : "severity";
+    return spanish ? "aplicación" : "enforcement mode";
+}
+export function versionLabel(f: Facts, r: string): string {
+    return "v" + (text(f, r + "/states").length + 1).toString();
+}
+// The new draft of a standard, or an empty string if the change is not valid.
+export function draftVersion(f: Facts, r: string, input: string, spanish: boolean): string {
+    const rules = sourceOf(f, r, input, "rules_payload");
+    const about = sourceOf(f, r, input, "description");
+    if (!brief(f, sourceOf(f, r, input, "name")) || (defined(f, about) && !isText(f, about)) || !within(text(f, about), 2000) ||
+        !among("info warn error critical", text(f, sourceOf(f, r, input, "severity"))) ||
+        !among("advisory warn enforce", text(f, sourceOf(f, r, input, "enforcement_mode"))) ||
+        units(raw(f, rules)) > 8192 || !ruleOk(f, rules, 0)) return "";
+    const live = present(f, r + "/live");
+    const drafted = present(f, r + "/draft");
+    let values = "";
+    let changes = "";
+    let differs = !drafted;
+    for (const name of ["name", "description", "rules_payload", "severity", "enforcement_mode"]) {
+        const value = draftValue(f, r, input, name);
+        const before = live ? raw(f, r + "/live/" + name) : "";
+        values = joined(values, pair(name, value));
+        if (before !== value) {
+            changes += (changes === "" ? "" : ", ") + draftLabel(name, spanish) + " " + (live ? before + " → " : "") + value;
+        }
+        if (drafted && raw(f, r + "/draft/" + name) !== value) differs = true;
+    }
+    if (changes === "" || !differs) return "";
+    return "{" + values + "," + textPair("state", "draft") + "," + textPair("version", versionLabel(f, r)) + "," +
+        textPair("change_summary", (spanish ? "Cambios en " : "Changes to ") + changes) + "}";
+}
+// An edit cannot move a standard to another product or scope.
+export function sameTarget(f: Facts, r: string, input: string): boolean {
+    return (!truthy(f, input + "/product") || fact(f, input + "/product") === fact(f, r + "/product")) &&
+        (!truthy(f, input + "/scope") || raw(f, input + "/scope") === raw(f, r + "/scope"));
+}
+
+// The version before the live one, counted over published versions only. -1 means none.
+export function restoreIndex(f: Facts, r: string): i64 {
+    let left = text(f, r + "/states");
+    let seen = 0;
+    while (left !== "") {
+        if (left.endsWith("p")) {
+            seen++;
+            if (seen === 2) return left.chars() - 1;
+        }
+        left = left.slice(0, -1);
+    }
+    return -1;
+}
+export function publishChange(f: Facts, r: string, rollback: boolean): string {
+    const index = restoreIndex(f, r);
+    const summary = rollback ? quote(text(f, r + "/live/version") + " → v" + (index + 1).toString()) :
+        raw(f, r + "/draft/change_summary");
+    return object([
+        pair("release", object([pair("from", rollback ? index.toString() : quote("draft")),
+            pair("set", object([textPair("state", "published"), textPair("version", versionLabel(f, r)),
+                copyPair(f, "published_by", "/p/user_id"), copyPair(f, "published_at", "/at"), pair("change_summary", summary)]))])),
+        pair("set", '{"exceptions":[],"drift":[]}'), pair("unset", '["draft"]'),
+    ]);
+}
+
+export function targetOk(f: Facts, r: string, id: string): boolean {
+    return present(f, r + "/live") && isTrue(f, r + "/enabled") && isId(f, id) &&
+        (text(f, r + "/scope/type") === "global" || listHas(f, r + "/scope/ids", text(f, id)));
+}
+export function isStale(now: float, observed: float): boolean { return now - observed > 300000.0; }
+
+// Record one observation. It answers with patterns to run, a change or an empty string.
+export function observeChange(f: Facts, r: string, input: string): string {
+    const target = input + "/target_id";
+    if (!targetOk(f, r, target)) return "";
+    const now = number(f, "/now");
+    const observed = number(f, "/observed");
+    const reachable = !defined(f, input + "/reachable") || truthy(f, input + "/reachable");
+    let status = "stale";
+    let fields = "";
+    let clean = false;
+    if (reachable) {
+        const rules = r + "/live/rules_payload";
+        if (!isNumber(f, "/observed") || observed > now || (!isObject(f, input + "/data") && !isList(f, input + "/data")) ||
+            !ruleOk(f, rules, 0)) return "";
+        const ask = askPatterns(f, rules, input + "/data");
+        if (ask !== "") return ask;
+        const result = judge(f, rules, input + "/data");
+        fields = result.ok ? "" : result.fields;
+        clean = result.ok && !isStale(now, observed);
+        status = result.ok ? "compliant" : text(f, r + "/live/enforcement_mode") === "enforce" ? "hard_drift" : "soft_drift";
+    }
+    // Only fresh compliance for the queued target clears a remediation.
+    const queued = r + "/remediation";
+    const cleared = clean && text(f, queued + "/status") === "queued" && fact(f, queued + "/target_id") === fact(f, target) &&
+        observed >= number(f, queued + "/queued_at");
+    return object([
+        pair("replace", object([pair("drift", object([textPair("by", "target_id"), pair("value", object([
+            copyPair(f, "target_id", target), textPair("status", status), pair("fields", "[" + fields + "]"),
+            copyPair(f, "observed_at", input + "/observed_at"), copyPair(f, "version", r + "/live/version")]))]))])),
+        cleared ? pair("unset", '["remediation"]') : "",
+    ]);
+}
+export function exceptionChange(f: Facts, r: string, input: string): string {
+    if (!targetOk(f, r, input + "/target_id") || !brief(f, input + "/reason") || !isNumber(f, "/expires") ||
+        number(f, "/expires") <= number(f, "/now")) return "";
+    return object([pair("push", object([pair("exceptions", object([copyPair(f, "target_id", input + "/target_id"),
+        copyPair(f, "reason", input + "/reason"), copyPair(f, "expires_at", input + "/expires_at"),
+        copyPair(f, "actor", "/p/user_id")]))]))]);
+}
+
+// How a stored drift entry reads now: stale, exempt or as recorded.
+export function driftNow(f: Facts, r: string, entry: string): string {
+    if (isNumber(f, entry + "/at") && isStale(number(f, "/now"), number(f, entry + "/at"))) return "stale";
+    const status = text(f, entry + "/status");
+    if (status === "stale") return status;
+    for (let i = 0; i < count(f, r + "/exceptions"); i++) {
+        const pass = item(r + "/exceptions", i);
+        if (fact(f, pass + "/target_id") === fact(f, entry + "/target_id") && isNumber(f, pass + "/until") &&
+            number(f, pass + "/until") > number(f, "/now")) return "exempt";
+    }
+    return status;
+}
+export function driftPatch(shown: string): string {
+    if (shown === "exempt") return '{"exempt":true,"status":"compliant"}';
+    return shown === "stale" ? '{"status":"stale"}' : "0";
+}
+export function driftIssue(f: Facts, r: string, entry: string): string {
+    return object([textPair("id", "rule-" + text(f, r + "/standard_id") + "." + text(f, entry + "/target_id")),
+        copyPair(f, "standard_id", r + "/standard_id"), copyPair(f, "target_id", entry + "/target_id"),
+        textPair("reason", "hard_drift"), copyPair(f, "title", r + "/live/name"),
+        copyPair(f, "severity", r + "/live/severity"), pair("rank", "3")]);
+}

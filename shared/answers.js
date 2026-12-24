@@ -1,0 +1,186 @@
+'use strict';
+// What a well-formed answer to each decision looks like. The bridge refuses anything else, so a
+// broken or mismatched program can never read as permission. These are shapes only, never rules.
+const isObject=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
+const object=isObject;
+const any=()=>true;
+const yes=x=>x===true;
+const none=x=>x===null;
+const flag=x=>typeof x==='boolean';
+const text=x=>typeof x==='string';
+const filled=x=>text(x)&&x!=='';
+const amount=x=>Number.isFinite(x);
+const count=x=>Number.isSafeInteger(x)&&x>=0;
+const word=(...words)=>x=>words.includes(x);
+const either=(...checks)=>x=>checks.some(check=>check(x));
+const list=check=>x=>Array.isArray(x)&&x.every(check);
+const record=check=>x=>isObject(x)&&Object.values(x).every(check);
+const shape=(required,optional={})=>x=>isObject(x)&&
+  Object.entries(required).every(([key,check])=>Object.hasOwn(x,key)&&check(x[key]))&&
+  Object.entries(optional).every(([key,check])=>!Object.hasOwn(x,key)||check(x[key]));
+/** An answer whose "do" picks the shape of the rest. */
+const step=steps=>x=>isObject(x)&&text(x.do)&&Object.hasOwn(steps,x.do)&&steps[x.do](x);
+const texts=list(text),counts=list(count),never=()=>false;
+
+const reply=shape({status:x=>Number.isInteger(x)&&x>=200&&x<=599,body:object});
+const refusal=x=>reply(x)&&x.status>=400;
+const passed=either(none,refusal);
+/** Settings answer with their values, or with the message of a startup error. */
+const setting=(required={})=>either(x=>shape(required)(x)&&!Object.hasOwn(x,'error'),shape({error:filled}));
+
+const principal=shape({tenant_id:filled,user_id:filled,role:filled,store_ids:texts,team_ids:texts,permissions:texts,account:flag},
+  {product_scopes:texts});
+const names=shape({products:texts,standards:texts,bots:texts});
+const patterns=record(shape({pattern:filled,text:either(none,text)}));
+const command=shape({kind:filled},{id:text});
+const pin=shape({id:filled,kind:filled,parked:flag,rank:count});
+const change=shape({},{draft:object,release:shape({from:either(count,word('draft')),set:object}),set:object,unset:texts,
+  replace:record(shape({by:filled,value:object})),push:record(object)});
+const saved={revision:filled,undo:flag,entry:shape({id:filled,actor:filled,tenant_id:filled,tier:count,action:filled})};
+const saving={outbox:shape({id:filled,kind:filled,action:filled}),unpin:shape({kind:filled}),create:object};
+const usage=record(any);
+const failed=shape({key:word('capacity','allowance','outage'),retry:flag},{usage});
+
+const answers={
+  catalog:shape({access:shape({permissions:texts,roles:record(texts)}),bots:shape({categories:texts,actions:record(filled)}),
+    rules:record(texts),trust:shape({base:filled,flags:texts,routes:record(texts)}),surfaces:texts,model:filled,
+    identity:shape({native_clients:list(filled),session_cookie:filled,state_cookie:filled,callback:filled,scope:filled,app:filled,
+      turnstile:filled,body_limit:count,check_ms:count,ended_ms:count,timeout_ms:count})}),
+
+  'access.principal':principal,
+  'access.core':x=>list(filled)(x)&&x.length>0,
+  'access.can':flag,
+  'access.context':filled,
+  'access.admin':flag,
+  'access.switcher':shape({current_app:filled,revision:count,
+    entitled_apps:list(shape({id:filled,name:filled,web_url:filled,uri_scheme:either(none,filled)}))}),
+  'access.rule':step({match:shape({patterns}),verdict:shape({ok:flag,fields:list(object)})}),
+
+  'plane.manifest':yes,
+  'plane.open':principal,
+  'plane.session':shape({key:filled,modules:shape({included:yes,products:texts,standards:texts,bots:flag,chief:flag}),
+    tools:shape({},{bot:texts,standard:texts})}),
+  'plane.provision':shape({activation:names},{advance:shape({from:filled,to:filled})}),
+  'plane.ingest':shape({tenant_id:filled,bot_id:filled,revision:filled}),
+  'plane.visible':counts,
+  'plane.notifies':flag,
+  'plane.board':shape({rows:list(either(x=>x===0,shape({issues:list(shape({id:filled,rank:count}))},{enabled:flag,drift:list(any)}))),
+    totals:record(counts)}),
+  'plane.pins':counts,
+  'plane.attention':x=>list(counts)(x)&&x.length===3,
+  'plane.home':shape({activated:texts,warnings:counts,summary:record(object),history:count,presets:list(object)},{schema:object}),
+  'plane.route':step({trust:any,home:any,me:any,capabilities:any,entitlements:any,bots:any,standards:any,attention:any,audit:any,
+    turn:any,confirm:any,undo:any,unpin:any,desk:any,dismiss:any,resolve:shape({id:text}),execute:command}),
+  'plane.resolve':step({parked:any,execute:shape({kind:filled,id:filled,action:filled})}),
+  'plane.unpin':yes,
+  'plane.desk':pin,
+  'plane.consume':shape({remediate:flag}),
+  'plane.command':step({match:shape({patterns}),pin:shape({say:filled,pin}),
+    confirm:shape({pending:shape({confirmation:shape({id:filled,scope:object,impact:object,tier:count,spoken:flag}),
+      command:shape({kind:filled,action:filled}),expires:amount,surface:filled})},{restore:count}),
+    save:shape({...saved,change},saving)}),
+  'plane.undo':step({save:shape({...saved,restore:word('history','all')},saving)}),
+  'plane.remediation':shape({action:filled,surface:filled,risk_tier:filled,payload:object,usage:object}),
+  'plane.turn':step({say:shape({say:filled}),
+    ask:shape({limits:shape({attention:count,bots:count,standards:count,drift:count,outcomes:count,history:count})})}),
+  'plane.briefs':list(object),
+  'plane.context':shape({prefix:object,context:object}),
+  'plane.reply':step({answer:any,text:any,desk:any,say:shape({say:filled}),execute:shape({review:flag})}),
+
+  'gateway.pin':yes,
+  'gateway.plan':shape({lane:word(1,2,3),spread:count,max_output_tokens:count,waits:counts,jitter:count,window:count,from_start:flag}),
+  'gateway.lane':word(1,2,3),
+  'gateway.admits':flag,
+  'gateway.ledger':either(none,shape({month:filled,turns:count,warnings:counts,rpm:amount,tpm:amount,at:amount})),
+  'gateway.attempt':step({fail:failed,retry:shape({usage}),send:shape({usage,remaining:x=>count(x)&&x>0})}),
+  'gateway.settle':step({fail:failed,retry:shape({usage}),answer:shape({text,outcome:filled,tokens:record(count),
+    usage:shape({tpm:amount,turns:count,warnings:counts})})}),
+
+  'trust.discover':either(none,shape({api_version:filled,base:filled})),
+  'trust.open':shape({feature:filled,pattern:filled,path:filled}),
+  'trust.send':shape({path:filled,csv:flag},{preview:flag}),
+  'trust.preview':yes,
+  'trust.csv':flag,
+  'trust.reply':yes,
+  'trust.refuse':never,
+  'trust.pending':never,
+  'trust.gate':word('skip','evaluate','commit'),
+  'trust.decision':word('approval','commit'),
+  'trust.committed':yes,
+
+  'identity.settings':shape({issuer:text,base:text,client:text,core:flag,browser:flag,bearer:flag}),
+  'identity.issuer':yes,
+  'identity.header':yes,
+  'identity.discovery':yes,
+  'identity.key':count,
+  'identity.claims':yes,
+  'identity.project':shape({identity:object,manifest:object,adminOperator:flag,adapter:flag}),
+  'identity.lives':flag,
+  'identity.session':shape({status:word(200),body:shape({authenticated:flag,sso_enabled:flag,user:either(none,object)})}),
+  'identity.outcome':refusal,
+  'identity.refusal':refusal,
+  'identity.browser':either(none,shape({location:filled})),
+  'identity.cookie':shape({name:filled,attributes:x=>text(x)&&x.includes('; HttpOnly')&&x.includes('; SameSite=')}),
+  'identity.authorize':shape({location:filled}),
+  'identity.callback':passed,
+  'identity.landed':passed,
+  'identity.admitted':passed,
+  'identity.challenge':passed,
+  'identity.fields':passed,
+  'identity.login':either(refusal,step({challenge:any,password:any})),
+  'identity.signedin':shape({cookie:flag,body:object}),
+  'identity.logout':reply,
+  'identity.backchannel':reply,
+
+  'license.plan':shape({checkin:filled,renewUrl:filled,tenant:text,offline:flag}),
+  'license.terms':shape({products:list(any)}),
+  'license.state':word('active','grace','suspended_unpaid'),
+  'license.fresh':flag,
+  'license.outage':word('read','previous','deny'),
+  'license.answer':shape({grant:flag},{renewUrl:text}),
+  'license.suspended':shape({status:word(402),body:object}),
+
+  'edge.local':shape({local:flag,secure:flag}),
+  'edge.open':shape({mode:filled,preflight:flag},{headers:record(text)}),
+  'edge.route':either(reply,word('auth','theme','session')),
+  'edge.session':either(none,reply),
+  'edge.surface':passed,
+  'edge.forward':either(refusal,shape({headers:list(filled),session_only:flag,locale:filled})),
+  'edge.core':list(filled),
+  'edge.failure':refusal,
+  'edge.service':filled,
+  'edge.storage':setting({use:word('bound','d1','local')}),
+  'edge.native':setting({use:word('sqlite','postgres','mysql')}),
+  'edge.mail':filled,
+  'tenant.open':shape({force:flag,navigation:flag}),
+  'tenant.state':either(refusal,shape({dirty:flag,provision:flag})),
+  'tenant.step':either(refusal,word('stream','entitlements','telemetry','call')),
+  'tenant.export':either(none,record(text)),
+  'tenant.alarm':x=>count(x)&&x>0,
+
+  'adapter.hyperdrive':setting(),
+  'adapter.database':setting({sslmode:filled,verify:flag}),
+  'adapter.tenant':setting(),
+  'adapter.objects':setting({use:word('s3','local')}),
+  'adapter.bucket':setting(),
+  'adapter.key':setting(),
+  'adapter.smtp':setting({tls:flag,port:count,starttls:flag}),
+  'adapter.identity':setting(),
+  'adapter.open':yes,
+  'adapter.route':step({health:any,missing:any,api:shape({limit:count}),file:shape({path:filled,type:filled})})
+};
+
+const json=value=>{try{return JSON.parse(value);}catch{return undefined;}};
+/** The text commands: the two routers, the intake checks and the theme preference. */
+const routes=word('missing','forbidden','public-health','health','session','start','callback','login','logout','backchannel',
+  'intake','trust','confirm','tenant');
+const lines={
+  'intake-request':x=>x==='forward'||refusal(json(x)),
+  'intake-response':x=>x==='pass'||refusal(json(x)),
+  route:word('tenant','theme-read','theme-write','missing'),
+  preference:x=>['"system"','"light"','"dark"','null'].includes(x),
+  result:x=>shape({theme_preference:either(none,text),synced:flag})(json(x))
+};
+const expects=(op,answer)=>Object.hasOwn(answers,op)&&answers[op](answer);
+const expectsLine=(op,line)=>(Object.hasOwn(lines,op)?lines[op]:routes)(line);
+module.exports={expects,expectsLine,operations:Object.keys(answers)};

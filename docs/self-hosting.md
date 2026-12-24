@@ -44,7 +44,7 @@ Allow and deny lists in Core apply to each person and take precedence over the r
 | `command_center:manage` | Approve bots, manage standards, read the audit history and ask for tier 2 work |
 | `command_center:admin` | Manage access and entitlements (`rbac:manage`) |
 
-No permission includes another. You can also allow a single name from the [role matrix](../shared/rbac.js), such as `audit:read`. To deny one, deny the `command_center:` permission that contains it and allow the others by name. A person with no permission left cannot sign in.
+No permission includes another. You can also allow a single name from the [role matrix](../web/blasto/access.blasto), such as `audit:read`. To deny one, deny the `command_center:` permission that contains it and allow the others by name. A person with no permission left cannot sign in.
 
 An ended session, changed role or changed permission takes effect in the browser within 15 seconds. Core access tokens held by native clients last up to five minutes.
 

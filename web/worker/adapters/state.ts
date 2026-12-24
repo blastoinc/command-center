@@ -3,15 +3,17 @@ import {mkdirSync,readdirSync} from 'node:fs'
 import {join} from 'node:path'
 import type {DatabaseSync,SQLInputValue} from 'node:sqlite'
 import {Tenant,type Env,type StorageContext} from '../index'
+import {configure} from '../blasto-runtime'
 import {tenantKeys} from './database'
 
 function postgres(url:string){
   const connection=new URL(url)
-  if(!['postgresql:','postgres:'].includes(connection.protocol)) throw Error('Invalid DATABASE_URL')
+  const {sslmode}=configure<{sslmode:string}>('adapter.database',{kind:'postgres',protocol:connection.protocol,
+    sslmode:connection.searchParams.get('sslmode')})
   const env={PATH:process.env.PATH,PGDATABASE:decodeURIComponent(connection.pathname.slice(1)),
     PGHOST:connection.hostname.replace(/^\[|\]$/g,''),PGPORT:connection.port||'5432',
     PGUSER:decodeURIComponent(connection.username),PGPASSWORD:decodeURIComponent(connection.password),
-    PGSSLMODE:connection.searchParams.get('sslmode')||'verify-full',PGCONNECT_TIMEOUT:'5'}
+    PGSSLMODE:sslmode,PGCONNECT_TIMEOUT:'5'}
   function query(input:string){
     const result=spawnSync('psql',['-XqAtw','-v','ON_ERROR_STOP=1'],{
       env,input,encoding:'utf8',maxBuffer:256*1024*1024})
@@ -30,11 +32,7 @@ function postgres(url:string){
 }
 export async function nativeState(config:NodeJS.ProcessEnv){
   const {DatabaseSync}=await import('node:sqlite')
-  const backend=config.STORAGE_BACKEND||'sqlite'
-  if(['d1','hyperdrive'].includes(backend))
-    throw Error(`STORAGE_BACKEND=${backend} requires Cloudflare Workers. Use mysql with DATABASE_URL on Node.`)
-  if(!['sqlite','postgres','mysql'].includes(backend)) throw Error('Invalid STORAGE_BACKEND')
-  if(backend!=='sqlite'&&!config.DATABASE_URL) throw Error('Missing DATABASE_URL')
+  const {use:backend}=configure('edge.native',{backend:config.STORAGE_BACKEND,url:Boolean(config.DATABASE_URL)})
   const pg=backend==='postgres'?postgres(config.DATABASE_URL!):null
   const my=backend==='mysql'?(await import('./mysql')).mysql(config.DATABASE_URL!):undefined
   const tenants=my?await tenantKeys(my):[]
@@ -43,9 +41,9 @@ export async function nativeState(config:NodeJS.ProcessEnv){
   const actors=new Map<string,{fetch:(r:Request)=>Promise<Response>,close:()=>Promise<void>}>()
   let env:Env
   function open(id:string,resume=false){
-    if(!/^(?:[a-f0-9]{2})+$/.test(id)) throw Error('Invalid tenant key')
     const existing=actors.get(id)
     if(existing) return existing
+    configure('adapter.tenant',{key:id})
     const db:DatabaseSync=new DatabaseSync(pg||my?':memory:':join(root,id+'.sqlite'))
     db.exec('CREATE TABLE IF NOT EXISTS timer(id INTEGER PRIMARY KEY, at INTEGER)')
     const schemas={

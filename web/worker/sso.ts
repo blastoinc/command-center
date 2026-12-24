@@ -1,6 +1,7 @@
-import navigation from '../../shared/app-switcher.js'
-import access from '../../shared/rbac.js'
-import entitlements from '../../shared/entitlements.js'
+// Token checks for Blasto Core. The program judges every header, key and claim. This file
+// fetches keys and runs WebCrypto. It never passes a token, session ID or secret to the program.
+import {decide,names} from './blasto-runtime'
+import {site} from './local'
 
 export type Binding = {fetch(request:Request):Promise<Response>}
 export type SsoConfig = {
@@ -10,10 +11,8 @@ export type SsoConfig = {
   CORE?:Binding
 }
 export type Claims = Record<string,unknown>
-type SigningKey = JsonWebKey & {kid?:string}
-const skew=30
 // Public client IDs of the desktop and mobile apps in Core. Only bearer checks accept them.
-export const nativeClients:readonly string[]=['command-center-desktop','command-center-mobile']
+export const nativeClients:readonly string[]=names().identity.native_clients
 
 export function requireValid(condition:unknown):asserts condition {
   if(!condition) throw new Error('Invalid SSO session')
@@ -33,12 +32,17 @@ function parse(segment:string):Claims {
   return value
 }
 
-export function issuerOf(config:SsoConfig) {
-  return config.CORE_SSO_URL?.replace(/\/+$/,'')||(config.SSO_ISSUER_URL??'https://auth.blasto.dev')
-}
-export function clientOf(config:SsoConfig) {
-  return config.CORE_SSO_CLIENT_ID||config.SSO_CLIENT_ID||
-    (config.CORE_SSO_URL||config.CORE_SSO_CLIENT_SECRET?'command-center':undefined)
+/** The settings that the program may read. For secrets it learns only whether they are set. */
+export const envFacts=({CORE_SSO_URL,CORE_SSO_CLIENT_ID,SSO_CLIENT_ID,SSO_ISSUER_URL,CORE_SSO_CLIENT_SECRET}:SsoConfig)=>
+  ({CORE_SSO_URL,CORE_SSO_CLIENT_ID,SSO_CLIENT_ID,SSO_ISSUER_URL,secret:Boolean(CORE_SSO_CLIENT_SECRET)})
+export type Settings={issuer:string,base:string,client:string,core:boolean,browser:boolean,bearer:boolean}
+// One request asks several times. The same facts always give the same answer.
+let known:{facts:string,answer:Settings}|undefined
+export function settings(config:SsoConfig) {
+  const env=envFacts(config)
+  const facts=JSON.stringify(env)
+  if(known?.facts!==facts) known={facts,answer:decide<Settings>('identity.settings',{env})}
+  return known.answer
 }
 // CORE can also be bound for Trust while another issuer signs tokens, so it needs CORE_SSO_URL here.
 export function coreFetch(config:SsoConfig,request:Request) {
@@ -50,85 +54,57 @@ const ended=new Map<string,number>()
 export function revoke(sid:string) {
   const now=Date.now()
   for(const [key,until] of ended) if(until<=now) ended.delete(key)
-  ended.set(sid,now+600000)
+  ended.set(sid,now+names().identity.ended_ms)
 }
 export const revoked=(sid:unknown)=>typeof sid==='string' && ended.has(sid)
 
 async function metadata(config:SsoConfig,url:string) {
-  const response=await coreFetch(config,new Request(url,{redirect:'error',signal:AbortSignal.timeout(10000)}))
+  const response=await coreFetch(config,new Request(url,{redirect:'error',
+    signal:AbortSignal.timeout(names().identity.timeout_ms)}))
   requireValid(response.ok)
   return await response.json() as Claims
 }
 
-async function verifySignature(config:SsoConfig,issuer:string,token:string,type?:string) {
+/** The claims of a current token that the issuer signed for this app, or for a native app if allowed. */
+export async function verifyToken(token:string,config:SsoConfig,type?:string,native=false) {
+  const env=envFacts(config)
+  const {issuer,base}=settings(config)
+  decide('identity.issuer',{env,native,url:site(new URL(issuer))})
   const parts=token.split('.')
   requireValid(parts.length===3)
-  const [header,payload,signature]=parts
-  const {alg,kid,crit,b64,typ}=parse(header)
-  requireValid((alg==='RS256'||alg==='ES256') && typeof kid==='string' && kid.length &&
-    crit===undefined && b64===undefined && (type===undefined||typ===type))
+  const {alg,kid,crit,b64,typ}=parse(parts[0])
+  const header={alg,kid,crit,b64,typ}
+  decide('identity.header',{header,type})
+  const signature=decode(parts[2])
+  const {issuer:named,jwks_uri}=await metadata(config,base+'/.well-known/openid-configuration')
+  decide('identity.discovery',{env,discovery:{issuer:named,jwks_uri}})
+  const {keys}=await metadata(config,base+'/.well-known/jwks.json')
+  const jwk=(keys as JsonWebKey[])[decide<number>('identity.key',{header,keys:Array.isArray(keys)?
+    keys.map(key=>key&&{kid:key.kid,use:key.use,alg:key.alg,kty:key.kty,crv:key.crv}):undefined})]
   const rsa=alg==='RS256'
-  const bytes=decode(signature)
-  const base=issuer.replace(/\/$/,'')+'/.well-known/'
-  const discovery=await metadata(config,base+'openid-configuration')
-  const jwks=base+'jwks.json'
-  // Neither token headers nor discovery can redirect key retrieval to another host.
-  requireValid(discovery.issuer===issuer && discovery.jwks_uri===jwks)
-  const {keys}=await metadata(config,jwks)
-  requireValid(Array.isArray(keys))
-  const matches=keys.filter((key:SigningKey)=>key.kid===kid)
-  requireValid(matches.length===1)
-  const jwk:SigningKey=matches[0]
-  requireValid((jwk.use===undefined||jwk.use==='sig') && (jwk.alg===undefined||jwk.alg===alg) &&
-    (rsa?jwk.kty==='RSA':jwk.kty==='EC'&&jwk.crv==='P-256'))
   const key=await crypto.subtle.importKey('jwk',jwk,rsa?
     {name:'RSASSA-PKCS1-v1_5',hash:'SHA-256'}:{name:'ECDSA',namedCurve:'P-256'},false,['verify'])
-  if(rsa) requireValid((key.algorithm as RsaKeyAlgorithm).modulusLength>=2048)
-  const algorithm=rsa?'RSASSA-PKCS1-v1_5':{name:'ECDSA',hash:'SHA-256'}
-  requireValid(await crypto.subtle.verify(algorithm,key,bytes,new TextEncoder().encode(header+'.'+payload)))
-  return parse(payload)
-}
-
-function timestamp(value:unknown):value is number {
-  return typeof value==='number' && Number.isSafeInteger(value) && value>=0
-}
-
-/** The claims of a current token that the issuer signed for this app or one of the extra clients. */
-export async function verifyToken(token:string,config:SsoConfig,type?:string,extra:readonly string[]=[]) {
-  const issuer=issuerOf(config)
-  // SSO_CLIENT_ID can name one more client next to the browser's client.
-  const clients=[config.SSO_CLIENT_ID,clientOf(config),...extra].filter(client=>client?.trim())
-  const url=new URL(issuer)
-  requireValid(clients.length && url.protocol==='https:' && !url.username &&
-    !url.password && !url.search && !url.hash)
-  const claims=await verifySignature(config,issuer,token,type)
+  requireValid(await crypto.subtle.verify(rsa?'RSASSA-PKCS1-v1_5':{name:'ECDSA',hash:'SHA-256'},key,signature,
+    new TextEncoder().encode(parts[0]+'.'+parts[1])))
+  const claims=parse(parts[1])
   const {iss,aud,azp,exp,nbf,iat}=claims
-  const audiences=Array.isArray(aud)?aud:[aud]
-  requireValid(iss===issuer && audiences.every(x=>typeof x==='string' && x.length) &&
-    clients.some(client=>audiences.includes(client) && (azp===client || (azp===undefined && audiences.length===1))))
-  const now=Math.floor(Date.now()/1000)
-  requireValid(timestamp(exp) && exp>now-skew && timestamp(iat) && iat<=now+skew && iat<exp &&
-    (nbf===undefined || (timestamp(nbf) && nbf<=now+skew && nbf<exp)))
+  decide('identity.claims',{env,native,header:{alg},bits:(key.algorithm as RsaKeyAlgorithm).modulusLength,
+    now:Math.floor(Date.now()/1000),claims:{iss,aud,azp,exp,nbf,iat}})
   return claims
 }
 
+/** The claims that describe a person. Session IDs and tokens stay out. */
+export const personFacts=({tenant_id,sub,role,store_ids,team_ids,product_scopes,permissions,manifest,surface,cc_surface,
+  adapter,username,preferred_username,email}:Claims)=>({tenant_id,user_id:sub,role,store_ids,team_ids,product_scopes,permissions,
+  manifest,surface,cc_surface,adapter,username,preferred_username,email})
+export type CoreSession={identity:Claims,manifest:Claims,adminOperator:boolean,surface?:unknown,adapter:boolean}
 /** The Command Center session in claims that Core signed or returned from introspection. */
-export function project(claims:Claims) {
-  const {tenant_id,sub,role,store_ids,team_ids,product_scopes}=claims
-  const permissions=claims.permissions===undefined?undefined:access.fromCore(claims.permissions)
-  const identity={tenant_id,user_id:sub,role,store_ids,team_ids,product_scopes,permissions}
-  access.principal(identity)
-  const manifest=entitlements.validateManifest(claims.manifest)
-  requireValid(manifest.tenant_id===tenant_id)
-  const {surface,cc_surface}=claims
-  requireValid(surface===undefined || cc_surface===undefined || surface===cc_surface)
-  return {identity,manifest,adminOperator:navigation.adminPermission(claims.permissions),surface:surface===undefined?cc_surface:surface,adapter:claims.adapter===true}
-}
+export const project=(claims:Claims)=>decide<CoreSession>('identity.project',{claims:personFacts(claims)})
 
 export async function bearerClaims(authorization:string,config:SsoConfig) {
   const bearer=/^Bearer +([^\s,]+)$/i.exec(authorization)
   requireValid(bearer)
-  const claims=await verifyToken(bearer[1],config,undefined,nativeClients)
+  const claims=await verifyToken(bearer[1],config,undefined,true)
   requireValid(!revoked(claims.sid))
   return claims
 }

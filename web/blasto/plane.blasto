@@ -1,0 +1,473 @@
+import { Facts, among, copyPair, count, defined, done, fact, fail, field, flag, isBoolean, isList, isObject, isTrue, item, listHas, number, object, pair, present, quote, raw, text, textPair, truthy, whole, wordList } from "./facts.blasto";
+import { contextKey, holds, principalJson, sessionCurrent, validIdentifier, reaches } from "./access.blasto";
+import { hasBots, hasChief, modulePairs, ownedProducts, ownedStandards, sameTenant, visibleTo } from "./entitlements.blasto";
+import { botActionNames, botChange, botGrant, botIssue } from "./bots.blasto";
+import { createOk, draftVersion, driftIssue, driftNow, driftPatch, exceptionChange, newStandard, observeChange, publishChange, restoreIndex, sameTarget, standardActionNames, standardGrant, targetOk } from "./standards.blasto";
+import { compileRules, joined, ruleCatalog } from "./rules.blasto";
+
+export function surfaceNames(): string { return "web mobile desktop carplay"; }
+export function knownSurface(f: Facts, path: string): boolean { return among(surfaceNames(), text(f, path)); }
+
+// Tier 0 reads, tier 1 can be undone and tier 2 needs explicit confirmation.
+export function tierOf(action: string, critical: boolean): u32 {
+    if (among("inspect summary generate evaluate", action)) return 0;
+    if (among("direct redirect resume resolve create edit", action) || (action === "pause" && !critical)) return 1;
+    return 2;
+}
+export function grantFor(kind: string, action: string): string {
+    return kind === "bot" ? botGrant(action) : kind === "standard" ? standardGrant(action) : "";
+}
+export function chiefTier(tier: u32): string { return "chief_of_staff:tier" + tier.toString(); }
+
+export function toolList(f: Facts, kind: string): string {
+    if (kind === "bot" ? !hasBots(f) : ownedStandards(f) === "") return "[]";
+    let names: string[] = (kind === "bot" ? botActionNames() : standardActionNames()).split(" ");
+    let out = "";
+    for (const name of names) {
+        if (name !== "evaluate" && holds(f, "/p", grantFor(kind, name)) && holds(f, "/p", chiefTier(tierOf(name, false)))) {
+            out += " " + name;
+        }
+    }
+    return wordList(out);
+}
+export function toolsJson(f: Facts): string {
+    return hasChief(f) ? object([pair("bot", toolList(f, "bot")), pair("standard", toolList(f, "standard"))]) : "{}";
+}
+
+// A session needs a known surface and an identity of this tenant.
+export function openSession(f: Facts): string {
+    if (!knownSurface(f, "/surface")) return fail(403);
+    const me = principalJson(f, "/identity", "/custom", "");
+    if (me === "" || fact(f, "/identity/tenant_id") !== fact(f, "/m/tenant_id")) return fail(403);
+    return done(me);
+}
+// Everything that stays true for one session, which ends with the manifest revision.
+export function sessionFacts(f: Facts): string {
+    if (!sameTenant(f)) return fail(403);
+    return done(object([pair("key", quote(contextKey(f, "/p", raw(f, "/m/revision")))),
+        pair("modules", "{" + modulePairs(f) + "}"), pair("tools", toolsJson(f))]));
+}
+
+export function openResource(f: Facts, r: string): boolean {
+    return isObject(f, r) && !truthy(f, r + "/archived") && visibleTo(f, "/p", "/m", r);
+}
+// Indexes of the rows a person may see. An audit row also names its tenant.
+export function visibleRows(f: Facts): string {
+    if (defined(f, "/need") && !holds(f, "/p", text(f, "/need"))) return fail(403);
+    let out = "";
+    for (let i = 0; i < count(f, "/rows"); i++) {
+        const row = item("/rows", i);
+        if (defined(f, row + "/owner") && fact(f, row + "/owner") !== fact(f, "/p/tenant_id")) continue;
+        if (visibleTo(f, "/p", "/m", row)) out = joined(out, i.toString());
+    }
+    return done("[" + out + "]");
+}
+// Tell a subscriber only about what they may see.
+export function notifies(f: Facts): string {
+    const event = "/event";
+    if (defined(f, event + "/key") && text(f, event + "/key") !== contextKey(f, "/p", raw(f, "/m/revision"))) return done("false");
+    if (truthy(f, event + "/admins") && !isTrue(f, "/p/account")) return done("false");
+    return done(flag(!defined(f, event + "/resource") || visibleTo(f, "/p", "/m", event + "/resource")));
+}
+
+// How many drift entries of one product read each way, and how many of its standards have a draft.
+export interface Tally { clean: i64; hard: i64; soft: i64; old: i64; drafts: i64; }
+export function tallyFrom(f: Facts, product: string): Tally {
+    const sum = "/totals/" + product + "/";
+    return {clean: whole(f, sum + "0", 0), hard: whole(f, sum + "1", 0), soft: whole(f, sum + "2", 0),
+        old: whole(f, sum + "3", 0), drafts: whole(f, sum + "4", 0)};
+}
+export function tallyJson(t: Tally): string {
+    return "[" + [t.clean.toString(), t.hard.toString(), t.soft.toString(), t.old.toString(), t.drafts.toString()].join(",") + "]";
+}
+// One batch of rows for the home screen. Totals carry over from batch to batch.
+export function boardRows(f: Facts): string {
+    let rows: string[] = [];
+    let vibe = tallyFrom(f, "vibe");
+    let pulse = tallyFrom(f, "pulse");
+    const total = count(f, "/rows");
+    for (let i = 0; i < total; i++) {
+        const row = item("/rows", i);
+        if (!openResource(f, row)) {
+            rows.push("0");
+            continue;
+        }
+        if (defined(f, row + "/bot_id")) {
+            rows.push('{"issues":[' + botIssue(f, row) + "]}");
+            continue;
+        }
+        const enabled = truthy(f, row + "/enabled");
+        let clean: i64 = 0;
+        let hard: i64 = 0;
+        let soft: i64 = 0;
+        let old: i64 = 0;
+        const drafts: i64 = isTrue(f, row + "/draft") ? 1 : 0;
+        let drift: string[] = [];
+        let issues: string[] = [];
+        const entries = enabled ? count(f, row + "/drift") : 0;
+        for (let d = 0; d < entries; d++) {
+            const entry = item(row + "/drift", d);
+            const shown = driftNow(f, row, entry);
+            drift.push(driftPatch(shown));
+            if (shown === "compliant" || shown === "exempt") {
+                clean++;
+            } else if (shown === "hard_drift") {
+                hard++;
+                issues.push(driftIssue(f, row, entry));
+            } else if (shown === "soft_drift") {
+                soft++;
+            } else if (shown === "stale") {
+                old++;
+            }
+        }
+        const product = text(f, row + "/product");
+        if (product === "vibe") {
+            vibe = {clean: vibe.clean + clean, hard: vibe.hard + hard, soft: vibe.soft + soft, old: vibe.old + old, drafts: vibe.drafts + drafts};
+        } else if (product === "pulse") {
+            pulse = {clean: pulse.clean + clean, hard: pulse.hard + hard, soft: pulse.soft + soft, old: pulse.old + old, drafts: pulse.drafts + drafts};
+        }
+        rows.push('{"enabled":' + flag(enabled) + ',"drift":[' + drift.join(",") + '],"issues":[' + issues.join(",") + "]}");
+    }
+    return done('{"rows":[' + rows.join(",") + '],"totals":{"vibe":' + tallyJson(vibe) + ',"pulse":' + tallyJson(pulse) + "}}");
+}
+// Pins come first, then issues by rank. An issue that is already pinned is left out.
+// Both lists arrive in batches, so the first call finds the pins to show and later calls
+// sort the issues against their sources.
+export function openPins(f: Facts): string {
+    let pins = "";
+    if (holds(f, "/p", "attention:read")) {
+        for (let i = 0; i < count(f, "/pins"); i++) {
+            if (openResource(f, item("/pins", i))) pins = joined(pins, i.toString());
+        }
+    }
+    return done("[" + pins + "]");
+}
+export function attentionOrder(f: Facts): string {
+    let groups: string[] = [];
+    for (let rank = 1; rank <= 3; rank++) {
+        let issues = "";
+        for (let i = 0; i < count(f, "/issues"); i++) {
+            const issue = item("/issues", i);
+            if (whole(f, issue + "/rank", 0) === rank && !listHas(f, "/sources", text(f, issue + "/id"))) issues = joined(issues, i.toString());
+        }
+        groups.push("[" + issues + "]");
+    }
+    return done("[" + (holds(f, "/p", "attention:read") ? groups.join(",") : "[],[],[]") + "]");
+}
+export function standardSummary(f: Facts, product: string): string {
+    const sum = "/totals/" + product + "/";
+    const clean = whole(f, sum + "0", 0);
+    const total = clean + whole(f, sum + "1", 0) + whole(f, sum + "2", 0) + whole(f, sum + "3", 0);
+    const share = total === 0 ? "null" : ((200 * clean + total) / (2 * total)).toString();
+    return object([pair("compliant", share), pair("hard_drift", whole(f, sum + "1", 0).toString()),
+        pair("soft_drift", whole(f, sum + "2", 0).toString()), pair("stale", whole(f, sum + "3", 0).toString()),
+        pair("drafts", whole(f, sum + "4", 0).toString())]);
+}
+export function homeExtras(f: Facts): string {
+    const products = ownedProducts(f);
+    const standards = ownedStandards(f);
+    let activated = "";
+    if (isObject(f, "/activation") && !isTrue(f, "/dismissed")) {
+        for (const name of ["products", "standards"]) {
+            const owned = name === "products" ? products : standards;
+            for (let i = 0; i < count(f, "/activation/" + name); i++) {
+                const id = text(f, item("/activation/" + name, i));
+                if (among(owned, id) && !among(activated, id)) activated += " " + id;
+            }
+        }
+        if (count(f, "/activation/bots") > 0 && hasBots(f) && !among(activated, "bots")) activated += " bots";
+    }
+    let summary = "";
+    let starters = "";
+    if (standards !== "") {
+        let names: string[] = standards.split(" ");
+        for (const name of names) {
+            summary = joined(summary, pair(name, standardSummary(f, name)));
+        }
+    }
+    if (holds(f, "/p", "standards:author")) {
+        if (among(standards, "vibe")) starters = joined(starters, starterRule("vibe"));
+        if (among(standards, "pulse")) starters = joined(starters, starterRule("pulse"));
+    }
+    return done(object([pair("activated", wordList(activated)), pair("warnings", isTrue(f, "/p/account") ? raw(f, "/warnings") : "[]"),
+        pair("summary", "{" + summary + "}"), pair("history", hasChief(f) ? "40" : "0"),
+        pair("presets", "[" + starters + "]"), standards === "" ? "" : pair("schema", ruleCatalog())]));
+}
+// Optional examples. No workspace receives a default rule.
+export function starterRule(product: string): string {
+    return product === "vibe" ?
+        '{"product":"vibe","name":"Checkout","description":"Vibe Retail","rules_payload":{"field":"checkout.enabled","op":"eq","value":true}}' :
+        '{"product":"pulse","name":"SLA","description":"Pulse","rules_payload":{"field":"latency_ms","op":"lte","value":500}}';
+}
+
+export function cut(path: string, index: u32): string {
+    let rest = path;
+    for (let i = 0; i < index; i++) {
+        if (const at = rest.indexOf("/")) {
+            rest = rest.slice(i64(at) + 1, rest.chars());
+        } else {
+            return "";
+        }
+    }
+    if (const end = rest.indexOf("/")) {
+        return rest.slice(0, i64(end));
+    } else {
+        return rest;
+    }
+}
+export function slashes(path: string): u32 {
+    let total = 0;
+    let rest = path;
+    while (rest.includes("/") && total < 6) {
+        rest = rest.slice(i64(rest.indexOf("/") ?? 0) + 1, rest.chars());
+        total++;
+    }
+    return total;
+}
+export function go(step: string): string { return done('{"do":' + quote(step) + "}"); }
+export function gated(f: Facts, permission: string, step: string): string {
+    return holds(f, "/p", permission) ? go(step) : fail(403);
+}
+export function command(kind: string, id: string, action: string, input: string): string {
+    return done(object([textPair("do", "execute"), textPair("kind", kind), id === "" ? "" : textPair("id", id),
+        pair("action", action), pair("input", input)]));
+}
+// Turn one request into the next step. The host never decides from a path.
+export function planRoute(f: Facts): string {
+    if (!sessionCurrent(f)) return fail(403);
+    if (!isObject(f, "/input")) return fail(400);
+    if (defined(f, "/input/tenant_id") && fact(f, "/input/tenant_id") !== fact(f, "/p/tenant_id")) return fail(403);
+    const method = text(f, "/method");
+    const path = text(f, "/path");
+    if (path.startsWith("/trust/")) return go("trust");
+    if (method === "GET") {
+        if (path === "/home") return go("home");
+        if (path === "/rbac/me") return go("me");
+        if (path === "/capabilities") return go("capabilities");
+        if (path === "/entitlements") return gated(f, "entitlements:read", "entitlements");
+        if (path === "/bots") return gated(f, "bots:read", "bots");
+        if (path === "/standards") return gated(f, "standards:read", "standards");
+        if (path === "/attention") return gated(f, "attention:read", "attention");
+        if (path === "/audit") return gated(f, "audit:read", "audit");
+    }
+    if (method === "POST") {
+        if (path === "/chief-of-staff/turn") return go("turn");
+        if (path === "/confirm") return go("confirm");
+        if (path === "/undo") return go("undo");
+        if (path === "/handoff/dismiss") return gated(f, "attention:read", "unpin");
+        if (path === "/handoff/desk") return gated(f, "attention:read", "desk");
+        if (path === "/entitlements/dismiss") return go("dismiss");
+        if (path === "/standards") return command("standard", "", '"create"', "");
+    }
+    const parts = slashes(path);
+    if (parts < 2 || parts > 3) return fail(404);
+    const group = cut(path, 1);
+    const id = cut(path, 2);
+    const action = cut(path, 3);
+    if (group === "bots" && method === "POST" && action === "action") {
+        return command("bot", id, raw(f, "/input/action"), object([copyPair(f, "note", "/input/note")]));
+    }
+    if (group === "standards" && validIdentifier(id)) {
+        if (method === "PATCH" && action === "") return command("standard", id, '"edit"', "");
+        if (method === "POST" && action !== "" && action !== "edit" && action !== "create") return command("standard", id, quote(action), "");
+    }
+    if (group === "attention" && method === "POST" && action === "resolve") {
+        return holds(f, "/p", "attention:act") ? done(object([textPair("do", "resolve"), textPair("id", id)])) : fail(403);
+    }
+    return fail(404);
+}
+
+// Resolving an item runs its parked command, a bot action or a remediation.
+export function resolveItem(f: Facts): string {
+    if (!isObject(f, "/item")) return fail(403);
+    if (isTrue(f, "/pin/parked")) {
+        return text(f, "/surface") !== "carplay" && openResource(f, "/r") && fact(f, "/pin/revision") === fact(f, "/r/revision") ?
+            go("parked") : fail(409);
+    }
+    if (truthy(f, "/item/bot_id")) {
+        const action = truthy(f, "/input/action") ? text(f, "/input/action") : "resolve";
+        return among("approve reject resolve", action) ? command("bot", text(f, "/item/bot_id"), quote(action), "") : fail(400);
+    }
+    return command("standard", text(f, "/item/standard_id"), '"remediate"', object([copyPair(f, "target_id", "/item/target_id")]));
+}
+export function unpin(f: Facts): string { return openResource(f, "/r") ? done("true") : fail(403); }
+
+export function pinJson(f: Facts, fields: string, parked: boolean): string {
+    return "{" + fields + "," + [copyPair(f, "id", "/ids/0"), pair("parked", flag(parked)), pair("rank", "0"),
+        textPair("severity", "critical")].join(",") + "}";
+}
+// Send an item to the desktop. The pin belongs to one person and one plan revision.
+export function deskPin(f: Facts): string {
+    if (!holds(f, "/p", "attention:read")) return fail(403);
+    if (defined(f, "/standard")) {
+        if (!openResource(f, "/r")) return fail(403);
+        return done(pinJson(f, [textPair("kind", "standard"), copyPair(f, "resource_id", "/r/standard_id"),
+            copyPair(f, "standard_id", "/r/standard_id"),
+            copyPair(f, "title", present(f, "/r/draft") ? "/r/draft/name" : "/r/live/name"), textPair("reason", "inspect")].join(","), false));
+    }
+    if (!isObject(f, "/item") || whole(f, "/item/rank", 0) <= 0) return fail(403);
+    const bot = truthy(f, "/item/bot_id");
+    let kept = "";
+    for (const name of ["bot_id", "standard_id", "target_id", "title", "reason"]) {
+        kept = joined(kept, copyPair(f, name, "/item/" + name));
+    }
+    return done(pinJson(f, [kept, copyPair(f, "source", "/item/id"), textPair("kind", bot ? "bot" : "standard"),
+        copyPair(f, "resource_id", bot ? "/item/bot_id" : "/item/standard_id")].join(","), false));
+}
+
+export function resourceName(f: Facts): string {
+    for (const path of ["/r/display_name", "/r/draft/name", "/r/live/name"]) {
+        if (truthy(f, path)) return raw(f, path);
+    }
+    return "";
+}
+export function commandJson(f: Facts, remediate: boolean): string {
+    return object([copyPair(f, "kind", "/c/kind"), copyPair(f, "id", "/c/id"), copyPair(f, "action", "/c/action"),
+        pair("input", remediate ? object([copyPair(f, "target_id", "/c/input/target_id")]) : raw(f, "/c/input")),
+        copyPair(f, "chief", "/c/chief")]);
+}
+// Bind consent to the actor, resource revision and full normalized command.
+// Neither model output nor a tier sent by the caller can supply consent.
+export function challenge(f: Facts, tier: u32): string {
+    const action = text(f, "/c/action");
+    const create = action === "create";
+    const source = create ? "/c/input" : "/r";
+    const bot = text(f, "/c/kind") === "bot";
+    const scope = create ? object([copyPair(f, "type", "/c/input/scope/type"), copyPair(f, "ids", "/c/input/scope/ids")]) :
+        present(f, "/r/scope") ? raw(f, "/r/scope") : object([copyPair(f, "store_ids", "/r/store_ids"), copyPair(f, "team_ids", "/r/team_ids")]);
+    const impact = object([
+        copyPair(f, "action", "/c/action"), pair("name", create ? raw(f, "/c/input/name") : resourceName(f)),
+        create ? "" : copyPair(f, "version", "/r/live/version"),
+        action === "publish" ? copyPair(f, "change", "/r/draft/change_summary") : "",
+        create ? "" : copyPair(f, "objective", "/r/current_objective"),
+        pair("parameters", action === "remediate" ? object([copyPair(f, "target_id", "/c/input/target_id")]) : raw(f, "/c/input")),
+        bot ? copyPair(f, "status", "/r/status") : "", bot ? copyPair(f, "pending_approvals", "/r/pending_approvals") : "",
+        bot ? copyPair(f, "blocker", "/r/blocker_summary") : "",
+    ]);
+    const confirmation = object([copyPair(f, "id", "/ids/0"),
+        pair("scope", object([pair("tenant_id", raw(f, "/p/tenant_id")),
+            pair("product", present(f, source + "/product") ? raw(f, source + "/product") : raw(f, "/r/product_scope")),
+            pair("target", scope), pair("id", create ? raw(f, "/ids/3") : bot ? raw(f, "/r/bot_id") : raw(f, "/r/standard_id"))])),
+        pair("impact", impact), pair("tier", tier.toString()), pair("spoken", flag(text(f, "/surface") === "carplay"))]);
+    return done(object([textPair("do", "confirm"), action === "rollback" ? pair("restore", restoreIndex(f, "/r").toString()) : "",
+        pair("pending", object([pair("confirmation", confirmation), pair("command", commandJson(f, action === "remediate")),
+            create ? "" : copyPair(f, "revision", "/r/revision"), pair("expires", (whole(f, "/now", 0) + 300000).toString()),
+            copyPair(f, "surface", "/surface"), copyPair(f, "approval_id", "/approval_id")]))]));
+}
+export function consume(f: Facts): string {
+    if (!isObject(f, "/item") || number(f, "/item/expires") <= number(f, "/now") || fact(f, "/item/surface") !== fact(f, "/surface") ||
+        (text(f, "/surface") === "carplay" && !isTrue(f, "/spoken"))) return fail(403);
+    return done('{"remediate":' + flag(text(f, "/item/kind") === "standard" && text(f, "/item/action") === "remediate") + "}");
+}
+
+export function savePlan(f: Facts, tier: u32, action: string, change: string): string {
+    const kind = text(f, "/c/kind");
+    const deliver = kind === "bot" || among("publish rollback toggle remediate exceptions archive", action);
+    const details = action === "undo" ? object([copyPair(f, "id", "/e/id")]) :
+        action === "remediate" ? object([copyPair(f, "target_id", "/c/input/target_id")]) : raw(f, "/c/input");
+    return done(object([textPair("do", "save"), change,
+        copyPair(f, "revision", "/ids/1"),
+        pair("entry", object([copyPair(f, "id", "/ids/2"), copyPair(f, "actor", "/p/user_id"), copyPair(f, "role", "/p/role"),
+            copyPair(f, "tenant_id", "/p/tenant_id"), copyPair(f, "timestamp", "/at"), copyPair(f, "surface", "/surface"),
+            pair("tier", tier.toString()), textPair("action", action), pair("details", details)])),
+        deliver ? pair("outbox", object([copyPair(f, "id", "/ids/2"), textPair("kind", kind), textPair("action", action),
+            pair("input", details), copyPair(f, "resource_id", "/c/id")])) : "",
+        action === "create" ? "" : pair("unpin", object([textPair("kind", kind), copyPair(f, "resource_id", "/c/id"),
+            action === "evaluate" ? copyPair(f, "target_id", "/c/input/target_id") : ""])),
+        pair("undo", flag(tier === 1 && action !== "undo"))]));
+}
+export function parkedPin(f: Facts): string {
+    return done(object([textPair("do", "pin"), textPair("say", "parked"), pair("pin", pinJson(f, [copyPair(f, "kind", "/c/kind"), copyPair(f, "resource_id", "/c/id"),
+        pair("command", commandJson(f, text(f, "/c/action") === "remediate")), copyPair(f, "revision", "/r/revision"),
+        pair("title", resourceName(f)), textPair("reason", "parked")].filter(entry => entry !== "").join(","), true))]));
+}
+// Authorize one command, then answer with a confirmation, a parked pin or the change.
+export function planCommand(f: Facts): string {
+    const kind = text(f, "/c/kind");
+    const action = text(f, "/c/action");
+    const input = "/c/input";
+    const grant = grantFor(kind, action);
+    if (grant === "" || (!isObject(f, input) && !isList(f, input))) return fail(400);
+    const create = action === "create";
+    const chief = truthy(f, "/c/chief");
+    if (create) {
+        if (!createOk(f, input)) return fail(400);
+        const place = text(f, input + "/scope/type");
+        const ids = input + "/scope/ids";
+        if (!listHas(f, "/m/standards", text(f, input + "/product")) || !holds(f, "/p", "standards:read") ||
+            !reaches(f, "/p", text(f, input + "/product"), place === "store" ? ids : "/none", place === "team" ? ids : "/none")) return fail(403);
+    } else if (!openResource(f, "/r")) {
+        return fail(403);
+    }
+    if (!holds(f, "/p", grant)) return fail(403);
+    if (action === "evaluate" && (!isTrue(f, "/adapter") || chief)) return fail(403);
+    if ((action === "remediate" || action === "exceptions") && !targetOk(f, "/r", input + "/target_id")) return fail(400);
+    if (action === "remediate" && defined(f, input + "/revision") && fact(f, input + "/revision") !== fact(f, "/r/revision")) return fail(409);
+    if (action === "publish" && !present(f, "/r/draft")) return fail(409);
+    if (action === "rollback" && restoreIndex(f, "/r") < 0) return fail(409);
+    if (action === "toggle" && !isBoolean(f, input + "/enabled")) return fail(400);
+    const move = kind === "bot" ? botChange(f, "/r", action, input + "/note") : "";
+    if (kind === "bot" && move === "") return fail(400);
+    const tier = tierOf(action, !create && truthy(f, "/r/critical"));
+    if (chief && !holds(f, "/p", chiefTier(tier))) return fail(403);
+    const consent = isObject(f, "/consent");
+    if (consent && fact(f, "/consent/revision") !== (create ? "" : fact(f, "/r/revision"))) return fail(409);
+    const car = text(f, "/surface") === "carplay";
+    if (tier === 2 && car) {
+        return holds(f, "/p", "attention:act") && holds(f, "/p", "attention:read") ? parkedPin(f) : fail(403);
+    }
+    if (!consent && (tier === 2 || (tier === 1 && car))) return challenge(f, tier);
+    if (kind === "bot") return savePlan(f, tier, action, pair("change", move));
+
+    let change = "";
+    if (create || action === "edit") {
+        const base = create ? "/new" : "/r";
+        if (!create && !sameTarget(f, "/r", input)) return fail(400);
+        const version = draftVersion(f, base, input, text(f, "/locale") === "es");
+        if (version === "") return fail(400);
+        const rules = defined(f, input + "/rules_payload") ? input + "/rules_payload" :
+            present(f, base + "/draft") ? base + "/draft/rules_payload" : base + "/live/rules_payload";
+        const ask = compileRules(f, rules);
+        if (ask !== "") return ask;
+        change = '{"draft":' + version + "}";
+    } else if (action === "publish" || action === "rollback") {
+        change = publishChange(f, "/r", action === "rollback");
+    } else if (action === "toggle") {
+        change = '{"set":' + object([copyPair(f, "enabled", input + "/enabled")]) + "}";
+    } else if (action === "evaluate") {
+        change = observeChange(f, "/r", input);
+        if (change.startsWith('{"ok":')) return change;
+    } else if (action === "exceptions") {
+        change = exceptionChange(f, "/r", input);
+    } else if (action === "archive") {
+        change = '{"set":{"archived":true,"enabled":false}}';
+    } else {
+        change = '{"set":' + object([pair("remediation", object([copyPair(f, "target_id", input + "/target_id"),
+            copyPair(f, "version", "/r/live/version"), textPair("status", "queued"), copyPair(f, "queued_at", "/now")]))]) + "}";
+    }
+    if (change === "") return fail(400);
+    return savePlan(f, tier, action, (create ? pair("create", newStandard(f, input, "/ids/3")) + "," : "") + pair("change", change));
+}
+
+// Undo restores the recorded state, unless anything has changed since.
+export function planUndo(f: Facts): string {
+    const after = "/e/after";
+    if (!isObject(f, "/e") || fact(f, "/e/actor") !== fact(f, "/p/user_id") || whole(f, "/e/tier", 0) !== 1 ||
+        text(f, "/e/action") === "undo" || !visibleTo(f, "/p", "/m", after)) return fail(403);
+    if (!openResource(f, "/r") || !isTrue(f, "/unchanged")) return fail(409);
+    if (!holds(f, "/p", grantFor(text(f, "/c/kind"), text(f, "/e/action"))) || text(f, "/surface") === "carplay") return fail(403);
+    return savePlan(f, 1, "undo", pair("restore", quote(text(f, "/c/kind") === "standard" ? "history" : "all")));
+}
+
+// The Core action for one remediation, checked against the current target and revision.
+export function planRemediation(f: Facts): string {
+    if (!sessionCurrent(f) || !openResource(f, "/r") || !holds(f, "/p", "standards:remediate") ||
+        (isTrue(f, "/consent/chief") && !holds(f, "/p", chiefTier(2)))) return fail(403);
+    if (isObject(f, "/consent") && fact(f, "/consent/revision") !== fact(f, "/r/revision")) return fail(409);
+    if (!targetOk(f, "/r", "/target")) return fail(400);
+    return done(object([textPair("action", "standards.remediate"), copyPair(f, "surface", "/surface"), textPair("risk_tier", "high_risk"),
+        pair("payload", object([copyPair(f, "standard_id", "/r/standard_id"), copyPair(f, "target_id", "/target"),
+            copyPair(f, "product", "/r/product"), copyPair(f, "version", "/r/live/version"), copyPair(f, "revision", "/r/revision")])),
+        text(f, "/r/scope/type") === "store" ? copyPair(f, "store_id", "/target") : "",
+        pair("usage", '{"tool_calls":1,"outbound_actions":1}')]));
+}
