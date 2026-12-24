@@ -1,0 +1,49 @@
+import { authRoute, isBackchannel } from "./auth.blasto";
+
+// The host supplies method and header facts only. No credential crosses the bridge.
+function route(mode: string, path: string): string {
+    if (!path.startsWith("/api/")) return "missing";
+    const read = mode === "GET" || mode === "GET-public";
+    if (read && path === "/api/health") {
+        if (mode === "GET-public") return "public-health";
+        return "health";
+    }
+    if (!read && !isBackchannel(path)) {
+        if (mode !== "POST-json-same" && mode !== "write-json-same") return "forbidden";
+    }
+    if (path.startsWith("/api/auth/")) {
+        if (read) return authRoute("GET", path);
+        if (mode.startsWith("POST-")) return authRoute("POST", path);
+        return "missing";
+    }
+    if (path.startsWith("/api/trust/")) return "trust";
+    if (path === "/api/confirm") return "confirm";
+    return "tenant";
+}
+
+test(route("GET-public", "/api/health") === "public-health");
+test(route("GET", "/api/health") === "health");
+test(route("POST-json-same", "/api/health") === "tenant");
+test(route("GET", "/api") === "missing");
+test(route("GET", "/api/auth/session") === "session");
+test(route("GET-public", "/api/auth/sso/login") === "start");
+test(route("GET", "/api/auth/sso/callback") === "callback");
+test(route("POST-json-same", "/api/auth/login") === "login");
+test(route("POST-json-same", "/api/auth/logout") === "logout");
+test(route("write-json-same", "/api/auth/login") === "missing");
+test(route("POST-other-cross", "/api/auth/sso/backchannel-logout") === "backchannel");
+test(route("POST-other-cross", "/api/auth/sso/backchannel-logout/") === "forbidden");
+test(route("GET", "/api/auth/sso/backchannel-logout") === "missing");
+test(route("POST-json-cross", "/api/confirm") === "forbidden");
+test(route("POST-json-same", "/api/confirm") === "confirm");
+test(route("GET", "/api/trust/audit") === "trust");
+test(route("write-json-same", "/api/trust") === "tenant");
+
+test(route("POST-other-same", "/api/auth/login") === "forbidden");
+test(route("write-other-cross", "/api/auth/sso/backchannel-logout") === "missing");
+test(route("GET", "/api/auth/session/") === "missing");
+test(route("GET", "/api/trust%2Faudit") === "tenant");
+
+function main(mode: string, path: string): void {
+    console.log(route(mode, path));
+}

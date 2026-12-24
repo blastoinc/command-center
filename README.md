@@ -34,6 +34,22 @@ find shared web/src scripts -type f \( -name '*.js' -o -name '*.mjs' \) -exec no
 
 GitHub Actions runs the shared checks and handles dependency installation, web type checking, Vitest and the Vite build.
 
+### Blasto Worker router
+
+The Worker and native server use the release module in `web/generated/blasto/program.wasm`. CI and Wrangler can use it without Rust. To change routing, install Blasto 0.7.0 and Rust with the `wasm32-wasip1` target. Set `BLASTO_BIN` to select a compiler outside your PATH.
+
+```sh
+cd web
+npm install
+npm run test:blasto
+npm run build:blasto
+npm test
+npm run build
+npx wrangler dev --local
+```
+
+`test:blasto` runs native and WASI tests. Rebuild and include the release module with changes to `web/blasto/`. For a local smoke test, request `GET /api/health` at the address Wrangler prints.
+
 ## Operation
 
 - The Worker serves the React application and routes authenticated requests to one Durable Object per tenant. Tenant state is stored in the configured database. SSE carries refresh signals. Clients fetch a new scoped view on a signal, reconnect and periodically refresh. The home projection includes up to 40 recent turns. Only the most recent turns and a compact prior context enter the assistant request.

@@ -7,7 +7,8 @@ import sync from '../../shared/sync-hub.js'
 import access from '../../shared/rbac.js'
 import trust from '../../shared/trust-guardrails.js'
 import {verifyBearer,type Binding,type SsoConfig} from './sso.ts'
-import {backchannel,browserSession,handleAuth,ssoEnabled} from './core-sso.ts'
+import {invoke} from './blasto-runtime'
+import {browserSession,handleAuth,ssoEnabled} from './core-sso.ts'
 
 type Data = Record<string, any>
 export type Env = SsoConfig & LicenseEnv & {
@@ -127,30 +128,38 @@ export default {
     async function handle(){
       try {
         ai.assertModel(env.ASTRA_MODEL_ID)
-        if(!url.pathname.startsWith('/api/')) return json({},404)
-        const health=request.method==='GET'&&url.pathname==='/api/health'
-        if(health&&!request.headers.has('authorization')&&!request.headers.has('cookie'))
-          return json({ok:true,model_id:ai.MODEL})
-        // Core posts its signed logout token as a form. Every other write must be same-origin JSON.
-        if(request.method!=='GET' && url.pathname!==backchannel && (!request.headers.get('content-type')?.startsWith('application/json')
-          || (!cors&&request.headers.has('origin')&&request.headers.get('origin')!==url.origin))) return json({},403)
-        if(url.pathname.startsWith('/api/auth/'))
-          return await handleAuth(request,url,env,cookies,()=>authenticate(request,env,cookies))
+        const {method,headers}=request
+        const write=method==='POST'?'POST':'write'
+        const format=headers.get('content-type')?.startsWith('application/json')?'json':'other'
+        const source=cors||origin===null||origin===url.origin?'same':'cross'
+        const mode=method==='GET'
+          ? (headers.has('authorization')||headers.has('cookie')?'GET':'GET-public')
+          : `${write}-${format}-${source}`
+        const route=invoke(mode,url.pathname)
+        switch(route){
+          case 'missing': return json({},404)
+          case 'forbidden': return json({},403)
+          case 'public-health': return json({ok:true,model_id:ai.MODEL})
+          case 'session': case 'backchannel': case 'start': case 'callback': case 'login': case 'logout':
+            return await handleAuth(route,request,url,env,cookies,()=>authenticate(request,env,cookies))
+          case 'health': case 'trust': case 'confirm': case 'tenant': break
+          default: throw Error('Invalid Blasto route')
+        }
         const session=await authenticate(request,env,cookies)
         if(!session) return json({},401)
         const error=surfaceError(session)
         if(error) return error
-        if(health) return json({ok:true,model_id:ai.MODEL})
+        if(route==='health') return json({ok:true,model_id:ai.MODEL})
         const tenant=session.identity?.tenant_id
         if(!access.validId(tenant)||tenant!==session.manifest?.tenant_id) return json({},403)
         const raw=request.method==='GET'?'':await request.text()
         if(raw.length>65536) return json({},413)
-        const isTrust=url.pathname.startsWith('/api/trust/')
+        const isTrust=route==='trust'
         const packet={session,method:request.method,path:url.pathname.slice(4),
           locale:request.headers.get('accept-language')?.startsWith('es')?'es':'en',
           body:raw?JSON.parse(raw):isTrust&&request.method==='GET'?Object.fromEntries(url.searchParams):{}}
         const dispatch=post(url.origin+'/dispatch',packet)
-        if(env.CORE&&(isTrust||packet.path==='/confirm')){
+        if(env.CORE&&(isTrust||route==='confirm')){
           for(const key of ['authorization','cookie','origin','accept-language']){
             const value=request.headers.get(key)
             if(value) dispatch.headers.set(key,value)

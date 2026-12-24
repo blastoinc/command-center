@@ -1,0 +1,18 @@
+// Only Core's signed logout endpoint accepts form posts.
+export function isBackchannel(path: string): boolean {
+    return path === "/api/auth/sso/backchannel-logout";
+}
+
+export function authRoute(method: string, path: string): string {
+    if (method === "GET") {
+        if (path === "/api/auth/session") return "session";
+        if (path === "/api/auth/sso/login") return "start";
+        if (path === "/api/auth/sso/callback") return "callback";
+    }
+    if (method === "POST") {
+        if (isBackchannel(path)) return "backchannel";
+        if (path === "/api/auth/login") return "login";
+        if (path === "/api/auth/logout") return "logout";
+    }
+    return "missing";
+}
