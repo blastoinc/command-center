@@ -5,6 +5,7 @@ export type Binding = {fetch(request:Request):Promise<Response>}
 export type SsoConfig = {
   SSO_CLIENT_ID?:string, SSO_ISSUER_URL?:string
   CORE_SSO_URL?:string, CORE_SSO_CLIENT_ID?:string, CORE_SSO_CLIENT_SECRET?:string
+  TURNSTILE_SITE_KEY?:string, TURNSTILE_SECRET_KEY?:string, TURNSTILE_REQUIRED?:string
   CORE?:Binding
 }
 export type Claims = Record<string,unknown>

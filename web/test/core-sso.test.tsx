@@ -23,6 +23,7 @@ async function setup(){
   const user={sub:'x',sid,username:'pat',email:'pat@example.test',tenant_id:'a',role:'owner',store_ids:[] as string[],
     team_ids:[],product_scopes:['pulse'],permissions:['command_center:read'],surface:'web',manifest}
   const state={live:true,allowed:true,down:false,nonce:'',challenge:'',code:crypto.randomUUID()}
+  const turnstile={ok:true,success:true,hostname:'example.test',action:'login'}
   const calls:{path:string,data:Record<string,string>}[]=[]
   const answer=async(request:Request)=>{
     const {pathname}=new URL(request.url)
@@ -52,6 +53,12 @@ async function setup(){
   }
   const network=vi.fn(async(input:RequestInfo|URL,init?:RequestInit)=>{
     const request=new Request(input,init)
+    if(request.url==='https://challenges.cloudflare.com/turnstile/v0/siteverify'){
+      const data=Object.fromEntries(new URLSearchParams(await request.text()))
+      calls.push({path:'/turnstile',data})
+      if(!turnstile.ok) return Response.json({},{status:503})
+      return Response.json({success:turnstile.success,hostname:turnstile.hostname,action:turnstile.action})
+    }
     return request.url.startsWith(core)?answer(request):admin(request)
   })
   vi.stubGlobal('fetch',network)
@@ -73,7 +80,7 @@ async function setup(){
     body:new URLSearchParams({logout_token:token})}),env)
   const logoutToken=(claims:object={},typ='logout+jwt')=>sign({aud:client,azp:client,sid,surface:undefined,
     tenant_id:undefined,role:undefined,manifest:undefined,events:{[event]:{}},...claims},{typ})
-  return {env,sign,state,user,sid,secret,password,calls,network,answer,send,start,finish,signIn,backchannel,logoutToken}
+  return {env,sign,state,user,sid,secret,password,calls,network,answer,send,start,finish,signIn,backchannel,logoutToken,turnstile}
 }
 const cookieOf=(response:Response)=>response.headers.getSetCookie().find(x=>/^cc_session=[^;]/.test(x))?.split(';')[0]??''
 const account={id:'x',username:'pat',email:'pat@example.test',role:'owner',permissions:['command_center:read']}
@@ -240,6 +247,70 @@ describe('password sign-in for existing clients',()=>{
     await attempt({username:'pat',password},403,'access_denied')
     state.down=true
     await attempt({username:'pat',password},503,'identity_unavailable')
+  })
+})
+
+describe('optional Turnstile for password login',()=>{
+  const keys=()=>({TURNSTILE_SITE_KEY:crypto.randomUUID(),TURNSTILE_SECRET_KEY:crypto.randomUUID()})
+  const token='turnstile-token'
+  it('leaves password login, PKCE and bearer checks unchanged when Turnstile is off',async()=>{
+    const {send,password,start,finish,sign,user,calls}=sso
+    expect((await send('/api/auth/login',{username:'pat',password,'cf-turnstile-response':token})).status).toBe(200)
+    expect(calls.some(x=>x.path==='/turnstile')).toBe(false)
+    expect((await finish(await start())).status).toBe(302)
+    expect((await send('/api/home',undefined,{Authorization:'Bearer '+await sign({...user,aud:client,azp:client})})).status).toBe(200)
+  })
+  it('accepts a valid token and refuses a missing or invalid one before Core',async()=>{
+    const {env,send,password,calls,turnstile}=sso
+    Object.assign(env,keys())
+    const body={username:'pat',password}
+    const refused=async(payload:unknown)=>{
+      const before=calls.length
+      const response=await send('/api/auth/login',payload)
+      expect(response.status).toBe(403)
+      expect(await response.json()).toEqual({error:'turnstile_failed'})
+      expect(calls.slice(before).some(x=>x.path==='/token')).toBe(false)
+    }
+    await refused(body)
+    turnstile.success=false
+    await refused({...body,'cf-turnstile-response':token})
+    turnstile.success=true
+    turnstile.hostname='other.test'
+    await refused({...body,'cf-turnstile-response':token})
+    turnstile.hostname='example.test'
+    turnstile.action='signup'
+    await refused({...body,'cf-turnstile-response':token})
+    turnstile.action='login'
+    const response=await send('/api/auth/login',{...body,'cf-turnstile-response':token})
+    expect(response.status).toBe(200)
+    expect(calls.find(x=>x.path==='/turnstile')?.data).toMatchObject({secret:env.TURNSTILE_SECRET_KEY,response:token})
+    expect(calls.some(x=>x.path==='/token')).toBe(true)
+  })
+  it('fails closed when Turnstile is only partly configured',async()=>{
+    const {env,send,password,calls,start,finish,sign,user}=sso
+    const blocked=async()=>{
+      const before=calls.length
+      const response=await send('/api/auth/login',{username:'pat',password,'cf-turnstile-response':token})
+      expect(response.status).toBe(503)
+      expect(await response.json()).toEqual({error:'turnstile_failed'})
+      expect(calls.slice(before).some(x=>x.path==='/token'||x.path==='/turnstile')).toBe(false)
+    }
+    env.TURNSTILE_SITE_KEY=crypto.randomUUID()
+    await blocked()
+    delete env.TURNSTILE_SITE_KEY
+    env.TURNSTILE_SECRET_KEY=crypto.randomUUID()
+    await blocked()
+    delete env.TURNSTILE_SECRET_KEY
+    env.TURNSTILE_REQUIRED='true'
+    await blocked()
+    expect((await finish(await start())).status).toBe(302)
+    expect((await send('/api/home',undefined,{Authorization:'Bearer '+await sign({...user,aud:client,azp:client})})).status).toBe(200)
+  })
+  it('keeps PKCE and bearer flows working when Turnstile is enabled',async()=>{
+    const {env,start,finish,send,sign,user}=sso
+    Object.assign(env,keys(),{TURNSTILE_REQUIRED:'true'})
+    expect((await finish(await start())).status).toBe(302)
+    expect((await send('/api/home',undefined,{Authorization:'Bearer '+await sign({...user,aud:client,azp:client})})).status).toBe(200)
   })
 })
 

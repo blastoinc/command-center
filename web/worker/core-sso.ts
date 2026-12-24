@@ -14,6 +14,30 @@ const utf8=new TextEncoder()
 
 const json=(data:unknown,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'no-store'}})
 const fail=(error:string,status:number)=>json({error},status)
+const TURNSTILE='https://challenges.cloudflare.com/turnstile/v0/siteverify'
+const ACTION='login'
+const trim=(value?:string)=>value?.trim()||''
+/** Off when neither key is set. Both keys, or TURNSTILE_REQUIRED=true, enforce verification. */
+function turnstileMode(env:SsoConfig) {
+  const site=trim(env.TURNSTILE_SITE_KEY),secret=trim(env.TURNSTILE_SECRET_KEY)
+  if(!site&&!secret&&env.TURNSTILE_REQUIRED!=='true') return 'off'
+  return site&&secret?'on':'broken'
+}
+async function verifyTurnstile(request:Request,env:SsoConfig,token:unknown,hostname:string) {
+  if(typeof token!=='string'||!token||token.length>2048) return fail('turnstile_failed',403)
+  try {
+    const ip=request.headers.get('CF-Connecting-IP')
+    const response=await fetch(TURNSTILE,{method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),
+      headers:{'content-type':'application/x-www-form-urlencoded'},
+      body:new URLSearchParams({secret:trim(env.TURNSTILE_SECRET_KEY),response:token,...(ip&&{remoteip:ip})})})
+    if(!response.ok) return fail('turnstile_failed',503)
+    const result=await response.json() as {success?:unknown,hostname?:unknown,action?:unknown}
+    if(result.success===true&&result.hostname===hostname&&result.action===ACTION) return null
+    return fail('turnstile_failed',403)
+  } catch {
+    return fail('turnstile_failed',503)
+  }
+}
 function redirect(location:string) {
   return new Response(null,{status:302,headers:{Location:location,'Cache-Control':'no-store','Referrer-Policy':'no-referrer'}})
 }
@@ -119,11 +143,17 @@ async function callback(request:Request,url:URL,env:SsoConfig,cookies:string[]) 
 }
 
 // Password sign-in for clients released before single sign-on. Core checks the password.
-async function login(request:Request,env:SsoConfig,cookies:string[]) {
+async function login(request:Request,url:URL,env:SsoConfig,cookies:string[]) {
   const raw=await request.text()
   if(raw.length>65536) return json({},413)
   let body:Record<string,string>
   try{body={...JSON.parse(raw)}}catch{return fail('invalid_request',400)}
+  const mode=turnstileMode(env)
+  if(mode==='broken') return fail('turnstile_failed',503)
+  if(mode==='on') {
+    const blocked=await verifyTurnstile(request,env,body['cf-turnstile-response'],url.hostname)
+    if(blocked) return blocked
+  }
   const {password,surface,mfa_code}=body
   const username=body.username||body.email
   if(!username||!password||[username,password,surface,mfa_code].some(x=>x!==undefined&&typeof x!=='string'))
@@ -192,7 +222,7 @@ export async function handleAuth(request:Request,url:URL,env:SsoConfig,cookies:s
     if(!enabled) return fail('sso_not_configured',503)
     if(route==='GET '+LOGIN) return await start(url,env,cookies)
     if(route==='GET '+CALLBACK) return await callback(request,url,env,cookies)
-    return await (url.pathname==='/api/auth/login'?login(request,env,cookies):logout(request,url,env,cookies))
+    return await (url.pathname==='/api/auth/login'?login(request,url,env,cookies):logout(request,url,env,cookies))
   } catch {
     return fail('identity_unavailable',503)
   }

@@ -63,7 +63,7 @@
     },
     {
       "method": "POST", "path": "/api/auth/login", "public": true,
-      "description": "Password sign-in for existing clients. Core checks the account. token is a Core access token that expires after five minutes. The cc_session cookie is set only for the web surface. Errors use AuthFailed.",
+      "description": "Password sign-in for existing clients. Core checks the account. token is a Core access token that expires after five minutes. The cc_session cookie is set only for the web surface. When Turnstile is enabled, send a valid cf-turnstile-response from a widget with action login. Errors use AuthFailed.",
       "request": {"$ref": "#/$defs/AuthLogin"}, "response": {"$ref": "#/$defs/AuthSignedIn"}
     },
     {
@@ -301,7 +301,8 @@
       "properties": {
         "username": {"type": "string"}, "email": {"type": "string"}, "password": {"type": "string"},
         "surface": {"$ref": "#/$defs/Surface", "description": "Surface to sign into the token. Core uses web if it is absent."},
-        "mfa_code": {"type": "string", "description": "Send after mfa_required."}
+        "mfa_code": {"type": "string", "description": "Send after mfa_required."},
+        "cf-turnstile-response": {"type": "string", "description": "Turnstile token. Required when TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY are set, or when TURNSTILE_REQUIRED is true. The widget action must be login."}
       }
     },
     "AuthSignedIn": {
@@ -318,7 +319,7 @@
     "AuthFailed": {
       "type": "object", "required": ["error"],
       "properties": {"error": {"enum": ["invalid_request", "invalid_credentials", "invalid_state", "sign_in_failed",
-        "access_denied", "mfa_required", "identity_unavailable", "sso_not_configured"]}}
+        "access_denied", "mfa_required", "identity_unavailable", "sso_not_configured", "turnstile_failed"]}}
     },
     "LicenseSuspended": {
       "type":"object", "required":["error","code","renewUrl"],
