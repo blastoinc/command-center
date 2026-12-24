@@ -161,4 +161,4 @@ function matches(patterns) {
     return [leaf,text!==null&&compiled.test(text)];
   }));
 }
-module.exports={bind,line,ProgramError,facts,decide,catalog,matches,errors};
+module.exports={bind,line,ProgramError,decide,catalog,matches,errors};
