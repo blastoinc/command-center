@@ -8,7 +8,7 @@ const rules=require('../standards-engine');
 const {categories}=require('../bot-control');
 const {principal,fromCore,can,roles}=require('../rbac');
 const {MODEL}=require('../ai-gateway');
-const {sse,websocket}=require('../sync-hub');
+const {sse}=require('../sync-hub');
 const manifest={tenant_id:'a',products:['pulse','vibe'],standards:['pulse','vibe'],bots:categories,
   package_tier:'full',revision:1,monthly_allowance:10,policy:'fair_use_pause',rpm:30,tpm:100000};
 const owner={tenant_id:'a',user_id:'user',role:'owner'};
@@ -52,7 +52,7 @@ test('AC-1.2 AC-2.1 AC-2.2 AC-3.1 AC-3.2 AC-3.3 roster, conversation and SSE inv
   categories.forEach((role_category,i)=>c.ingest({...bot('id'+i),role_category,status:['error','needs_approval','blocked'][i%3]}));
   off();
   assert.equal(events.length,categories.length);
-  assert.equal(events[0],'data: '+websocket({refresh:true})+'\n\n');
+  assert.equal(events[0],sse({refresh:true}));
   c.ingest(bot());
   assert.equal((await web('GET','/attention')).length,10);
   const result=await desk('POST','/chief-of-staff/turn',{prompt:'Prioritize it'});
