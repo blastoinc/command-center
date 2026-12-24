@@ -3,11 +3,9 @@ import {act} from 'react'
 import {createRoot,type Root} from 'react-dom/client'
 import {afterEach,beforeEach,expect,it,vi} from 'vitest'
 import {AppSwitcher,Switcher,type Destination} from '../src/switcher'
-import {readFileSync} from 'node:fs'
-import {URL} from 'node:url'
+import es from '../../shared/locales/es.json'
 
-const es=JSON.parse(readFileSync(new URL('../../shared/locales/es.json',import.meta.url),'utf8')) as Record<string,string>
-const t=(key:string)=>es[key]
+const t=(key:string)=>es[key as keyof typeof es]
 const apps:Destination[]=['command-center','core','pulse'].map((id,i)=>({
   id,icon_key:id,sso_handoff:true,web_url:'https://'+id+'.test',uri_scheme:id==='core'?null:'blasto-'+id+'://',
   name:['Command Center','Blasto Core','Blasto Pulse'][i]
