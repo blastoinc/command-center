@@ -21,6 +21,10 @@ ASTRA_MODEL_ID = "astra-6.3-ultra"
 # Browser sign-in uses Blasto Core. Set CORE_SSO_URL to the public origin of Core and store
 # CORE_SSO_CLIENT_SECRET as a Worker secret. CORE_SSO_CLIENT_ID defaults to command-center.
 # CORE_SSO_URL = "https://core.example.com"
+# Optional Turnstile for POST /api/auth/login. Leave both keys unset to disable it.
+# TURNSTILE_SITE_KEY is public. Store TURNSTILE_SECRET_KEY as a Worker secret, never as a plaintext var.
+# TURNSTILE_SITE_KEY = ""
+# TURNSTILE_REQUIRED = "true"
 # Bearer JWTs for command-center-desktop and command-center-mobile are always accepted.
 # Set SSO_CLIENT_ID to verify bearer JWTs for another registered client. Without CORE_SSO_URL,
 # SSO_ISSUER_URL defaults to https://auth.blasto.dev and must match iss exactly.

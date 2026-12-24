@@ -39,7 +39,15 @@
     "env":{"url":"CORE_SSO_URL","client_id":"CORE_SSO_CLIENT_ID","client_secret":"CORE_SSO_CLIENT_SECRET"},
     "aliases":{"url":"SSO_ISSUER_URL","client_id":"SSO_CLIENT_ID"},"default_client_id":"command-center",
     "native_client_ids":["command-center-desktop","command-center-mobile"],
-    "binding":"CORE","cookie":"cc_session","introspection_cache_seconds":15
+    "binding":"CORE","cookie":"cc_session","introspection_cache_seconds":15,
+    "turnstile":{
+      "optional":true,
+      "env":{"site_key":"TURNSTILE_SITE_KEY","secret_key":"TURNSTILE_SECRET_KEY","required":"TURNSTILE_REQUIRED"},
+      "disabled":"Neither key is set and TURNSTILE_REQUIRED is not true.",
+      "enabled":"Both keys are set, or TURNSTILE_REQUIRED is true. Partial configuration fails closed.",
+      "login":"POST /api/auth/login requires a valid cf-turnstile-response verified at https://challenges.cloudflare.com/turnstile/v0/siteverify with success true, the request hostname and action login.",
+      "unaffected":["GET /api/auth/sso/login","GET /api/auth/sso/callback","bearer"]
+    }
   },
   "routes": [
     "GET /api/auth/session","POST /api/auth/login","POST /api/auth/logout",

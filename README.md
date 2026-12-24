@@ -56,6 +56,9 @@ Set the following variables in the deployment environment. Keep bearer secrets i
 | `CORE_SSO_CLIENT_SECRET` | Client secret from Core. Together with the URL it enables browser sign-in. It also signs the session cookie, so rotating it signs browsers out. |
 | `SSO_CLIENT_ID` | Optional. One more client ID accepted for bearer tokens, in addition to `CORE_SSO_CLIENT_ID`, `command-center-desktop` and `command-center-mobile`. |
 | `SSO_ISSUER_URL` | Exact HTTPS issuer when `CORE_SSO_URL` is absent, default `https://auth.blasto.dev`. Configure an override only alongside the client ID. |
+| `TURNSTILE_SITE_KEY` | Optional public Turnstile site key. Leave unset with `TURNSTILE_SECRET_KEY` to disable Turnstile. |
+| `TURNSTILE_SECRET_KEY` | Optional Turnstile secret. Store it as a Worker secret, never in source. Both keys, or `TURNSTILE_REQUIRED=true`, enforce Turnstile on `POST /api/auth/login`. A partial configuration fails closed. |
+| `TURNSTILE_REQUIRED` | Optional. Set to `true` to require Turnstile even before both keys are present. Incomplete keys then refuse password login. |
 | `LICENSE_TENANT_ID` | Optional tenant in the signed license, for a single-tenant installation. Without it, the tenant of each session must match the license. |
 | `ASTRA_MODEL_ID` | Required model pin, `astra-6.3-ultra`. |
 | `CORE` | Optional service binding to Core. With `CORE_SSO_URL` set, token, introspection, revocation and key requests use it instead of HTTPS. It also enables Trust & Guardrails. Enable the commented service block in wrangler.toml with the deployed service name. |
@@ -97,7 +100,7 @@ At sign-in or session exchange, Blasto Core signs the top-level `surface` or `cc
 
 Blasto Core is the only account store. `GET /api/auth/sso/login` starts an authorization code flow with PKCE and the callback sets the HttpOnly `cc_session` cookie. It holds the Core session ID, its expiry and an HMAC. The Worker checks the session and the current `command_center` role with Core `/introspect` and keeps the answer in memory for up to 15 seconds. If Core is unavailable, browser sessions are refused.
 
-Sign-out revokes the Core session and then opens Core `/logout`, which signs the user out of every app. Core also reports ended sessions to `/api/auth/sso/backchannel-logout`. Existing clients can still post a username or email and password to `/api/auth/login`, which passes them to Core. See [Self-hosting](docs/self-hosting.md#browser-sign-in) for setup.
+Sign-out revokes the Core session and then opens Core `/logout`, which signs the user out of every app. Core also reports ended sessions to `/api/auth/sso/backchannel-logout`. Existing clients can still post a username or email and password to `/api/auth/login`, which passes them to Core. When Turnstile is configured, that password route also requires a valid `cf-turnstile-response`. Browser PKCE sign-in and bearer tokens are unchanged. See [Self-hosting](docs/self-hosting.md#browser-sign-in) for setup.
 
 Core can allow or deny individual `command_center` permissions. The Worker reports these in `/api/auth/session` but authorizes resources by role and scope. To restrict someone, change their role in Core.
 
