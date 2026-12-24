@@ -33,6 +33,8 @@ jobs:
         with:
           node-version: 22
       - run: npm install --no-audit --no-fund
+      - name: Verify Blasto source and Wasm checksums
+        run: node scripts/build-blasto.mjs --check
       - run: npm run typecheck
       - run: npm run build
       - name: Bundle the Worker for each database that setup offers
