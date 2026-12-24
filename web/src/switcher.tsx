@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState} from 'react'
 import './switcher.css'
+import {kit} from './ui'
 
 export type Destination={
   id:string,name:string,icon_key:string,web_url:string,uri_scheme:string|null,sso_handoff:boolean
@@ -65,6 +66,8 @@ function Interactive({state,t}:{state:SwitcherState,t:Translate}){
       if(!(e.metaKey||e.ctrlKey)||e.key.toLowerCase()!=='k'||e.altKey||e.isComposing)return
       if(mode!=='jump'&&document.querySelector('dialog[open]'))return
       e.preventDefault()
+      // The navigation sheet traps focus, so it has to close before the dialog opens.
+      kit()?.closeNavSheet()
       if(mode==='jump'){search.current?.focus();return}
       previous.current=mode==='menu'||document.activeElement===document.body?trigger.current:document.activeElement as HTMLElement
       setQuery('');setIndex(0);setMode('jump')
@@ -152,8 +155,12 @@ function Interactive({state,t}:{state:SwitcherState,t:Translate}){
   </div>
 }
 
-export function AppSwitcher({session,load,t}:{session:object|null,load:()=>Promise<SwitcherState|null>,t:Translate}){
+export function AppSwitcher({session,load,t,onApps}:{
+  session:object|null,load:()=>Promise<SwitcherState|null>,t:Translate,onApps?:(apps:Destination[])=>void
+}){
   const [state,setState]=useState<SwitcherState|null>(null)
+  // The navigation sheet lists the same destinations.
+  useEffect(()=>onApps?.(state?.entitled_apps??[]),[state,onApps])
   useEffect(()=>{
     if(!session){setState(null);return}
     let sequence=0,last=0

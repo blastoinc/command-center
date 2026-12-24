@@ -7,7 +7,7 @@ import sync from '../../shared/sync-hub.js'
 import access from '../../shared/rbac.js'
 import trust from '../../shared/trust-guardrails.js'
 import {verifyBearer,type Binding,type SsoConfig} from './sso.ts'
-import {backchannel,browserSession,handleAuth,ssoEnabled} from './core-sso.ts'
+import {backchannel,browserSession,handleAuth,profileTheme,ssoEnabled,themePath} from './core-sso.ts'
 
 type Data = Record<string, any>
 export type Env = SsoConfig & LicenseEnv & {
@@ -136,6 +136,9 @@ export default {
           || (!cors&&request.headers.has('origin')&&request.headers.get('origin')!==url.origin))) return json({},403)
         if(url.pathname.startsWith('/api/auth/'))
           return await handleAuth(request,url,env,cookies,()=>authenticate(request,env,cookies))
+        // A personal display setting on the Core account. It reads no tenant data, so it needs no license.
+        if(url.pathname===themePath)
+          return await profileTheme(request,env,()=>authenticate(request,env,cookies))
         const session=await authenticate(request,env,cookies)
         if(!session) return json({},401)
         const error=surfaceError(session)

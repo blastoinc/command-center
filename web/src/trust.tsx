@@ -1,4 +1,5 @@
 import {createContext,useContext,useEffect,useRef,useState,type FormEvent} from 'react'
+import {ActionButton,StatusStrip,SubmitButton,explain,kit,mayLeave,submitForm} from './ui'
 
 const tabs=['approvals','hard_caps','audit','scoped_leases','kill_switch','circuit_breakers','dry_run'] as const
 type Tab=typeof tabs[number]
@@ -39,7 +40,9 @@ type Props={flags:Flags,t:(key:string)=>string,lang:string,owner:boolean,
 type Tools=Props & {
   call:(method:string,path:string,body?:unknown)=>Promise<any>,
   number:(n:number)=>string,date:(iso:string|number)=>string,
-  run:(work:()=>Promise<string|void>)=>void,revision:number,
+  /** Runs a write for a button, records the result in the drawer and reloads what it shows. */
+  act:(work:()=>Promise<string|void>)=>()=>Promise<void>,
+  revision:number,reload:()=>void,
   grants:Map<string,Grant>
 }
 const Context=createContext<Tools>(null!)
@@ -48,23 +51,22 @@ const id=encodeURIComponent
 const fields=(form:HTMLFormElement)=>Object.fromEntries([...new FormData(form)].filter(([,value])=>value!=='')) as Record<string,string>
 const risks=['read','write_reversible','high_risk']
 
-function ErrorNotice({error}:{error:Failure}){
+function ErrorNotice({error,retry}:{error:Failure,retry?:()=>void}){
   const {t}=useTools()
-  const key='trust_'+error.code
-  return <p role="alert">{error.mfa?t('trustMfa'):t(key)===key?t('invalid'):t(key)}
-    {error.metric&&' · '+t(error.metric)}{error.frozen&&' · '+t('frozen')}</p>
+  return <div role="alert" className="action-error"><span className="action-error-message">{explain(error,t).message}</span>
+    {retry&&<button type="button" className="link-btn" onClick={retry}>{t('ui_retry')}</button>}</div>
 }
 
 function useRead<T>(path:string,interval=0,body?:Target){
   const {call,revision}=useTools()
-  const [state,setState]=useState<{path:string,data?:T,error?:Failure}>({path})
+  const [state,setState]=useState<{path:string,data?:T,at?:number,error?:Failure}>({path})
   useEffect(()=>{
     let closed=false
     let timer:number
     async function read(){
       try{
         const data=body?await call('POST',path,{action:'standards.remediate',payload:body}):await call('GET',path)
-        if(!closed) setState({path,data})
+        if(!closed) setState({path,data,at:Date.now()})
       }catch(error){if(!closed)setState({path,error:error as Failure||{}})}
       if(!closed&&interval) timer=window.setTimeout(read,interval)
     }
@@ -74,8 +76,8 @@ function useRead<T>(path:string,interval=0,body?:Target){
   return state.path===path?state:{path}
 }
 function Loading({error}:{error?:Failure}){
-  const {t}=useTools()
-  return error?<ErrorNotice error={error}/>:<p role="status">{t('loading')}</p>
+  const {t,reload}=useTools()
+  return error?<ErrorNotice error={error} retry={reload}/>:<p role="status">{t('loading')}</p>
 }
 
 export function Guardrails(props:Props){
@@ -91,9 +93,7 @@ export function Guardrails(props:Props){
 
 function Drawer(props:Props&{screen:Screen,tab?:Tab,grants:Map<string,Grant>}){
   const {t,flags,lang,request,screen,tab,open}=props
-  const [busy,setBusy]=useState(false)
-  const [message,setMessage]=useState('')
-  const [error,setError]=useState<Failure|undefined>(screen.error)
+  const [result,setResult]=useState<{text:string,at:number}|null>(null)
   const [revision,refresh]=useState(0)
   const locale=lang==='es'?'es-ES':'en-US'
   const number=(n:number)=>n.toLocaleString(locale,{maximumFractionDigits:6})
@@ -103,78 +103,88 @@ function Drawer(props:Props&{screen:Screen,tab?:Tab,grants:Map<string,Grant>}){
     if(reply instanceof Blob||reply?.ok===true&&reply.api_version==='v1') return reply
     throw {code:'unavailable'}
   }
-  async function run(work:()=>Promise<string|void>){
-    if(busy)return
-    setBusy(true);setError(undefined);setMessage('')
+  const reload=()=>refresh(x=>x+1)
+  const act=(work:()=>Promise<string|void>)=>async()=>{
+    setResult(null)
     try{
-      const result=await work()
-      setMessage(result||t('saved'))
-      refresh(x=>x+1)
-    }catch(e){setError(e as Failure||{})}
-    finally{setBusy(false)}
+      const text=await work()
+      setResult({text:text||'',at:Date.now()})
+      reload()
+    }catch(error){throw explain(error,t)}
   }
-  return <Context.Provider value={{...props,call,number,date,run,revision}}>
+  const leave=(next:Screen|null)=>{if(mayLeave(t))open(next)}
+  return <Context.Provider value={{...props,call,number,date,act,revision,reload}}>
     <aside className="trust" aria-label={t('trust')}>
-      <button autoFocus onClick={()=>open(null)}>{t('close')}</button>
+      <button type="button" className="btn btn-ghost" autoFocus onClick={()=>leave(null)}>{t('close')}</button>
       <h2>{t('trust')}</h2>
-      {flags.secret_redaction&&<small className="redacted">{t('redaction')}</small>}
-      {!screen.approval&&<nav>{tabs.filter(key=>flags[key]).map(key=>
-        <button key={key} className={key==='kill_switch'?'stop':''} aria-pressed={tab===key}
-          onClick={()=>open({tab:key})}>{t(key)}</button>)}</nav>}
-      {message&&<p role="status" className="clear">{message}</p>}
-      {error&&<ErrorNotice error={error}/>}
-      <fieldset className="controls" disabled={busy}>
-        {screen.approval?<Review approval={screen.approval} confirm={screen.confirm}/>:
-          tab==='approvals'?<Queue/>:tab==='hard_caps'?<Caps/>:tab==='audit'?<Log/>:
-          tab==='scoped_leases'?<Leases/>:tab==='kill_switch'?<Stops/>:tab==='circuit_breakers'?<Breakers/>:
-          screen.target?<Simulation target={screen.target}/>:tab==='dry_run'?<p>{t('dryHint')}</p>:null}
-      </fieldset>
+      {flags.secret_redaction&&<span className="pill pill-success">{t('redaction')}</span>}
+      {!screen.approval&&<nav aria-label={t('trust')}>{tabs.filter(key=>flags[key]).map(key=>
+        <button type="button" key={key} className={'btn '+(key==='kill_switch'?'btn-danger':'btn-secondary')} aria-pressed={tab===key}
+          onClick={()=>leave({tab:key})}>{t(key)}</button>)}</nav>}
+      {result&&<StatusStrip kind="success" label={t('saved')} summary={result.text} at={result.at} lang={locale}/>}
+      {screen.error&&<ErrorNotice error={screen.error}/>}
+      {screen.approval?<Review approval={screen.approval} confirm={screen.confirm}/>:
+        tab==='approvals'?<Queue/>:tab==='hard_caps'?<Caps/>:tab==='audit'?<Log/>:
+        tab==='scoped_leases'?<Leases/>:tab==='kill_switch'?<Stops/>:tab==='circuit_breakers'?<Breakers/>:
+        screen.target?<Simulation target={screen.target}/>:tab==='dry_run'?<p>{t('dryHint')}</p>:null}
     </aside>
   </Context.Provider>
 }
 
+const riskPills:Record<Risk,string>={read:'neutral',write_reversible:'info',high_risk:'danger'}
+function RiskPill({tier}:{tier:Risk}){
+  const {t}=useTools()
+  return <span className={'pill pill-'+(riskPills[tier]??'neutral')}>{t(tier)}</span>
+}
+/** When a polled list was last read, so nobody has to guess whether it is current. */
+function Updated({at}:{at?:number}){
+  const {t,lang}=useTools()
+  return at===undefined?null:<StatusStrip kind="info" label={t('live')} summary={t('updatedAt')} at={at} lang={lang} live={false}/>
+}
 function Preview({value}:{value:unknown}){
   const {t}=useTools()
   return <><small>{t('redactedPreview')}</small><pre>{JSON.stringify(value,null,2)}</pre></>
 }
 function Review({approval:a,confirm}:{approval:Approval,confirm?:()=>Promise<void>}){
-  const {t,date,run,call,flags}=useTools()
+  const {t,date,act,call,flags}=useTools()
   const [status,setStatus]=useState(a.status)
   const [reason,setReason]=useState('')
-  function decide(choice:'approve'|'deny'){
-    run(async()=>{
-      const reply=await call('POST','/approvals/'+id(a.id)+'/'+choice,reason.trim()?{reason}: {})
-      setStatus(reply.approval.status)
-      return t(reply.approval.status)
-    })
-  }
+  const decide=(choice:'approve'|'deny')=>act(async()=>{
+    const reply=await call('POST','/approvals/'+id(a.id)+'/'+choice,reason.trim()?{reason}: {})
+    setStatus(reply.approval.status)
+    return t(reply.approval.status)
+  })
+  const waiting=status==='pending'&&flags.approvals
   return <article>
-    <strong>{a.action}</strong> · <span className={a.risk_tier}>{t(a.risk_tier)}</span>
+    <strong>{a.action}</strong> <RiskPill tier={a.risk_tier}/>
     <p>{t('actor')} · {a.actor||a.user} · {t('surface')} · {t(a.surface)}</p>
     <small>{date(a.created_at)} · {a.id}</small>
     <p>{t('reason')} · {a.reason||t('noReason')}</p>
     <Preview value={a.preview}/>
-    {status==='pending'&&flags.approvals&&<>
+    {waiting&&<>
       <label>{t('decisionNote')}<input maxLength={1000} value={reason} onChange={e=>setReason(e.target.value)}/></label>
-      <button className="primary" onClick={()=>decide('approve')}>{t('approve')}</button>
-      <button onClick={()=>decide('deny')}>{t('deny')}</button>
+      <div className="action-group">
+        <ActionButton className="btn-primary" action={decide('approve')}>{t('approve')}</ActionButton>
+        <ActionButton className="btn-danger" action={decide('deny')}>{t('deny')}</ActionButton>
+      </div>
     </>}
     {confirm&&status!=='denied'&&<><p>{t('confirmApproved')}</p>
-      <button disabled={status==='pending'&&flags.approvals} onClick={()=>run(confirm)}>{t('remediate')}</button></>}
+      <ActionButton disabled={waiting} title={waiting?t('approvalFirst'):undefined} action={act(confirm)}>{t('remediate')}</ActionButton></>}
   </article>
 }
 function Queue(){
   const {t}=useTools()
-  const {data,error}=useRead<{approvals:Approval[]}>('/approvals?status=pending',15000)
+  const {data,at,error}=useRead<{approvals:Approval[]}>('/approvals?status=pending',15000)
   if(!data)return <Loading error={error}/>
-  return data.approvals.length?<>{data.approvals.map(a=><Review key={a.id} approval={a}/>)}</>:<p>{t('clear')}</p>
+  return <><Updated at={at}/>
+    {data.approvals.length?data.approvals.map(a=><Review key={a.id} approval={a}/>):<p>{t('clear')}</p>}</>
 }
 
 function Windows({rows}:{rows:Headroom[]}){
   const {t,number,lang}=useTools()
   return <>{rows.map((h,i)=>{
     const frozen=h.limit!==null&&(h.remaining===0||h.used>=h.limit)
-    return <p key={i} className={frozen?'high_risk':h.threshold?'warning':''}>
+    return <p key={i} className={frozen?'frozen':h.threshold?'warning':''}>
       <strong>{t(h.scope)} {h.bot_id} · {t(h.period)} · {t(h.metric)}</strong><br/>
       {h.date} · {number(h.used)} / {h.limit===null?t('unlimited'):number(h.limit)}
       {frozen?' · '+t('frozen'):h.threshold?' · '+(h.threshold/100).toLocaleString(lang,{style:'percent'}):''}
@@ -182,7 +192,7 @@ function Windows({rows}:{rows:Headroom[]}){
   })}</>
 }
 function Caps(){
-  const {t,run,call}=useTools()
+  const {t,act,call,lang}=useTools()
   const [scope,setScope]=useState('user')
   const [bot,setBot]=useState('')
   const {data,error}=useRead<{policies:Policy[]}>('/caps')
@@ -190,30 +200,33 @@ function Caps(){
   const current=data?.policies.find(p=>p.scope===scope&&p.bot_id===(bot||undefined))
   const periods=['daily','monthly'] as const
   function save(e:FormEvent<HTMLFormElement>){
-    e.preventDefault()
-    const values=fields(e.currentTarget)
-    const limits=Object.fromEntries(periods.map(period=>[period,Object.fromEntries(metrics.flatMap(metric=>{
-      const value=values[period+metric]
-      return value===undefined?[]:[[metric,Number(value)]]
-    }))]))
-    run(async()=>{await call('PUT','/caps',{scope,bot_id:bot||undefined,...limits})})
+    const form=e.currentTarget
+    submitForm(e,act(async()=>{
+      const values=fields(form)
+      const limits=Object.fromEntries(periods.map(period=>[period,Object.fromEntries(metrics.flatMap(metric=>{
+        const value=values[period+metric]
+        return value===undefined?[]:[[metric,Number(value)]]
+      }))]))
+      await call('PUT','/caps',{scope,bot_id:bot||undefined,...limits})
+    }),{pending:t('ui_saving'),done:t('savedLabel'),track:true})
   }
   return <>
-    <label>{t('scope')}<select value={scope} onChange={e=>{setScope(e.target.value);setBot('')}}>
+    <label>{t('scope')}<select value={scope} onChange={e=>{if(mayLeave(t)){setScope(e.target.value);setBot('')}}}>
       {['user','tenant','bot'].map(x=><option key={x} value={x}>{t(x)}</option>)}
     </select></label>
-    {scope==='bot'&&<form onSubmit={e=>{e.preventDefault();setBot(fields(e.currentTarget).bot)}}>
-      <label>{t('bot_id')}<input name="bot" required list="policies" onChange={()=>setBot('')}/></label>
+    {scope==='bot'&&<form onSubmit={e=>{e.preventDefault();if(mayLeave(t))setBot(fields(e.currentTarget).bot)}}>
+      <label>{t('bot_id')}<input name="bot" required list="policies"
+        onChange={()=>{if(!kit().hasUnsavedChanges())setBot('')}}/></label>
       <datalist id="policies">{data?.policies.filter(p=>p.bot_id).map(p=><option key={p.bot_id} value={p.bot_id}/>)}</datalist>
-      <button>{t('loadBot')}</button>
+      <button className="btn btn-secondary">{t('loadBot')}</button>
     </form>}
     {usage.data?<>
-      {usage.data.frozen&&<p role="alert">{t('frozen')}</p>}
+      {usage.data.frozen?<StatusStrip kind="danger" label={t('frozen')} at={usage.at} lang={lang}/>:<Updated at={usage.at}/>}
       <Windows rows={usage.data.alerts}/>
       <details><summary>{t('windows')}</summary><Windows rows={usage.data.headroom}/></details>
     </>:<Loading error={usage.error}/>}
     {!data?<Loading error={error}/>:(scope!=='bot'||bot)&&
-      <form key={JSON.stringify([scope,bot,current?.revision])} onSubmit={save}>
+      <form key={JSON.stringify([scope,bot])} onSubmit={save} onInput={e=>kit().setFormDirty(e.currentTarget,'dirty')}>
         <strong>{t(scope)} {bot}</strong>
         <small>{t('capHint')}</small>
         {periods.map(period=><fieldset key={period} className="grid"><legend>{t(period)}</legend>
@@ -223,13 +236,14 @@ function Caps(){
               placeholder={t('unlimited')} defaultValue={current?.[period][metric]}/>
           </label>)}
         </fieldset>)}
-        <button type="submit">{t('saveCaps')}</button>
+        <div className="form-actions"><SubmitButton>{t('saveCaps')}</SubmitButton>
+          <span className="form-status" role="status"/></div>
       </form>}
   </>
 }
 
 function Log(){
-  const {t,call,run,date,flags}=useTools()
+  const {t,call,act,date,flags}=useTools()
   const [query,setQuery]=useState('')
   const {data,error}=useRead<{entries:Audit[]}>('/audit'+(query?'?'+query:''))
   function filter(e:FormEvent<HTMLFormElement>){
@@ -238,20 +252,18 @@ function Log(){
     for(const key of ['from','to']) if(values[key]) values[key]=new Date(values[key]).toISOString()
     setQuery(new URLSearchParams(values).toString())
   }
-  function download(format:'csv'|'json'){
-    run(async()=>{
-      const params=new URLSearchParams(query)
-      params.set('format',format)
-      const result=await call('GET','/audit/export?'+params)
-      const file=format==='csv'?result:new Blob([JSON.stringify(result,null,2)],{type:'application/json'})
-      const link=document.createElement('a')
-      link.href=URL.createObjectURL(file)
-      link.download='audit.'+format
-      link.click()
-      setTimeout(()=>URL.revokeObjectURL(link.href),1000)
-      return t('exported')
-    })
-  }
+  const download=(format:'csv'|'json')=>act(async()=>{
+    const params=new URLSearchParams(query)
+    params.set('format',format)
+    const result=await call('GET','/audit/export?'+params)
+    const file=format==='csv'?result:new Blob([JSON.stringify(result,null,2)],{type:'application/json'})
+    const link=document.createElement('a')
+    link.href=URL.createObjectURL(file)
+    link.download='audit.'+format
+    link.click()
+    setTimeout(()=>URL.revokeObjectURL(link.href),1000)
+    return t('exported')
+  })
   return <>
     <form onSubmit={filter}>
       <label>{t('search')}<input name="q" type="search"/></label>
@@ -265,14 +277,16 @@ function Log(){
           <label>{t('limit')}<input name="limit" type="number" min={1} max={1000} defaultValue={100}/></label>
         </div>
       </details>
-      <button type="submit">{t('applyFilters')}</button>
+      <button type="submit" className="btn btn-primary">{t('applyFilters')}</button>
     </form>
     {!data?<Loading error={error}/>:<>
-      <button onClick={()=>download('json')}>{t('exportJson')}</button>
-      <button onClick={()=>download('csv')}>{t('exportCsv')}</button>
+      <div className="action-group">
+        <ActionButton action={download('json')}>{t('exportJson')}</ActionButton>
+        <ActionButton action={download('csv')}>{t('exportCsv')}</ActionButton>
+      </div>
       {!data.entries.length&&<p>{t('noResults')}</p>}
       {data.entries.map(entry=><article key={entry.id}>
-        <strong>{entry.action}</strong> · {t(entry.risk_tier)} · {t(entry.decision)}
+        <strong>{entry.action}</strong> <RiskPill tier={entry.risk_tier}/> {t(entry.decision)}
         <p>{date(entry.at)} · {entry.actor} · {t(entry.surface)}</p>
         <small>{[entry.tenant,entry.bot_id,entry.task_id,entry.id].filter(Boolean).join(' · ')}</small>
         <details><summary>{t('inspect')}</summary>
@@ -280,10 +294,10 @@ function Log(){
           <strong>{t('outputs')}</strong><pre>{JSON.stringify(entry.outputs,null,2)}</pre>
         </details>
         {flags.undo&&entry.risk_tier==='write_reversible'&&entry.undo&&Object.keys(entry.undo).length>0&&
-          <button onClick={()=>run(async()=>{
+          <ActionButton action={act(async()=>{
             const result=await call('POST','/audit/'+id(entry.id)+'/undo',{})
             return t('undone')+' · '+result.audit_id
-          })}>{t('undo')}</button>}
+          })}>{t('undo')}</ActionButton>}
       </article>)}
     </>}
   </>
@@ -292,7 +306,7 @@ function Log(){
 const scopes=['email:read','email:draft','email:send','calendar:read','calendar:write','payments:read',
   'payments:charge','files:read','contacts:read','tasks:read','tasks:write','jobs:submit','connector:invoke']
 function Leases(){
-  const {grants,t,date,owner,run,call,revision}=useTools()
+  const {grants,t,date,owner,act,call,revision}=useTools()
   const [active,setActive]=useState<Lease[]>([])
   const [error,setError]=useState<Failure|undefined>(undefined)
   useEffect(()=>{
@@ -324,10 +338,9 @@ function Leases(){
     return ()=>{closed=true;clearTimeout(timer)}
   },[revision])
   function issue(e:FormEvent<HTMLFormElement>){
-    e.preventDefault()
     const form=e.currentTarget
-    const {ttl_seconds,scopes,...context}=fields(form)
-    run(async()=>{
+    submitForm(e,act(async()=>{
+      const {ttl_seconds,scopes,...context}=fields(form)
       const result=await call('POST','/leases',{...context,ttl_seconds:Number(ttl_seconds),
         scopes:[...new Set(scopes.split(/[,\s]+/).filter(Boolean))]})
       const {lease,lease_token}=result
@@ -335,16 +348,14 @@ function Leases(){
       window.setTimeout(()=>grants.delete(lease.id),Math.max(0,lease.expires_at*1000-Date.now()))
       form.reset()
       return t('issued')
-    })
+    }))
   }
-  function revoke(key:string){
-    run(async()=>{
-      await call('POST','/leases/'+id(key)+'/revoke',{})
-      grants.delete(key)
-      setActive(list=>list.filter(x=>x.id!==key))
-      return t('revoked')
-    })
-  }
+  const revoke=(key:string)=>act(async()=>{
+    await call('POST','/leases/'+id(key)+'/revoke',{})
+    grants.delete(key)
+    setActive(list=>list.filter(x=>x.id!==key))
+    return t('revoked')
+  })
   return <>
     <h3>{t('activeLeases')}</h3><small>{t('sessionLeases')}</small>
     {error&&<ErrorNotice error={error}/>}
@@ -352,14 +363,14 @@ function Leases(){
       <strong>{lease.bot_id} · {lease.task_id}</strong>
       <p>{[lease.store_id,lease.org_id,lease.id].filter(Boolean).join(' · ')}</p>
       <p>{lease.scopes.join(', ')}</p>
-      <small>{t('expiry')} · {date(lease.expires_at*1000)}</small><br/>
-      <button onClick={()=>run(async()=>{
+      <small>{t('expiry')} · {date(lease.expires_at*1000)}</small>
+      <div className="action-group"><ActionButton action={act(async()=>{
         const grant=grants.get(lease.id)
         if(!grant||grant.lease.expires_at<=Date.now()/1000)throw {code:'invalid_lease'}
         await navigator.clipboard.writeText(grant.lease_token)
         return t('copied')
-      })}>{t('copySecret')}</button>
-      <button onClick={()=>revoke(lease.id)}>{t('revoke')}</button>
+      })}>{t('copySecret')}</ActionButton>
+      <ActionButton className="btn-danger" action={revoke(lease.id)}>{t('revoke')}</ActionButton></div>
     </article>)}
     {owner&&<form onSubmit={issue}>
       <strong>{t('issueLease')}</strong>
@@ -368,50 +379,51 @@ function Leases(){
       <label>{t('scopes')}<input name="scopes" list="scopes" required/></label>
       <datalist id="scopes">{scopes.map(s=><option key={s} value={s}/>)}</datalist>
       <label>{t('ttl')}<input name="ttl_seconds" required type="number" min={1} max={900} defaultValue={300}/></label>
-      <button type="submit">{t('issueLease')}</button>
+      <div className="form-actions"><SubmitButton>{t('issueLease')}</SubmitButton></div>
     </form>}
-    <form onSubmit={e=>{e.preventDefault();revoke(fields(e.currentTarget).lease)}}>
-      <label>{t('leaseId')}<input name="lease" required/></label><button>{t('revoke')}</button>
+    <form onSubmit={e=>submitForm(e,form=>revoke(fields(form).lease)())}>
+      <label>{t('leaseId')}<input name="lease" required/></label>
+      <div className="form-actions"><SubmitButton className="btn-danger">{t('revoke')}</SubmitButton></div>
     </form>
   </>
 }
 
-function Reason({action,submit}:{action:string,submit:(reason:string)=>void}){
+function Reason({action,pending,submit}:{action:string,pending?:string,submit:(reason:string)=>()=>Promise<void>}){
   const {t}=useTools()
-  return <form onSubmit={e=>{e.preventDefault();submit(fields(e.currentTarget).reason.trim())}}>
+  return <form onSubmit={e=>submitForm(e,form=>submit(fields(form).reason.trim())(),{pending})}>
     <label>{t('reason')}<input name="reason" required maxLength={1000} pattern=".*\S.*"/></label>
-    <button>{t(action)}</button>
+    <div className="form-actions"><SubmitButton>{t(action)}</SubmitButton></div>
   </form>
 }
 function Stops(){
-  const {t,owner,date,number,call,run}=useTools()
+  const {t,owner,date,number,call,act,lang}=useTools()
   const [scope,setScope]=useState('user')
-  const {data,error}=useRead<{paused:boolean,stops:Stop[]}>('/kill-switch',15000)
+  const {data,at,error}=useRead<{paused:boolean,stops:Stop[]}>('/kill-switch',15000)
   function pause(e:FormEvent<HTMLFormElement>){
-    e.preventDefault()
-    const input=fields(e.currentTarget)
-    run(async()=>{
-      const {drained}=await call('POST','/kill-switch/pause',{scope,...input})
+    const form=e.currentTarget
+    submitForm(e,act(async()=>{
+      const {drained}=await call('POST','/kill-switch/pause',fields(form))
       return [t('paused'),t('drainedJobs')+' '+number(drained.jobs),t('drainedApprovals')+' '+number(drained.approvals),
         t('revokedLeases')+' '+number(drained.leases)].join(' · ')
-    })
+    }),{pending:t('pausing'),done:t('paused')})
   }
   return <>
     <form onSubmit={pause}>
-      <label>{t('scope')}<select value={scope} onChange={e=>setScope(e.target.value)}>
+      <label>{t('scope')}<select name="scope" value={scope} onChange={e=>setScope(e.target.value)}>
         {['user','bot','store','org'].map(x=><option key={x} value={x}>{t(x)}</option>)}
       </select></label>
       {scope!=='user'&&<label>{t(scope+'_id')}<input key={scope} name="scope_id" required/></label>}
       <small>{t('pauseHint')}</small>
-      <button className="stop" type="submit">{t('pauseAll')}</button>
+      <div className="form-actions"><SubmitButton className="btn-danger-confirm">{t('pauseAll')}</SubmitButton></div>
     </form>
     {!data?<Loading error={error}/>:<>
-      <h3>{data.paused?t('activeStops'):t('noStops')}</h3>
+      <StatusStrip kind={data.paused?'danger':'success'} label={t(data.paused?'activeStops':'noStops')}
+        summary={t('updatedAt')} at={at} lang={lang}/>
       {data.stops.map(stop=><article key={stop.id}>
         <strong>{t(stop.scope)} · {stop.scope_id}</strong>
         <p>{stop.reason}</p>
         <small>{stop.actor} {stop.at&&date(stop.at)}</small>
-        {(stop.scope!=='global'||owner)&&<Reason action="resume" submit={reason=>run(async()=>{
+        {(stop.scope!=='global'||owner)&&<Reason action="resume" pending={t('resuming')} submit={reason=>act(async()=>{
           const {scope,scope_id}=stop
           await call('POST','/kill-switch/resume',{scope,reason,
             ...(['bot','store','org'].includes(scope)?{scope_id}:{})})
@@ -423,17 +435,18 @@ function Stops(){
 }
 
 function Breakers(){
-  const {t,call,run,date,number}=useTools()
-  const {data,error}=useRead<{rules:Rule[],alerts:Alert[]}>('/breakers',15000)
+  const {t,call,act,date,number}=useTools()
+  const {data,at,error}=useRead<{rules:Rule[],alerts:Alert[]}>('/breakers',15000)
   if(!data)return <Loading error={error}/>
   const alerts=[...new Map(data.alerts.map(a=>[a.id,a])).values()]
   return <>
+    <Updated at={at}/>
     <p>{t('resetHint')}</p>
     {!data.rules.length&&<p>{t('noRules')}</p>}
     {data.rules.map(rule=><article key={rule.id}>
-      <strong className={rule.open?'high_risk':''}>{t(rule.open?'tripped':'closed')}</strong> · {rule.bot_id} · {rule.service}
+      <span className={'pill pill-'+(rule.open?'danger':'success')}>{t(rule.open?'tripped':'closed')}</span> {rule.bot_id} · {rule.service}
       <p>{t(rule.signal)} · {number(rule.threshold)} / {number(rule.window_seconds)} {t('seconds')}</p>
-      {rule.open&&<Reason action="resetBreaker" submit={reason=>run(async()=>{
+      {rule.open&&<Reason action="resetBreaker" submit={reason=>act(async()=>{
         await call('POST','/breakers/'+id(rule.id)+'/reset',{reason})
         return t('resetHint')
       })}/>}
@@ -446,18 +459,18 @@ function Breakers(){
 }
 
 function Simulation({target}:{target:Target}){
-  const {t,screen,run}=useTools()
+  const {t,screen,act}=useTools()
   const review=screen?.confirm
   const {data,error}=useRead<Decision>('/dry-run',0,target)
   if(!data)return <Loading error={error}/>
   return <article>
-    <strong>{t(data.decision==='deny'?'denied':data.decision)} · {t(data.risk_tier)}</strong>
+    <strong>{t(data.decision==='deny'?'denied':data.decision)}</strong> <RiskPill tier={data.risk_tier}/>
     {data.code&&<ErrorNotice error={{code:data.code}}/>}
     <Preview value={data.preview}/>
     <h3>{t('effects')}</h3>
     {data.side_effects.map((effect,i)=><p key={i}>{effect}</p>)}
     <Windows rows={data.headroom}/>
     {review&&['allow','approval_required'].includes(data.decision)&&
-      <button className="primary" onClick={()=>run(review)}>{t('remediate')}</button>}
+      <ActionButton className="btn-primary" action={act(review)}>{t('remediate')}</ActionButton>}
   </article>
 }

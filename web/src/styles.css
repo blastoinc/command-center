@@ -1,59 +1,91 @@
-:root{font:16px/1.55 system-ui,sans-serif;color:#172d31;background:#f4f6f4;--teal:#086459;--line:#d6e0dd}
-*{box-sizing:border-box}
+/* Command Center layout on top of blasto-ui.css. Every color comes from the shared 06 Light and 03 Dark tokens. */
 body{margin:0}
-main{max-width:860px;margin:6vh auto;padding:1rem 5%}
-.actions,nav,form,.row{display:flex;align-items:center;gap:.55rem;flex-wrap:wrap}
-.actions{margin-bottom:3rem;justify-content:space-between}
-small,label,summary{color:#47605f}
-button,select,input,textarea{font:inherit;color:inherit;border:1px solid var(--line);border-radius:10px;background:white;padding:.65rem .85rem;min-height:44px;max-width:100%}
-button,summary,select{cursor:pointer}
-button:hover{border-color:var(--teal);color:var(--teal);background:#edfaf6}
-:focus-visible{outline:3px solid #249f90;outline-offset:3px}
-form{background:white;border:1px solid var(--line);padding:.65rem;border-radius:18px;box-shadow:0 8px 22px #103d3610}
-form input{flex:1;min-width:10rem;border:none}
-form button[type=submit]{background:var(--teal);color:white}
-.signin{max-width:420px;margin:0 auto;padding:1.5rem;text-align:center;background:white;border:1px solid var(--line);border-radius:18px}
-.signin h2{margin-top:0}
-.signin a{display:block;padding:.75rem 1rem;border-radius:12px;background:var(--teal);color:white;text-decoration:none}
-.signin-error[role=alert]{display:flex;align-items:flex-start;gap:.85rem;margin:0 0 1.15rem;padding:1.1rem 1.15rem;text-align:left;color:#fff;background:#b42318;border:3px solid #7a1210;border-radius:14px;box-shadow:0 10px 28px #7a121055;outline:none}
-.signin-error[role=alert] strong{display:block;font-size:1.2rem;font-weight:800;line-height:1.3;letter-spacing:-.02em}
-.signin-error[role=alert] p{margin:.4rem 0 0;font-size:1.05rem;font-weight:700;line-height:1.4;color:#fff}
-.signin-error-icon{flex:0 0 auto;display:grid;place-items:center;width:2.1rem;height:2.1rem;border-radius:999px;background:#fff;color:#b42318;font-size:1.35rem;font-weight:800;line-height:1}
-nav{margin:1.4rem 0 3.5rem}
-nav button{color:var(--teal);font-size:.93rem}
-h2{font-size:1.25rem;font-weight:600;letter-spacing:-.02em}
-.row{width:100%;text-align:left;margin:.55rem 0;padding:1.15rem;justify-content:space-between}
-.row small{color:#963b23}
-.clear{padding:1.5rem;border:1px solid #c0ded4;border-radius:12px;color:var(--teal);background:#eaf6f0}
-aside{position:fixed;right:0;top:48px;bottom:0;overflow:auto;width:min(100%,490px);background:white;padding:1.5rem;box-shadow:-15px 0 60px #122f3226;overflow-wrap:anywhere}
-aside button{margin:.3rem .3rem .3rem 0}
-aside>button:first-child{float:right}
-aside h2{min-height:45px}
-label,textarea,label input,label select{display:block;width:100%;margin:.65rem 0}
-details{margin:1rem 0;padding:.8rem;background:#f4f6f4;border-radius:8px}
-pre{white-space:pre-wrap;font-size:.86rem}
-[role=alert]{color:#912e13}
-@media(min-width:1250px){body:has(aside:not([hidden])) main{margin-right:500px}}
-[hidden]{display:none!important}
-fieldset{margin:.75rem 0;border:1px solid var(--line);border-radius:12px;padding:.75rem;min-width:0}
-fieldset fieldset{background:#08645906}
-input[type=checkbox]{display:inline-block;width:1.3rem;min-height:1.3rem;vertical-align:middle;margin-left:.75rem}
-section[role=alert]{padding:2rem;background:white;border:1px solid var(--line);border-radius:18px}
-section[role=alert] a{display:inline-block;background:var(--teal);color:white;padding:.7rem 1rem;border-radius:10px;margin:1rem 1rem 0 0}
+main{width:100%;max-width:860px;margin:0 auto;padding:24px max(16px,env(safe-area-inset-right,0px)) calc(48px + env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px))}
+h2{font:600 var(--blasto-text-section-title)/var(--blasto-leading-tight) var(--blasto-font-heading);letter-spacing:-.02em}
+h3{font:600 var(--blasto-text-md)/var(--blasto-leading-tight) var(--blasto-font-heading);margin:20px 0 8px}
+small,label,summary{color:var(--blasto-muted)}
+small{font-size:var(--blasto-text-sm)}
+label{display:block;margin:12px 0;font-weight:500}
+.status-strip-summary{flex:0 1 auto}
+input,select,textarea{
+  font:inherit;color:var(--blasto-ink);background:var(--blasto-surface);border:1px solid var(--blasto-line-strong);
+  min-height:var(--blasto-control-h);padding:8px 12px
+}
+textarea{resize:vertical}
+input::placeholder{color:var(--blasto-muted);opacity:1}
+label>input,label>select,label>textarea{display:block;width:100%;margin-top:6px}
+label>input[type=checkbox]{display:inline-block;width:22px;height:22px;min-height:22px;margin:0 0 0 12px;vertical-align:middle;accent-color:var(--blasto-accent)}
+label:has(>input[type=checkbox]){display:flex;align-items:center;justify-content:space-between;min-height:44px;margin:0}
+select,summary{cursor:pointer}
+summary{min-height:44px;align-content:center}
+fieldset{margin:12px 0;border:1px solid var(--blasto-line);border-radius:var(--blasto-radius-card);padding:12px;min-width:0}
+fieldset fieldset{background:var(--blasto-surface-alt)}
+legend{font-weight:600;padding:0 6px}
+details{margin:16px 0;padding:0 12px;background:var(--blasto-surface-alt);border:1px solid var(--blasto-line);border-radius:var(--blasto-radius-md)}
+details[open]{padding-bottom:12px}
+.action-error details{padding:0;margin:0;background:none;border:0}
+pre{margin:8px 0;padding:12px;white-space:pre-wrap;overflow:auto;max-height:18rem;background:var(--blasto-bg-sunken);border-radius:var(--blasto-radius-sm);font:var(--blasto-text-xs)/1.5 var(--blasto-font-mono)}
+.action-group,.form-actions{margin:12px 0}
+/* An error belongs below its group of buttons, not between them. */
+:is(.action-group,.form-actions)>.action-error{order:1;margin:0}
+.btn{text-align:center}
 
-button.stop,button.stop:hover{background:#a22e1d;border-color:#a22e1d;color:white;font-weight:600}
-button.stop:hover{background:#812315}
-.trust nav{margin:1rem 0;gap:0}
-.trust nav button{font-size:.88rem;padding:.5rem .65rem}
-.trust button[aria-pressed=true],.trust .primary{color:white;background:var(--teal)}
-.trust button.stop[aria-pressed=true]{background:#812315}
-.trust .controls{border:0;margin:0;padding:0}
-.trust .controls:disabled{opacity:.65}
-.trust article{border-top:1px solid var(--line);padding:1rem 0}
-.trust form{margin:.75rem 0;display:block;box-shadow:none;padding:1rem}
-.trust input{border:1px solid var(--line);min-width:0}
-.trust .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:.5rem}
+.overview{display:grid;justify-items:start;gap:10px;padding:var(--blasto-card-pad);border-radius:var(--blasto-radius-card)}
+.overview .page-title,.billing .page-title{margin:0}
+.overview .status-strip{width:100%;margin:4px 0 0}
+.chief{margin:16px 0}
+.chief label{margin-top:0}
+.chief .action-group{margin-bottom:0}
+.notice{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin:16px 0}
+.tiles{display:flex;flex-wrap:wrap;gap:8px;margin:20px 0 32px}
+.tiles .btn{padding-block:8px}
+.row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 12px;width:100%;margin:10px 0;color:var(--blasto-ink);font:inherit;text-align:left;cursor:pointer}
+.row:hover{border-color:var(--blasto-accent)}
+.row small{color:var(--blasto-warning-text)}
+.clear{padding:20px;border:1px solid var(--blasto-success-border);border-radius:var(--blasto-radius-card);color:var(--blasto-success-text);background:var(--blasto-success-bg)}
+
+.signin{max-width:420px;margin:6vh auto 0;text-align:center}
+.signin h2{margin-top:0}
+.signin .btn{width:100%}
+.signin-error[role=alert]{display:flex;align-items:flex-start;gap:14px;margin:0 0 18px;padding:16px;text-align:left;color:var(--blasto-on-danger);background:var(--blasto-danger-solid);border:2px solid var(--blasto-danger-text);border-radius:var(--blasto-radius-card);box-shadow:var(--blasto-shadow-raised);outline:none}
+.signin-error[role=alert] strong{display:block;font-size:18px;font-weight:700;line-height:1.3}
+.signin-error[role=alert] p{margin:6px 0 0;font-size:16px;font-weight:700;line-height:1.4}
+.signin-error-icon{flex:none;display:grid;place-items:center;width:34px;height:34px;border-radius:50%;background:var(--blasto-on-danger);color:var(--blasto-danger-solid);font-size:20px;font-weight:800;line-height:1}
+.billing{margin:6vh 0 32px}
+
+/* Drawers. On a phone they fill the page below the top bar. */
+aside{
+  position:fixed;z-index:90;right:0;bottom:0;top:calc(var(--blasto-topbar-h) + env(safe-area-inset-top,0px));
+  overflow:auto;overscroll-behavior:contain;width:min(100%,490px);
+  padding:20px max(16px,env(safe-area-inset-right,0px)) calc(24px + env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px));
+  background:var(--blasto-surface);border-left:1px solid var(--blasto-line);box-shadow:var(--blasto-shadow-overlay)
+}
+aside>.btn:first-child{float:right;margin-left:8px}
+aside h2{min-height:44px;margin:0 0 12px;align-content:center}
+aside>.item{display:flex;width:100%;justify-content:flex-start;margin:8px 0;padding-block:8px;text-align:left}
+aside>.status-strip{margin-bottom:12px}
+.trust nav{display:flex;flex-wrap:wrap;gap:6px;margin:16px 0}
+.trust nav .btn{flex:none;font-size:var(--blasto-text-sm);padding:0 12px}
+.trust nav .btn[aria-pressed=true]{background:var(--blasto-module-soft);border-color:var(--blasto-module-accent-text);color:var(--blasto-module-accent-text)}
+.trust nav .btn-danger[aria-pressed=true]{background:var(--blasto-danger-bg);border-color:var(--blasto-danger-text);color:var(--blasto-danger-text)}
+.trust article{border-top:1px solid var(--blasto-line);margin-top:16px;padding:16px 0 0}
+.trust article form,.trust>form{margin:12px 0;padding:14px;border:1px solid var(--blasto-line);border-radius:var(--blasto-radius-card);background:var(--blasto-surface-alt)}
+.trust form>strong,.trust form>small{display:block;margin-bottom:6px}
+.trust .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:12px}
 .trust .grid label{margin:0}
-.trust .redacted{color:var(--teal)}
-.trust .high_risk,.trust .warning{color:#982d17;font-weight:600}
-.trust pre{background:#f4f6f4;padding:.75rem;border-radius:8px;max-height:16rem;overflow:auto}
+.trust .frozen{color:var(--blasto-danger-text)}
+.trust .warning{color:var(--blasto-warning-text)}
+
+/* font:inherit above would undo the shared rule that stops iOS from zooming on focus. */
+@media(max-width:639px),(pointer:coarse){input,select,textarea{font-size:var(--blasto-text-input-mobile)}}
+@media(max-width:639px){
+  .chief .action-group>.btn-primary{grid-column:1/-1}
+  .notice .btn{width:100%}
+  .tiles{display:grid;grid-template-columns:minmax(0,1fr)}
+}
+@media(min-width:1024px){
+  /* Keep toasts off the drawer and its Close button. */
+  body:has(aside:not([hidden])) .toast-region{right:506px}
+}
+@media(min-width:1250px){body:has(aside:not([hidden])) main{width:auto;margin-right:510px}}
+@media(prefers-reduced-motion:no-preference){.row{transition:border-color var(--blasto-dur-fast) var(--blasto-ease)}}

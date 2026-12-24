@@ -352,6 +352,68 @@ describe('sign-out',()=>{
   })
 })
 
+describe('theme_preference on the Core profile',()=>{
+  const path='/api/profile/theme'
+  async function themed(){
+    const cookie=await sso.signIn()
+    const profile={theme_preference:'dark' as unknown,status:200}
+    const seen:Request[]=[]
+    const network=vi.fn(async(input:RequestInfo|URL,init?:RequestInit)=>{
+      const request=new Request(input,init)
+      if(request.url!==core+path) return sso.network(input,init)
+      seen.push(request.clone())
+      if(request.method==='PUT'&&profile.status===200) Object.assign(profile,await request.json())
+      return Response.json({theme_preference:profile.theme_preference},{status:profile.status,
+        headers:{'set-cookie':'blasto_theme_preference=dark'}})
+    })
+    vi.stubGlobal('fetch',network)
+    const theme=(value?:unknown,headers:Record<string,string>={cookie})=>worker.fetch(new Request(origin+path,{
+      method:value===undefined?'GET':'PUT',headers:{'content-type':'application/json',...headers},
+      body:value===undefined?undefined:JSON.stringify({theme_preference:value})}),sso.env)
+    return {profile,seen,theme}
+  }
+  it('relays reads and writes with the Core session of the caller and nothing else',async()=>{
+    const {seen,theme}=await themed()
+    const read=await theme()
+    expect(await read.json()).toEqual({theme_preference:'dark',synced:true})
+    expect(read.headers.has('set-cookie')).toBe(false)
+    expect(await (await theme('light')).json()).toEqual({theme_preference:'light',synced:true})
+    expect(await (await theme()).json()).toEqual({theme_preference:'light',synced:true})
+    expect(seen.map(x=>x.method)).toEqual(['GET','PUT','GET'])
+    for(const request of seen){
+      expect(request.headers.get('authorization')).toBe('Bearer '+sso.sid)
+      expect(request.headers.has('cookie')).toBe(false)
+    }
+  })
+  it('reports synced false when Core is older, refuses or returns another value',async()=>{
+    const {profile,theme}=await themed()
+    for(const status of [403,404,503]){
+      profile.status=status
+      expect(await (await theme()).json()).toEqual({theme_preference:null,synced:false})
+      expect(await (await theme('light')).json()).toEqual({theme_preference:'light',synced:false})
+    }
+    Object.assign(profile,{status:200,theme_preference:'sepia'})
+    expect(await (await theme()).json()).toEqual({theme_preference:null,synced:false})
+  })
+  it('refuses strangers, other origins and other values before it asks Core',async()=>{
+    const {seen,theme}=await themed()
+    expect((await theme(undefined,{})).status).toBe(401)
+    expect((await theme('dark',{cookie:'cc_session=x.9999999999.y'})).status).toBe(401)
+    expect((await theme('sepia')).status).toBe(400)
+    expect((await theme(null)).status).toBe(400)
+    const cookie=await sso.signIn()
+    expect((await theme('dark',{cookie,origin:'https://other.test'})).status).toBe(403)
+    expect(seen).toHaveLength(0)
+  })
+  it('keeps the choice local when browser sign-in through Core is off',async()=>{
+    const {seen,theme}=await themed()
+    delete sso.env.CORE_SSO_CLIENT_SECRET
+    sso.env.IDENTITY={fetch:async()=>Response.json({identity:{tenant_id:'a',user_id:'u',role:'owner'},manifest:sso.user.manifest,surface:'web'})}
+    expect(await (await theme('dark')).json()).toEqual({theme_preference:'dark',synced:false})
+    expect(seen).toHaveLength(0)
+  })
+})
+
 it('keeps the origin, content type, size and route checks',async()=>{
   const {send,password,calls}=sso
   const body={username:'pat',password}

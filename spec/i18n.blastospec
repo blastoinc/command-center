@@ -8,6 +8,7 @@
   "placeholderParity":true,
   "catalogs":["shared/locales"],
   "app_switcher":{"keys":"switcher_*","catalogs":["shared/locales/en.json","shared/locales/es.json"],"names":"Use the canonical display_name in both languages."},
+  "blasto_ui":{"keys":"ui_*","catalogs":["shared/locales/en.json","shared/locales/es.json"],"rule":"Pass these to BlastoUI.setStrings without the prefix. Every string the vendored kit can show has a key in both catalogs. Theme names stay out of the interface: show System, Light and Dark."},
   "trust_guardrails":{
     "catalog":"shared/locales",
     "errors":"Translate Core v1 codes locally, including declined dry runs.",

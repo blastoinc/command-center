@@ -1,0 +1,63 @@
+import {useEffect,useRef,useState,type ReactNode} from 'react'
+import type {Destination} from './switcher'
+import {kit,type Translate} from './ui'
+
+const Icon=({path}:{path:string})=><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor"
+  strokeWidth="1.75" strokeLinecap="round" aria-hidden="true"><path d={path}/></svg>
+const sheetId='app-nav'
+
+export function MenuButton({t}:{t:Translate}){
+  return <button type="button" className="icon-btn app-menu-button" aria-label={t('menu')} aria-controls={sheetId}
+    aria-expanded="false" aria-haspopup="dialog"><Icon path="M3 5h14M3 10h14M3 15h14"/></button>
+}
+/** The phone navigation. The kit owns opening, focus, Escape, the backdrop and the scroll lock. */
+export function NavSheet({apps,t,children}:{apps:Destination[],t:Translate,children:ReactNode}){
+  const sheet=useRef<HTMLDivElement>(null)
+  useEffect(()=>{
+    kit().initNavSheet(sheet.current!)
+    // A suspended license replaces the page, which must not leave scrolling locked.
+    return ()=>kit().closeNavSheet()
+  },[])
+  return <>
+    <div className="blasto-nav-backdrop" hidden/>
+    <div className="blasto-nav-sheet" id={sheetId} ref={sheet} aria-label={t('menu')} hidden>
+      <div className="sheet-head"><strong>{t('menu')}</strong>
+        <button type="button" className="icon-btn" aria-label={t('ui_close')} data-blasto-nav-close="">✕</button></div>
+      {apps.length>1&&<nav aria-label={t('switcher_menu_label')}>
+        <p className="eyebrow">{t('switcher_menu_label')}</p>
+        {apps.map(app=><a key={app.id} className="nav-item" href={app.web_url}
+          aria-current={app.id==='command-center'?'page':undefined}
+          onClick={e=>{if(app.id==='command-center')e.preventDefault()}}>
+          <img src={'/repo-icons/'+app.icon_key+'.svg'} width="20" height="20" alt=""/>{app.name}</a>)}
+      </nav>}
+      {children}
+    </div>
+  </>
+}
+export function AccountMenu({t,children}:{t:Translate,children:ReactNode}){
+  const [open,setOpen]=useState(false)
+  const root=useRef<HTMLDivElement>(null)
+  const trigger=useRef<HTMLButtonElement>(null)
+  useEffect(()=>{
+    if(!open)return
+    function outside(e:MouseEvent){if(!root.current?.contains(e.target as Node))setOpen(false)}
+    function escape(e:KeyboardEvent){
+      if(e.key!=='Escape')return
+      setOpen(false)
+      trigger.current?.focus()
+    }
+    document.addEventListener('click',outside)
+    document.addEventListener('keydown',escape)
+    return ()=>{
+      document.removeEventListener('click',outside)
+      document.removeEventListener('keydown',escape)
+    }
+  },[open])
+  return <div className="account" ref={root}>
+    <button type="button" className="icon-btn" ref={trigger} aria-label={t('account')} aria-expanded={open}
+      aria-controls="account-menu" onClick={()=>setOpen(!open)}>
+      <Icon path="M10 10a3.25 3.25 0 1 0 0-6.5 3.25 3.25 0 0 0 0 6.5M4 17c.6-3 3-4.5 6-4.5s5.4 1.5 6 4.5"/></button>
+    <div id="account-menu" className="account-menu" role="group" aria-label={t('account')} hidden={!open}
+      onClick={e=>{if((e.target as Element).closest('.nav-item'))setOpen(false)}}>{children}</div>
+  </div>
+}

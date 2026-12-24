@@ -207,6 +207,43 @@ async function backchannelLogout(request:Request,env:SsoConfig) {
   }
 }
 
+export const themePath='/api/profile/theme'
+const themeOf=(value:unknown)=>value==='system'||value==='light'||value==='dark'?value:null
+/** Reads or saves theme_preference on the caller's Core profile, using their own Core session.
+ * An older, refusing or unreachable Core returns synced false, so the browser keeps its own copy. */
+export async function profileTheme(request:Request,env:SsoConfig,legacy:()=>Promise<unknown>) {
+  const saving=request.method==='PUT'
+  if(!saving&&request.method!=='GET') return json({},404)
+  let sid:unknown
+  if(ssoEnabled(env)) {
+    const authorization=request.headers.get('authorization')??''
+    try {
+      const claims=/^Bearer\b/i.test(authorization)?
+        await bearerClaims(authorization,env).then(found=>{project(found);return found}).catch(()=>null):
+        await browserClaims(request,env)
+      if(!claims) return json({},401)
+      sid=claims.sid
+    } catch {
+      return fail('identity_unavailable',503)
+    }
+  } else if(!await legacy()) return json({},401)
+  let theme:ReturnType<typeof themeOf>=null
+  if(saving) {
+    const raw=await request.text()
+    if(raw.length>65536) return json({},413)
+    try{theme=themeOf(JSON.parse(raw)?.theme_preference)}catch{}
+    if(!theme) return fail('invalid_request',400)
+  }
+  let saved:ReturnType<typeof themeOf>=null
+  if(typeof sid==='string') try {
+    const response=await coreFetch(env,new Request(coreUrl(env,themePath),{method:request.method,redirect:'error',
+      headers:{authorization:'Bearer '+sid,...(theme&&{'content-type':'application/json'})},
+      body:theme?JSON.stringify({theme_preference:theme}):undefined,signal:AbortSignal.timeout(10000)}))
+    if(response.ok) saved=themeOf((await response.json() as Claims|null)?.theme_preference)
+  } catch {}
+  return json({theme_preference:theme??saved,synced:saved!==null&&(!theme||saved===theme)})
+}
+
 type Session={identity:Claims}
 /** The public /api/auth routes. legacy resolves a session when browser sign-in through Core is off. */
 export async function handleAuth(request:Request,url:URL,env:SsoConfig,cookies:string[],

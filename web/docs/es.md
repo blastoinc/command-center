@@ -18,9 +18,11 @@ Seleccione un producto y luego Crear borrador. Elija el ámbito, introduzca los 
 
 Compruebe los destinos y el impacto antes de seleccionar Confirmar. Seleccione Cancelar si detecta algún error. Si pasan cinco minutos o el elemento cambia, vuelva a abrirlo. Cuando aparezca Deshacer, podrá revertir su propio cambio si nadie ha modificado el elemento desde entonces.
 
-## Cambie el idioma
+## Cambie el idioma o el tema
 
-Seleccione English en la parte superior. Este navegador recordará su elección.
+Abra el menú de la cuenta en la parte superior derecha y seleccione English. Este navegador recordará su elección. En un teléfono, ambos ajustes también están al final del Menú.
+
+En Apariencia, elija Sistema, Claro u Oscuro. Sistema sigue la configuración de su dispositivo. Si Blasto Core lo admite, su elección se guarda en su perfil de Core y se aplica a sus demás aplicaciones de Blasto. De lo contrario, se conserva en este navegador.
 
 ## Utilice Confianza y controles
 
