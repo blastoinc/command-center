@@ -1,6 +1,7 @@
 'use strict';
 const {principal,can,requireGrant,check,validId}=require('./rbac');
 const {Gateway,MODEL,assertModel,usage}=require('./ai-gateway');
+const {switcher}=require('./app-switcher');
 const ent=require('./entitlements');
 const rules=require('./standards-engine');
 const bots=require('./bot-control');
@@ -60,7 +61,7 @@ class ControlPlane {
     s.bots.push({...bot,revision:revision()});
     this.changed({resource:bot});
   }
-  /** @param {{surface:string, locale?:string, custom?:object, adapter?:boolean, core?:Function}} options */
+  /** @param {{surface:string, locale?:string, custom?:object, adapter?:boolean, core?:Function, navigation?:object}} options */
   session(identity,options) {
     check(options && surfaces.includes(options.surface),403);
     const {surface,locale='en',custom={},adapter=false,core}=options;
@@ -277,7 +278,9 @@ class ControlPlane {
           const block=await trust.available(core,p).catch(()=>undefined);
           return {...modules(),tools:tools(),model_id:MODEL,...(block?{trust_guardrails:block}:{})};
         }
-        case '/entitlements':requireGrant(p,'entitlements:read');return {...modules(),package_tier:s.manifest.package_tier};
+        case '/entitlements':
+          requireGrant(p,'entitlements:read');
+          return {...modules(),package_tier:s.manifest.package_tier,api_version:'1',switcher:switcher(p,options.navigation)};
         case '/bots':requireGrant(p,'bots:read');return roster();
         case '/standards':requireGrant(p,'standards:read');return standards();
         case '/attention':requireGrant(p,'attention:read');return attention();

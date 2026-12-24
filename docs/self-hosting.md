@@ -139,3 +139,9 @@ The signed tenant must match the posted tenant_id and entitlements.products must
 Reads refresh after one minute or at nextCheckInAt, whichever comes first. Writes, provisioning and queued execution check in before proceeding. During network failures or HTTP 5xx, a verified grant remains usable until expiry or the end of offlineGraceHours after nextCheckInAt, whichever comes first. LICENSE_OFFLINE_GRACE_HOURS caps grace locally (default 72). Zero requires online verification. A signed HTTP 402 suspension, other client errors and invalid responses clear cached access. There is no initial offline activation.
 
 On suspension the API returns HTTP 402 with error suspended_unpaid, code LICENSE_SUSPENDED and renewUrl. Clients should stop actions and show the renewal link. Health checks remain available. No tenant records are deleted. Retry after payment to obtain a new grant. Pending dispatch retries after one minute.
+
+## Cross-app switcher
+
+Set the public origins of licensed apps with `COMMAND_CENTER_URL`, `CORE_URL` (defaults to `CORE_SSO_URL`), `VIBE_URL`, `PULSE_URL` and `BOTS_URL`. Explicit `ADMIN_PUBLIC_URL` also provides the Admin destination for Core operators. The default license check-in address never supplies a switcher link. A signed license or tenant manifest can override these origins through `instance_urls` keyed by app ID.
+
+Use HTTPS origins without credentials, paths, queries or fragments. With `BLASTO_LOCAL_MODE=true`, switcher destinations can also use HTTP on localhost or 127.0.0.1. License check-in still requires HTTPS. Missing or invalid destinations stay hidden. With two or more destinations, use the top-left menu or press Cmd+K or Ctrl+K.

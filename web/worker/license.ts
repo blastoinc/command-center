@@ -42,7 +42,7 @@ export async function verify(env:LicenseEnv,tenant:string,signed:string){
       now>=expiry||!(now<due+hours*3600000)) return 'suspended_unpaid'
     return now<due?'active':'grace'
   }
-  return Object.assign(evaluate,{renewUrl:m.renewUrl as unknown})
+  return Object.assign(evaluate,{renewUrl:m.renewUrl as unknown,products,instance_urls:m.instance_urls??m.entitlements.instance_urls})
 }
 export type LicenseCache={get():string|undefined,set(value?:string):void|Promise<void>}
 export function localCache({sql}:StorageContext['storage']):LicenseCache{
@@ -57,7 +57,13 @@ export function localCache({sql}:StorageContext['storage']):LicenseCache{
     }
   }
 }
-export async function check(env:LicenseEnv,cache:LicenseCache,tenant:string,force=false){
+export type LicenseGrant={products:string[],instance_urls?:Record<string,string>}
+export async function check(env:LicenseEnv,cache:LicenseCache,tenant:string,force=false,
+  accepted?:(grant:LicenseGrant)=>void){
+  // Hand the request its own verified grant on fresh, cached and offline success.
+  function allow({products,instance_urls}:LicenseGrant):undefined {
+    accepted?.({products,instance_urls})
+  }
   const admin=new URL(env.ADMIN_PUBLIC_URL||'https://admin.blasto.dev')
   if(admin.protocol!=='https:'||admin.username||admin.password) throw Error()
   let renewUrl=admin.origin+'/billing'
@@ -74,7 +80,7 @@ export async function check(env:LicenseEnv,cache:LicenseCache,tenant:string,forc
     if(cached&&Number(env.LICENSE_OFFLINE_GRACE_HOURS??72)>0){
       const entry=JSON.parse(cached)
       if(entry.fingerprint===fingerprint) previous=await verify(env,licenseTenant,entry.signed)
-      if(!force&&previous?.(Date.now())==='active'&&Date.now()-entry.checkedAt<60000) return
+      if(!force&&previous?.(Date.now())==='active'&&Date.now()-entry.checkedAt<60000) return allow(previous)
     }
   }catch{}
   let response
@@ -84,20 +90,24 @@ export async function check(env:LicenseEnv,cache:LicenseCache,tenant:string,forc
       signal:AbortSignal.timeout(5000)})
   }catch{}
   if(!response||response.status>=500)
-    return previous&&previous(Date.now())!=='suspended_unpaid'?undefined:deny()
+    return previous&&previous(Date.now())!=='suspended_unpaid'?allow(previous):deny()
   let grant:string|undefined
+  let approved:typeof previous
   try{
     if(response.status!==200&&response.status!==402) throw Error()
     const {signed}=await response.json() as {signed:string}
     const evaluate=await verify(env,licenseTenant,signed)
     const checkedAt=Date.now()
     const state=evaluate(checkedAt)
-    if(response.status===200&&state!=='suspended_unpaid') grant=JSON.stringify({signed,fingerprint,checkedAt})
+    if(response.status===200&&state!=='suspended_unpaid'){
+      grant=JSON.stringify({signed,fingerprint,checkedAt})
+      approved=evaluate
+    }
     else if(typeof evaluate.renewUrl==='string'){
       const url=new URL(evaluate.renewUrl)
       if(url.protocol==='https:'&&!url.username&&!url.password) renewUrl=url.href
     }
   }catch{}
   await cache.set(grant)
-  return grant===undefined?deny():undefined
+  return approved?allow(approved):deny()
 }

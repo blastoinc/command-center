@@ -12,6 +12,7 @@
     "@types/react":"^19.0.0",
     "@types/react-dom":"^19.0.0",
     "@vitejs/plugin-react":"^4.3.4",
+    "jsdom":"^26.1.0",
     "miniflare":"5.20261217.1",
     "typescript":"^5.8.2",
     "vite":"^6.2.0",

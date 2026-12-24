@@ -1,4 +1,4 @@
-import {check,localCache,type LicenseCache,type LicenseEnv} from './license'
+import {check,localCache,type LicenseCache,type LicenseEnv,type LicenseGrant} from './license'
 import {d1,StorageError,TenantStore,type D1Binding,type Database,type Saved} from './adapters/database'
 import {local,cookie} from './local'
 import core from '../../shared/control-plane.js'
@@ -17,6 +17,11 @@ export type Env = SsoConfig & LicenseEnv & {
   DB?:D1Binding
   DATABASE?:Database
   BLASTO_LOCAL_MODE?:string
+  COMMAND_CENTER_URL?:string
+  CORE_URL?:string
+  VIBE_URL?:string
+  PULSE_URL?:string
+  BOTS_URL?:string
   ASTRA_MODEL_ID: string
   IDENTITY?: Binding
   ASTRA?: Binding
@@ -93,7 +98,7 @@ async function authenticate(request:Request,env:Env,cookies:string[]):Promise<Da
       authorization,cookie:request.headers.get('cookie')||''
     }}))
     if(response.ok) cookies.push(...(response.headers.getSetCookie?.()??[]))
-    return response.ok?await response.json() as Data:null
+    return response.ok?{...await response.json() as Data,adminOperator:false}:null
   } catch {
     return null
   }
@@ -288,8 +293,8 @@ export class Tenant {
     this.auditOffset+=appended.length
   }
   private checking=Promise.resolve()
-  private license(id:string,force=true){
-    const result=this.checking.then(()=>check(this.env,this.cache,id,force))
+  private license(id:string,force=true,accept?:(grant:LicenseGrant)=>void){
+    const result=this.checking.then(()=>check(this.env,this.cache,id,force,accept))
     this.checking=result.then(()=>{},()=>{})
     return result
   }
@@ -340,7 +345,18 @@ export class Tenant {
       const principal=access.principal(identity,custom)
       const loaded=this.load(identity.tenant_id)
       if(loaded) await loaded
-      const locked=await this.license(identity.tenant_id,method!=='GET'||!this.plane||manifest.revision>this.plane.manifest().revision)
+      const force=method!=='GET'||!this.plane||manifest.revision>this.plane.manifest().revision
+      let navigation:object|undefined
+      const locked=await this.license(identity.tenant_id,force,grant=>{
+        if(path!=='/entitlements'&&path!=='/entitlements/sync')return
+        const env=this.env
+        navigation={
+          products:grant.products,operator:session.adminOperator===true,local:env.BLASTO_LOCAL_MODE,
+          instance_urls:{...manifest.instance_urls,...grant.instance_urls},
+          urls:{'command-center':env.COMMAND_CENTER_URL,core:env.CORE_URL||env.CORE_SSO_URL,
+            vibe:env.VIBE_URL,pulse:env.PULSE_URL,bots:env.BOTS_URL,admin:env.ADMIN_PUBLIC_URL}
+        }
+      })
       if(locked) return locked
       dirty=!this.plane
       // Only a completed load can show that the tenant is new.
@@ -351,7 +367,7 @@ export class Tenant {
       dirty=dirty||(method!=='GET'&&!path.startsWith('/trust/'))||manifest.revision>old.revision
       if(manifest.revision>old.revision) plane.provision(manifest)
       if(manifest.revision<old.revision) return json({},409)
-      const call=plane.session(identity,{custom,surface,locale,adapter:adapter===true,
+      const call=plane.session(identity,{custom,surface,locale,navigation,adapter:adapter===true,
         core:this.env.CORE?coreClient(this.env.CORE,request):undefined})
       if(method==='GET'&&path==='/sync/stream') {
         let close:()=>void

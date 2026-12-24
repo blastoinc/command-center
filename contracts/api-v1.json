@@ -659,7 +659,181 @@
     },
     "Entitlements": {
       "allOf": [{"$ref": "#/$defs/Modules"}],
-      "type": "object", "required": ["package_tier"], "properties": {"package_tier": {"$ref": "#/$defs/Id"}}
+      "type": "object", "required": ["package_tier", "api_version", "switcher"],
+      "properties": {
+        "package_tier": {"$ref": "#/$defs/Id"}, "api_version": {"const": "1"},
+        "switcher": {"$ref": "#/$defs/Switcher"}
+      }
+    },
+    "SwitcherAppId": {
+      "type": "string",
+      "enum": [
+        "command-center",
+        "core",
+        "vibe",
+        "pulse",
+        "bots",
+        "admin"
+      ]
+    },
+    "Switcher": {
+      "type": "object",
+      "required": [
+        "current_app",
+        "revision",
+        "entitled_apps"
+      ],
+      "properties": {
+        "current_app": {
+          "const": "command-center"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "entitled_apps": {
+          "type": "array",
+          "maxItems": 6,
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "name",
+              "icon_key",
+              "web_url",
+              "uri_scheme",
+              "sso_handoff"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/SwitcherAppId"
+              },
+              "name": {
+                "type": "string"
+              },
+              "icon_key": {
+                "$ref": "#/$defs/SwitcherAppId"
+              },
+              "web_url": {
+                "type": "string",
+                "format": "uri",
+                "pattern": "^(https://[^/?#@\\s:]+|https://\\[[0-9A-Fa-f:.]+\\]|http://(localhost|127\\.0\\.0\\.1))(:[0-9]+)?/?$",
+                "description": "The server must also validate the configured origin and enforce local mode for HTTP."
+              },
+              "uri_scheme": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "sso_handoff": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false,
+            "oneOf": [
+              {
+                "properties": {
+                  "id": {
+                    "const": "command-center"
+                  },
+                  "name": {
+                    "const": "Command Center"
+                  },
+                  "icon_key": {
+                    "const": "command-center"
+                  },
+                  "uri_scheme": {
+                    "const": "blasto-command-center://"
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "id": {
+                    "const": "core"
+                  },
+                  "name": {
+                    "const": "Blasto Core"
+                  },
+                  "icon_key": {
+                    "const": "core"
+                  },
+                  "uri_scheme": {
+                    "const": null
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "id": {
+                    "const": "vibe"
+                  },
+                  "name": {
+                    "const": "Blasto Vibe"
+                  },
+                  "icon_key": {
+                    "const": "vibe"
+                  },
+                  "uri_scheme": {
+                    "const": "blasto-vibe://"
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "id": {
+                    "const": "pulse"
+                  },
+                  "name": {
+                    "const": "Blasto Pulse"
+                  },
+                  "icon_key": {
+                    "const": "pulse"
+                  },
+                  "uri_scheme": {
+                    "const": "blasto-pulse://"
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "id": {
+                    "const": "bots"
+                  },
+                  "name": {
+                    "const": "Blasto Bots"
+                  },
+                  "icon_key": {
+                    "const": "bots"
+                  },
+                  "uri_scheme": {
+                    "const": "blasto-bots://"
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "id": {
+                    "const": "admin"
+                  },
+                  "name": {
+                    "const": "Blasto Admin"
+                  },
+                  "icon_key": {
+                    "const": "admin"
+                  },
+                  "uri_scheme": {
+                    "const": null
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "additionalProperties": false
     },
     "Home": {
       "type": "object",

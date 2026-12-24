@@ -87,6 +87,29 @@ it('rejects tampered, unentitled or cross-tenant grants',async()=>{
   const wildcard=await verify(env,'a',signed({entitlements:{products:['*']},state:'grace'}).signed)
   expect(wildcard(Date.now())).toBe('active')
 })
+it('exposes the same verified switcher grant online, cached and offline, then clears it on denial',async()=>{
+  const env={BLASTO_LICENSE_KEY:testLicense,LICENSE_ED25519_PUBLIC_KEY:key}
+  let saved:string|undefined
+  const cache={get:()=>saved,set:(value?:string)=>{saved=value}}
+  const products=['command-center','core']
+  const instance_urls={core:'https://core.test'}
+  const accepted=vi.fn()
+  const fetchLicense=vi.fn()
+    .mockResolvedValueOnce(Response.json(signed({entitlements:{products},instance_urls})))
+    .mockResolvedValueOnce(new Response(null,{status:503}))
+    .mockResolvedValueOnce(Response.json(signed({state:'revoked'})))
+  vi.stubGlobal('fetch',fetchLicense)
+  for(const force of [true,false,true]){
+    accepted.mockClear()
+    expect(await check(env,cache,'a',force,accepted)).toBeUndefined()
+    expect(accepted.mock.calls).toEqual([[{products,instance_urls}]])
+  }
+  expect(fetchLicense).toHaveBeenCalledTimes(2)
+  accepted.mockClear()
+  expect((await check(env,cache,'a',true,accepted))?.status).toBe(402)
+  expect(accepted).not.toHaveBeenCalled()
+  expect(saved).toBeUndefined()
+})
 it('licenses LICENSE_TENANT_ID instead of the identity tenant when it is set',async()=>{
   const checkin=vi.fn(async(_url:string,_init:RequestInit)=>Response.json(signed({tenant_id:'licensed'})))
   vi.stubGlobal('fetch',checkin)
