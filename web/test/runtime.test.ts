@@ -1,5 +1,5 @@
 import {describe,expect,it} from 'vitest'
-import {mkdtemp,readFile,rm} from 'node:fs/promises'
+import {mkdtemp,readdir,readFile,rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {convertV4MiniflareOptions,Miniflare,Response as WorkerResponse} from 'miniflare'
@@ -13,11 +13,13 @@ type Backend=keyof typeof entry
 
 async function start(backend:Backend,tenant:string,root:string,name='command-center'){
   const file=join(bundles!,backend,entry[backend])
+  const wasm=(await readdir(join(bundles!,backend))).filter(name=>name.endsWith(".wasm"))
   const manifest={tenant_id:tenant,products:['pulse'],bots:['qa'],standards:['pulse'],policy:'fair_use_pause',
     package_tier:'base',monthly_allowance:20,rpm:10,tpm:20000,revision:1}
   const runtime=new Miniflare(convertV4MiniflareOptions({
     name,resourcePersistencePath:root,
-    modules:[{type:'ESModule',path:file,contents:await readFile(file,'utf8')}],modulesRoot:join(bundles!,backend),
+    modules:[{type:'ESModule',path:file,contents:await readFile(file,'utf8')},
+      ...wasm.map(name=>({type:'CompiledWasm' as const,path:join(bundles!,backend,name)}))],modulesRoot:join(bundles!,backend),
     compatibilityDate:'2026-01-01',compatibilityFlags:['fetch_redirect_error',...(backend==='hyperdrive'?['nodejs_compat']:[])],
     durableObjects:{TENANTS:{className:'Tenant',useSQLite:true}},
     bindings:{STORAGE_BACKEND:backend,ASTRA_MODEL_ID:'astra-6.3-ultra',BLASTO_LICENSE_KEY:testLicense,

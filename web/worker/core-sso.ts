@@ -2,7 +2,6 @@
 import {bearerClaims,clientOf,coreFetch,decode,issuerOf,project,requireValid,revoke,revoked,verifyToken,
   type Claims,type SsoConfig} from './sso.ts'
 
-export const backchannel='/api/auth/sso/backchannel-logout'
 const LOGIN='/api/auth/sso/login'
 const CALLBACK='/api/auth/sso/callback'
 const LOGOUT_EVENT='http://schemas.openid.net/event/backchannel-logout'
@@ -208,14 +207,14 @@ async function backchannelLogout(request:Request,env:SsoConfig) {
 }
 
 type Session={identity:Claims}
+type AuthRoute='session'|'backchannel'|'start'|'callback'|'login'|'logout'
 /** The public /api/auth routes. legacy resolves a session when browser sign-in through Core is off. */
-export async function handleAuth(request:Request,url:URL,env:SsoConfig,cookies:string[],
+export async function handleAuth(route:AuthRoute,request:Request,url:URL,env:SsoConfig,cookies:string[],
   legacy:()=>Promise<Record<string,any>|null>) {
   const enabled=ssoEnabled(env)
-  const route=request.method+' '+url.pathname
   try {
-    if(route==='POST '+backchannel) return await backchannelLogout(request,env)
-    if(route==='GET /api/auth/session') {
+    if(route==='backchannel') return await backchannelLogout(request,env)
+    if(route==='session') {
       const authorization=request.headers.get('authorization')??''
       let claims:Claims|null
       if(!enabled) {
@@ -226,12 +225,10 @@ export async function handleAuth(request:Request,url:URL,env:SsoConfig,cookies:s
       } else claims=await browserClaims(request,env)
       return json({authenticated:Boolean(claims),sso_enabled:enabled,sso_login_url:LOGIN,user:claims&&account(claims)})
     }
-    const known=['GET '+LOGIN,'GET '+CALLBACK,'POST /api/auth/login','POST /api/auth/logout'].includes(route)
-    if(!known) return json({},404)
     if(!enabled) return await browserAuthFailure(request,fail('sso_not_configured',503))
-    if(route==='GET '+LOGIN) return await browserAuthFailure(request,await start(url,env,cookies))
-    if(route==='GET '+CALLBACK) return await browserAuthFailure(request,await callback(request,url,env,cookies))
-    return await (url.pathname==='/api/auth/login'?login(request,url,env,cookies):logout(request,url,env,cookies))
+    if(route==='start') return await browserAuthFailure(request,await start(url,env,cookies))
+    if(route==='callback') return await browserAuthFailure(request,await callback(request,url,env,cookies))
+    return await (route==='login'?login(request,url,env,cookies):logout(request,url,env,cookies))
   } catch {
     return await browserAuthFailure(request,fail('identity_unavailable',503))
   }
