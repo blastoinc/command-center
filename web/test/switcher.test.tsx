@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import {act} from 'react'
 import {createRoot,type Root} from 'react-dom/client'
 import {afterEach,beforeEach,expect,it,vi} from 'vitest'
 import {AppSwitcher,Switcher,type Destination} from '../src/switcher'
-import es from '../../shared/locales/es.json'
 
-const t=(key:string)=>es[key as keyof typeof es]
+const es = JSON.parse(readFileSync(resolve(process.cwd(), '../shared/locales/es.json'), 'utf8')) as Record<string, string>
+const t=(key:string)=>es[key]
 const apps:Destination[]=['command-center','core','pulse'].map((id,i)=>({
   id,icon_key:id,sso_handoff:true,web_url:'https://'+id+'.test',uri_scheme:id==='core'?null:'blasto-'+id+'://',
   name:['Command Center','Blasto Core','Blasto Pulse'][i]
