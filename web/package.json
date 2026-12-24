@@ -1,7 +1,12 @@
 {
   "name":"command-center-web","version":"1.0.0","private":true,"type":"module",
   "engines":{"node":">=22.12"},
-  "scripts":{"typecheck":"tsc --noEmit","build":"vite build","test":"vitest run"},
+  "imports":{"#blasto-program":{"embedded":"./worker/blasto-embedded.mjs","default":"./worker/blasto-program.ts"}},
+  "scripts":{
+    "build:blasto":"node scripts/build-blasto.mjs",
+    "test:blasto":"node scripts/build-blasto.mjs --test-only",
+    "typecheck":"tsc --noEmit","build":"vite build","test":"vitest run"
+  },
   "dependencies":{
     "mysql2":"^3.27.0",
     "react":"^19.0.0",

@@ -1,8 +1,8 @@
 // Browser sign-in through Blasto Core, the only account store. Core owns the sessions, so this Worker stores none.
 import {bearerClaims,clientOf,coreFetch,decode,issuerOf,project,requireValid,revoke,revoked,verifyToken,
   type Claims,type SsoConfig} from './sso.ts'
+import {invokeProfile} from './blasto-runtime'
 
-export const backchannel='/api/auth/sso/backchannel-logout'
 const LOGIN='/api/auth/sso/login'
 const CALLBACK='/api/auth/sso/callback'
 const LOGOUT_EVENT='http://schemas.openid.net/event/backchannel-logout'
@@ -207,13 +207,10 @@ async function backchannelLogout(request:Request,env:SsoConfig) {
   }
 }
 
-export const themePath='/api/profile/theme'
-const themeOf=(value:unknown)=>value==='system'||value==='light'||value==='dark'?value:null
+const themeField=(value:unknown)=>typeof value==='string'?JSON.stringify(value):'null'
 /** Reads or saves theme_preference on the caller's Core profile, using their own Core session.
  * An older, refusing or unreachable Core returns synced false, so the browser keeps its own copy. */
-export async function profileTheme(request:Request,env:SsoConfig,legacy:()=>Promise<unknown>) {
-  const saving=request.method==='PUT'
-  if(!saving&&request.method!=='GET') return json({},404)
+export async function profileTheme(route:'theme-read'|'theme-write',request:Request,env:SsoConfig,legacy:()=>Promise<unknown>) {
   let sid:unknown
   if(ssoEnabled(env)) {
     const authorization=request.headers.get('authorization')??''
@@ -227,32 +224,34 @@ export async function profileTheme(request:Request,env:SsoConfig,legacy:()=>Prom
       return fail('identity_unavailable',503)
     }
   } else if(!await legacy()) return json({},401)
-  let theme:ReturnType<typeof themeOf>=null
-  if(saving) {
+  let theme='null'
+  if(route==='theme-write') {
     const raw=await request.text()
     if(raw.length>65536) return json({},413)
-    try{theme=themeOf(JSON.parse(raw)?.theme_preference)}catch{}
-    if(!theme) return fail('invalid_request',400)
+    let field:unknown
+    try{field=JSON.parse(raw)?.theme_preference}catch{return fail('invalid_request',400)}
+    theme=invokeProfile('preference',themeField(field))
+    if(theme==='null') return fail('invalid_request',400)
   }
-  let saved:ReturnType<typeof themeOf>=null
+  let saved='null'
   if(typeof sid==='string') try {
-    const response=await coreFetch(env,new Request(coreUrl(env,themePath),{method:request.method,redirect:'error',
-      headers:{authorization:'Bearer '+sid,...(theme&&{'content-type':'application/json'})},
-      body:theme?JSON.stringify({theme_preference:theme}):undefined,signal:AbortSignal.timeout(10000)}))
-    if(response.ok) saved=themeOf((await response.json() as Claims|null)?.theme_preference)
+    const response=await coreFetch(env,new Request(coreUrl(env,'/api/profile/theme'),{method:request.method,redirect:'error',
+      headers:{authorization:'Bearer '+sid,...(route==='theme-write'&&{'content-type':'application/json'})},
+      body:route==='theme-write'?JSON.stringify({theme_preference:JSON.parse(theme)}):undefined,signal:AbortSignal.timeout(10000)}))
+    if(response.ok) saved=themeField((await response.json() as Claims|null)?.theme_preference)
   } catch {}
-  return json({theme_preference:theme??saved,synced:saved!==null&&(!theme||saved===theme)})
+  return json(JSON.parse(invokeProfile('result',theme,saved)))
 }
 
 type Session={identity:Claims}
+type AuthRoute='session'|'backchannel'|'start'|'callback'|'login'|'logout'
 /** The public /api/auth routes. legacy resolves a session when browser sign-in through Core is off. */
-export async function handleAuth(request:Request,url:URL,env:SsoConfig,cookies:string[],
+export async function handleAuth(route:AuthRoute,request:Request,url:URL,env:SsoConfig,cookies:string[],
   legacy:()=>Promise<Record<string,any>|null>) {
   const enabled=ssoEnabled(env)
-  const route=request.method+' '+url.pathname
   try {
-    if(route==='POST '+backchannel) return await backchannelLogout(request,env)
-    if(route==='GET /api/auth/session') {
+    if(route==='backchannel') return await backchannelLogout(request,env)
+    if(route==='session') {
       const authorization=request.headers.get('authorization')??''
       let claims:Claims|null
       if(!enabled) {
@@ -263,12 +262,10 @@ export async function handleAuth(request:Request,url:URL,env:SsoConfig,cookies:s
       } else claims=await browserClaims(request,env)
       return json({authenticated:Boolean(claims),sso_enabled:enabled,sso_login_url:LOGIN,user:claims&&account(claims)})
     }
-    const known=['GET '+LOGIN,'GET '+CALLBACK,'POST /api/auth/login','POST /api/auth/logout'].includes(route)
-    if(!known) return json({},404)
     if(!enabled) return await browserAuthFailure(request,fail('sso_not_configured',503))
-    if(route==='GET '+LOGIN) return await browserAuthFailure(request,await start(url,env,cookies))
-    if(route==='GET '+CALLBACK) return await browserAuthFailure(request,await callback(request,url,env,cookies))
-    return await (url.pathname==='/api/auth/login'?login(request,url,env,cookies):logout(request,url,env,cookies))
+    if(route==='start') return await browserAuthFailure(request,await start(url,env,cookies))
+    if(route==='callback') return await browserAuthFailure(request,await callback(request,url,env,cookies))
+    return await (route==='login'?login(request,url,env,cookies):logout(request,url,env,cookies))
   } catch {
     return await browserAuthFailure(request,fail('identity_unavailable',503))
   }

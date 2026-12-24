@@ -1,0 +1,40 @@
+// Only refine tenant candidates after the main router has checked the write headers.
+function profileRoute(method: string, path: string): string {
+    if (path !== "/api/profile/theme") return "tenant";
+    if (method === "GET") return "theme-read";
+    if (method === "PUT") return "theme-write";
+    return "missing";
+}
+
+// The host passes only the JSON-encoded preference field, never a session or request body.
+function preference(value: string): string {
+    if (value === '"system"' || value === '"light"' || value === '"dark"') return value;
+    return "null";
+}
+
+function themeResult(requested: string, received: string): string {
+    const saved = preference(received);
+    const chosen = preference(requested);
+    const value = chosen === "null" ? saved : chosen;
+    const synced = saved !== "null" && value === saved;
+    return `{"theme_preference":${value},"synced":${synced}}`;
+}
+
+test(profileRoute("GET", "/api/profile/theme") === "theme-read");
+test(profileRoute("PUT", "/api/profile/theme") === "theme-write");
+test(profileRoute("PATCH", "/api/profile/theme") === "missing");
+test(profileRoute("GET", "/api/profile/theme/") === "tenant");
+test(profileRoute("GET", "/api/home") === "tenant");
+test(preference('"system"') === '"system"');
+test(preference('"sepia"') === "null");
+test(preference('["dark"]') === "null");
+test(themeResult("null", '"dark"') === '{"theme_preference":"dark","synced":true}');
+test(themeResult("null", '"sepia"') === '{"theme_preference":null,"synced":false}');
+test(themeResult('"system"', '"system"') === '{"theme_preference":"system","synced":true}');
+test(themeResult('"light"', '"dark"') === '{"theme_preference":"light","synced":false}');
+
+function main(op: string, first: string, second: string): void {
+    if (op === "route") console.log(profileRoute(first, second));
+    else if (op === "preference") console.log(preference(first));
+    else if (op === "result") console.log(themeResult(first, second));
+}
