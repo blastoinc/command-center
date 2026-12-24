@@ -10,6 +10,12 @@
     "exchange": "At sign-in or session exchange, Blasto Core signs surface or cc_surface and returns surface from introspection. A custom IDENTITY service returns a top-level surface. The Worker does not mint sessions. The browser uses web. The desktop app uses desktop. Command Center Mobile uses mobile and must obtain a dedicated carplay session when CarPlay connects and a new mobile session when it disconnects. The issuer must prevent reuse of less restrictive sessions while driving."
   },
   "help-assistant": "Command Center Web bundles English and Spanish help in a local panel. There is no help API call.",
+  "intake": {
+    "binding": "Authenticated CORE binding only. Same method and path. No query parameters. Use the verified session tenant and surface. Require the listed permission, and unrestricted owner or administrator access except for submissions. No CarPlay, adapter or custom IDENTITY sessions.",
+    "responses": "Require exact success records for the verified tenant. Collections are complete and filtered locally. Use empty strings for missing previews or links and an empty list for no images. Responses are never cached.",
+    "errors": "A rejected Core call retains its 4xx status with an empty object, except for safety_blocked. Missing, malformed, mismatched or unreachable Core returns 503. A failed write may have taken effect. Refresh before any manual retry.",
+    "safety": {"$ref": "#/$defs/IntakeBlocked"}
+  },
   "trust_guardrails": {
     "provider": "Optional Core v1 session or bearer with fleet:manage. The Worker passes the verified surface. No identity overrides are accepted.",
     "discovery": "GET /api/capabilities includes an optional trust_guardrails object derived from Core capabilities.trust_guardrails. Require api_version v1, base /api/trust and explicit true for the corresponding flag. Ignore unknown fields.",
@@ -19,7 +25,7 @@
   },
   "headers": {
     "type": "object",
-    "description": "For authenticated native clients, including stream connections. Browser sessions use the cc_session cookie. Send application/json for POST, PUT and PATCH, including empty objects. If supplied, Origin must match the request origin. The Worker limits body text to 65536 UTF-16 code units.",
+    "description": "For authenticated native clients, including stream connections. Browser sessions use the cc_session cookie. Send application/json for POST, PUT and PATCH, including empty objects. If supplied, Origin must match the request origin. The Worker limits body text to 65536 UTF-16 code units except intake submissions (786432).",
     "required": ["Authorization", "Accept-Language"],
     "properties": {
       "Authorization": {"type": "string", "pattern": "^Bearer .+$", "description": "Blasto Core bearer token, or a custom IDENTITY session when SSO is disabled."},
@@ -198,6 +204,76 @@
       "request": {"$ref": "#/$defs/IdRequest"}, "response": {"$ref": "#/$defs/UndoResponse"}
     },
     {
+      "method": "GET", "path": "/api/intake/bugs", "permission": "intake:read",
+      "description": "Sort severity descending. Filter status, repo and source locally.",
+      "request": null, "response": {"$ref": "#/$defs/IntakeBugs"}
+    },
+    {
+      "method": "POST", "path": "/api/intake/bugs", "permission": "intake:submit",
+      "description": "Submit a report with optional steps and screenshot.",
+      "request": {"$ref": "#/$defs/BugSubmission"}, "response": {"$ref": "#/$defs/IntakeAccepted"}
+    },
+    {
+      "method": "POST", "path": "/api/intake/bugs/:id/auto-fix", "permission": "intake:manage",
+      "description": "Manually request one auto-fix PR.",
+      "request": {"$ref": "#/$defs/Empty"}, "response": {"$ref": "#/$defs/IntakeAccepted"}
+    },
+    {
+      "method": "POST", "path": "/api/intake/bugs/:id/dismiss", "permission": "intake:manage",
+      "description": "Dismiss a bug.",
+      "request": {"$ref": "#/$defs/Empty"}, "response": {"$ref": "#/$defs/IntakeAccepted"}
+    },
+    {
+      "method": "GET", "path": "/api/intake/feature-requests", "permission": "intake:read",
+      "description": "Sort by combined score descending and filter state locally.",
+      "request": null, "response": {"$ref": "#/$defs/IntakeFeatures"}
+    },
+    {
+      "method": "POST", "path": "/api/intake/feature-requests", "permission": "intake:submit",
+      "description": "Submit a request without requesting a PR.",
+      "request": {"$ref": "#/$defs/FeatureSubmission"}, "response": {"$ref": "#/$defs/IntakeAccepted"}
+    },
+    {
+      "method": "PATCH", "path": "/api/intake/feature-requests/:id", "permission": "intake:manage",
+      "description": "Replace only the scope and target repository.",
+      "request": {"$ref": "#/$defs/IntakeEdit"}, "response": {"$ref": "#/$defs/IntakeAccepted"}
+    },
+    {
+      "method": "POST", "path": "/api/intake/feature-requests/:id/build-pr", "permission": "intake:manage",
+      "description": "Manual Build as PR only. Core rechecks state, repository access and entitlements.",
+      "request": {"$ref": "#/$defs/Empty"}, "response": {"$ref": "#/$defs/IntakeAccepted"}
+    },
+    {
+      "method": "GET", "path": "/api/intake/settings", "permission": "intake:settings",
+      "description": "Read the tenant license and settings without credentials.",
+      "request": null, "response": {"$ref": "#/$defs/IntakePreferences"}
+    },
+    {
+      "method": "PUT", "path": "/api/intake/settings", "permission": "intake:settings",
+      "description": "Core encrypts the tenant provider key at rest. Never return the key.",
+      "request": {"$ref": "#/$defs/IntakeSettingsInput"}, "response": {"$ref": "#/$defs/IntakeAccepted"}
+    },
+    {
+      "method": "GET", "path": "/api/intake/keys", "permission": "intake:settings",
+      "description": "Only labels, IDs and final four characters.",
+      "request": null, "response": {"$ref": "#/$defs/IntakeKeys"}
+    },
+    {
+      "method": "POST", "path": "/api/intake/keys", "permission": "intake:settings",
+      "description": "Create a key with a single reveal.",
+      "request": {"$ref": "#/$defs/IntakeNewKey"}, "response": {"$ref": "#/$defs/IntakeIssued"}
+    },
+    {
+      "method": "POST", "path": "/api/intake/keys/:id/rotate", "permission": "intake:settings",
+      "description": "Invalidate and replace the key with a single reveal.",
+      "request": {"$ref": "#/$defs/Empty"}, "response": {"$ref": "#/$defs/IntakeIssued"}
+    },
+    {
+      "method": "POST", "path": "/api/intake/keys/:id/revoke", "permission": "intake:settings",
+      "description": "Revoke the selected key.",
+      "request": {"$ref": "#/$defs/Empty"}, "response": {"$ref": "#/$defs/IntakeAccepted"}
+    },
+    {
       "method": "GET", "path": "/api/trust/approvals", "flag": "approvals",
       "query": {"$ref": "#/$defs/ApprovalQuery"},
       "request": null, "response": {"$ref": "#/$defs/TrustApprovals"}
@@ -327,6 +403,196 @@
         "error":{"const":"suspended_unpaid"},
         "code":{"const":"LICENSE_SUSPENDED"},
         "renewUrl":{"type":"string","format":"uri","pattern":"^https://"}
+      }
+    },
+    "IntakeId": {"type": "string", "pattern": "^[a-zA-Z0-9_-]{1,100}$"},
+    "IntakeRepo": {"type": "string", "pattern": "^[a-zA-Z0-9_.-]{1,100}/[a-zA-Z0-9_.-]{1,100}$", "description": "Neither segment may be . or .."},
+    "IntakeImage": {"type": "string", "pattern": "^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$", "description": "A single image for Core R2 storage. At most 524288 decoded bytes. The file signature must match the media type."},
+    "BugSubmission": {
+      "type": "object", "required": ["title", "description", "target_repo"], "additionalProperties": false,
+      "properties": {
+        "title": {"type": "string", "pattern": "\\S", "maxLength": 200},
+        "description": {"type": "string", "pattern": "\\S", "maxLength": 8000},
+        "target_repo": {"$ref": "#/$defs/IntakeRepo"},
+        "steps": {"type": "string", "maxLength": 4000},
+        "screenshot": {"$ref": "#/$defs/IntakeImage"}
+      }
+    },
+    "FeatureSubmission": {
+      "type": "object", "required": ["title", "description", "target_repo"], "additionalProperties": false,
+      "properties": {
+        "title": {"type": "string", "pattern": "\\S", "maxLength": 200},
+        "description": {"type": "string", "pattern": "\\S", "maxLength": 8000},
+        "target_repo": {"$ref": "#/$defs/IntakeRepo"},
+        "expected_outcome": {"type": "string", "maxLength": 4000},
+        "screenshot": {"$ref": "#/$defs/IntakeImage"}
+      }
+    },
+    "IntakeEdit": {
+      "type": "object", "required": ["scope", "target_repo"], "additionalProperties": false,
+      "properties": {
+        "scope": {"type": "string", "pattern": "\\S", "maxLength": 4000},
+        "target_repo": {"$ref": "#/$defs/IntakeRepo"}
+      }
+    },
+    "IntakeBug": {
+      "type": "object", "required": ["id", "title", "description", "repo", "status", "source", "severity", "occurrences", "blast_radius", "blastospec_violation", "stack_trace", "repro", "pr_url"], "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/IntakeId"},
+        "title": {"type": "string"},
+        "description": {"type": "string"},
+        "repo": {"type": "string"},
+        "status": {"type": "string"},
+        "source": {"type": "string", "examples": ["cloudflare", "blastoinc/bugs", "webhook", "sdk", "in_app"]},
+        "severity": {"type": "integer", "minimum": 0, "maximum": 100},
+        "occurrences": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+        "blast_radius": {"type": "string"},
+        "blastospec_violation": {"type": "boolean"},
+        "stack_trace": {"type": "string"},
+        "repro": {"type": "string"},
+        "pr_url": {"type": "string"}
+      }
+    },
+    "IntakeBugs": {
+      "type": "object", "required": ["ok", "tenant_id", "bugs"], "additionalProperties": false,
+      "properties": {
+        "ok": {"const": true},
+        "tenant_id": {"$ref": "#/$defs/Id"},
+        "bugs": {"type": "array", "items": {"$ref": "#/$defs/IntakeBug"}}
+      }
+    },
+    "IntakeScores": {
+      "type": "object", "required": ["completeness", "product_fit", "blastospec_alignment"], "additionalProperties": false,
+      "properties": {
+        "completeness": {"type": "integer", "minimum": 0, "maximum": 100},
+        "product_fit": {"type": "integer", "minimum": 0, "maximum": 100},
+        "blastospec_alignment": {"type": "integer", "minimum": 0, "maximum": 100}
+      }
+    },
+    "IntakeFeature": {
+      "type": "object", "required": ["id", "title", "description", "target_repo", "state", "scope", "score", "scores", "demand_count", "duplicate_count", "screenshots", "missing", "pr_url"], "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/IntakeId"},
+        "title": {"type": "string"},
+        "description": {"type": "string"},
+        "target_repo": {"type": "string"},
+        "state": {"enum": ["new", "scored", "needs_info", "ready", "approved_for_pr", "building", "pr_opened", "merged", "rejected"]},
+        "scope": {"type": "string"},
+        "score": {"type": "integer", "minimum": 0, "maximum": 100, "description": "Combined score computed by Core from the three dimensions."},
+        "scores": {"$ref": "#/$defs/IntakeScores"},
+        "demand_count": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+        "duplicate_count": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+        "screenshots": {"$ref": "#/$defs/Strings"},
+        "missing": {"type": "string"},
+        "pr_url": {"type": "string"}
+      }
+    },
+    "IntakeFeatures": {
+      "type": "object", "required": ["ok", "tenant_id", "feature_requests"], "additionalProperties": false,
+      "properties": {
+        "ok": {"const": true},
+        "tenant_id": {"$ref": "#/$defs/Id"},
+        "feature_requests": {"type": "array", "items": {"$ref": "#/$defs/IntakeFeature"}}
+      }
+    },
+    "IntakeCaps": {
+      "type": "object", "required": ["daily_token_cap", "requests_per_minute", "max_open_prs", "queue_backpressure_threshold", "storm_breaker_window_seconds", "storm_breaker_error_threshold"], "additionalProperties": false,
+      "properties": {
+        "daily_token_cap": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+        "requests_per_minute": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+        "max_open_prs": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+        "queue_backpressure_threshold": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+        "storm_breaker_window_seconds": {"type": "integer", "minimum": 1, "maximum": 4294967295},
+        "storm_breaker_error_threshold": {"type": "integer", "minimum": 1, "maximum": 4294967295}
+      }
+    },
+    "IntakeBYOK": {
+      "type": "object", "required": ["provider", "model"], "additionalProperties": false,
+      "properties": {
+        "provider": {"type": "string", "pattern": "\\S", "maxLength": 128},
+        "model": {"type": "string", "pattern": "\\S", "maxLength": 128},
+        "api_key": {"type": "string", "pattern": "\\S", "maxLength": 4096, "writeOnly": true, "description": "Omit to retain the tenant key if configured."}
+      }
+    },
+    "IntakeSettingsInput": {
+      "type": "object", "required": ["scoring_mode", "pr_builder_mode", "caps", "byok"], "additionalProperties": false, "if": {"properties": {"pr_builder_mode": {"const": "byok"}}}, "then": {"properties": {"byok": {"$ref": "#/$defs/IntakeBYOK"}}}, "else": {"properties": {"byok": {"$ref": "#/$defs/Empty"}}},
+      "properties": {
+        "scoring_mode": {"enum": ["deterministic_only", "shortlist_ai"], "default": "deterministic_only"},
+        "pr_builder_mode": {"enum": ["core_managed", "byok"]},
+        "caps": {"$ref": "#/$defs/IntakeCaps"},
+        "byok": {"oneOf": [{"$ref": "#/$defs/Empty"}, {"$ref": "#/$defs/IntakeBYOK"}]}
+      }
+    },
+    "IntakeSettings": {
+      "type": "object", "required": ["scoring_mode", "pr_builder_mode", "caps", "provider", "model", "key_configured"], "additionalProperties": false,
+      "properties": {
+        "scoring_mode": {"enum": ["deterministic_only", "shortlist_ai"], "default": "deterministic_only"},
+        "pr_builder_mode": {"enum": ["core_managed", "byok"]},
+        "caps": {"$ref": "#/$defs/IntakeCaps"},
+        "provider": {"type": "string"},
+        "model": {"type": "string"},
+        "key_configured": {"type": "boolean"}
+      }
+    },
+    "IntakeLicense": {
+      "type": "object", "required": ["intake", "auto_pr"], "additionalProperties": false,
+      "properties": {
+        "intake": {"type": "boolean"},
+        "auto_pr": {"type": "boolean"}
+      }
+    },
+    "IntakePreferences": {
+      "type": "object", "required": ["ok", "tenant_id", "settings", "license"], "additionalProperties": false,
+      "properties": {
+        "ok": {"const": true},
+        "tenant_id": {"$ref": "#/$defs/Id"},
+        "settings": {"$ref": "#/$defs/IntakeSettings"},
+        "license": {"$ref": "#/$defs/IntakeLicense"}
+      }
+    },
+    "IntakeNewKey": {
+      "type": "object", "required": ["label"], "additionalProperties": false,
+      "properties": {
+        "label": {"type": "string", "pattern": "\\S", "maxLength": 80}
+      }
+    },
+    "IntakeKey": {
+      "type": "object", "required": ["id", "label", "last4"], "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/IntakeId"},
+        "label": {"type": "string"},
+        "last4": {"type": "string", "minLength": 4, "maxLength": 4}
+      }
+    },
+    "IntakeKeys": {
+      "type": "object", "required": ["ok", "tenant_id", "keys"], "additionalProperties": false,
+      "properties": {
+        "ok": {"const": true},
+        "tenant_id": {"$ref": "#/$defs/Id"},
+        "keys": {"type": "array", "items": {"$ref": "#/$defs/IntakeKey"}}
+      }
+    },
+    "IntakeIssued": {
+      "type": "object", "required": ["ok", "tenant_id", "secret"], "additionalProperties": false,
+      "properties": {
+        "ok": {"const": true},
+        "tenant_id": {"$ref": "#/$defs/Id"},
+        "secret": {"type": "string", "pattern": "\\S", "description": "One-time reveal. Do not persist."}
+      }
+    },
+    "IntakeAccepted": {
+      "type": "object", "required": ["ok", "tenant_id"], "additionalProperties": false,
+      "properties": {
+        "ok": {"const": true},
+        "tenant_id": {"$ref": "#/$defs/Id"}
+      }
+    },
+    "IntakeBlocked": {
+      "type": "object", "required": ["code", "error", "safe_response"], "additionalProperties": false,
+      "properties": {
+        "code": {"const": "safety_blocked"},
+        "error": {"type": "string"},
+        "safe_response": {"type": "string"}
       }
     },
     "TrustCapabilities": {
@@ -653,7 +919,13 @@
       "type": "object", "required": ["tools", "model_id"],
       "properties": {
         "model_id": {"$ref": "#/$defs/ModelId"},
-        "trust_guardrails": {"$ref": "#/$defs/TrustCapabilities"},
+        "intake": {
+    "binding": "Authenticated CORE binding only. Same method and path. No query parameters. Use the verified session tenant and surface. Require the listed permission, and unrestricted owner or administrator access except for submissions. No CarPlay, adapter or custom IDENTITY sessions.",
+    "responses": "Require exact success records for the verified tenant. Collections are complete and filtered locally. Use empty strings for missing previews or links and an empty list for no images. Responses are never cached.",
+    "errors": "A rejected Core call retains its 4xx status with an empty object, except for safety_blocked. Missing, malformed, mismatched or unreachable Core returns 503. A failed write may have taken effect. Refresh before any manual retry.",
+    "safety": {"$ref": "#/$defs/IntakeBlocked"}
+  },
+  "trust_guardrails": {"$ref": "#/$defs/TrustCapabilities"},
         "tools": {"type": "object", "properties": {"bot": {"$ref": "#/$defs/Strings"}, "standard": {"$ref": "#/$defs/Strings"}}}
       }
     },

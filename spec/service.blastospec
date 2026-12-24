@@ -3,15 +3,15 @@
   "runtimes": ["cloudflare", "node", "docker"],
   "api_prefix":"/api/",
   "worker_router":{
-    "source":["web/blasto/main.blasto","web/blasto/auth.blasto"],
+    "source":["web/blasto/main.blasto","web/blasto/auth.blasto","web/blasto/intake.blasto"],
     "build":"web/scripts/build-blasto.mjs",
     "target":"wasm32-wasip1",
     "artifact":"web/generated/blasto/program.wasm",
     "runtime":["web/worker/blasto-runtime.ts","web/worker/blasto-program.ts","web/worker/blasto-node.mjs","web/worker/blasto-embedded.mjs"],
-    "invocation":"Use fresh memory, argv and stdout for each request. Pass the method category, header presence and write checks plus the URL pathname. Exclude query, body and credential values.",
-    "routing":"Classify public and authenticated health, Core authentication routes, trust, confirmation and tenant dispatch. Require same-origin JSON for writes subject to local CORS and the signed backchannel logout exception. Reject unknown route results.",
+    "invocation":"Use fresh memory, argv and stdout for each request. Pass the method category, header presence and write checks plus the URL pathname. Keep the initial route independent of credentials, body and query values. Separate intake commands process verified scope, query presence and JSON in fresh memory. Never pass session credentials or print key material.",
+    "routing":"Classify public and authenticated health, Core authentication routes, trust, intake, confirmation and tenant dispatch. Require same-origin JSON for writes subject to local CORS and the signed backchannel logout exception. Reject unknown route results.",
     "host":"Keep model pinning, session verification, licensing and binding access in the host and authorization in the shared control plane.",
-    "tests":["web/test/blasto.test.ts","web/test/runtime.test.ts","web/test/core-sso.test.tsx","web/test/worker.test.ts"]
+    "tests":["web/test/blasto.test.ts","web/test/intake-worker.test.ts","web/test/runtime.test.ts","web/test/core-sso.test.tsx","web/test/worker.test.ts"]
   },
   "app_switcher":{
     "endpoint":"GET /api/entitlements",
@@ -91,6 +91,20 @@
     "GET /api/attention","POST /api/attention/:id/resolve","POST /api/chief-of-staff/turn",
     "GET /api/sync/stream","POST /api/handoff/desk","POST /api/handoff/dismiss","GET /api/audit","GET /api/rbac/me",
     "POST /api/confirm","POST /api/undo",
+    "GET /api/intake/bugs",
+    "POST /api/intake/bugs",
+    "POST /api/intake/bugs/:id/auto-fix",
+    "POST /api/intake/bugs/:id/dismiss",
+    "GET /api/intake/feature-requests",
+    "POST /api/intake/feature-requests",
+    "PATCH /api/intake/feature-requests/:id",
+    "POST /api/intake/feature-requests/:id/build-pr",
+    "GET /api/intake/settings",
+    "PUT /api/intake/settings",
+    "GET /api/intake/keys",
+    "POST /api/intake/keys",
+    "POST /api/intake/keys/:id/rotate",
+    "POST /api/intake/keys/:id/revoke",
     "GET /api/trust/approvals","POST /api/trust/approvals/:id/approve","POST /api/trust/approvals/:id/deny",
     "GET /api/trust/caps","PUT /api/trust/caps","GET /api/trust/usage",
     "GET /api/trust/audit","GET /api/trust/audit/export","POST /api/trust/audit/:id/undo",
@@ -103,12 +117,12 @@
     "customRoles":true,"dimensions":["tenant_id","store_ids","team_ids","product_scopes"],
     "core_permissions": {
       "claim":"permissions","precedence":"Replaces the role permissions when present. Also accepts any name in permissions. Refuses a session without a known name.",
-      "command_center:read":["bots:read","standards:read","attention:read","chief_of_staff:tier0","entitlements:read"],
-      "command_center:operate":["attention:act","bots:direct","bots:pause","chief_of_staff:tier1"],
-      "command_center:manage":["bots:approve","chief_of_staff:tier2","audit:read","standards:author","standards:remediate","standards:exception","standards:publish","standards:rollback"],
-      "command_center:admin":["rbac:manage"]
+      "command_center:read":["bots:read","standards:read","attention:read","chief_of_staff:tier0","entitlements:read","intake:read"],
+      "command_center:operate":["attention:act","bots:direct","bots:pause","chief_of_staff:tier1","intake:submit"],
+      "command_center:manage":["bots:approve","chief_of_staff:tier2","audit:read","standards:author","standards:remediate","standards:exception","standards:publish","standards:rollback","intake:manage"],
+      "command_center:admin":["rbac:manage","intake:settings"]
     },
-    "permissions":["bots:read","bots:direct","bots:approve","bots:pause","standards:read","standards:author","standards:publish","standards:rollback","standards:remediate","standards:exception","attention:read","attention:act","chief_of_staff:tier0","chief_of_staff:tier1","chief_of_staff:tier2","audit:read","rbac:manage","entitlements:read"]
+    "permissions":["bots:read","bots:direct","bots:approve","bots:pause","standards:read","standards:author","standards:publish","standards:rollback","standards:remediate","standards:exception","attention:read","attention:act","chief_of_staff:tier0","chief_of_staff:tier1","chief_of_staff:tier2","audit:read","rbac:manage","entitlements:read","intake:read","intake:submit","intake:manage","intake:settings"]
   },
   "standards": {
     "products":["vibe","pulse"],"deterministic":true,"versioned":true,
@@ -117,7 +131,22 @@
     "operators":["eq","neq","gt","gte","lt","lte","in","not_in","contains","regex","exists","range"],
     "groups":["all","any","not"]
   },
-  "capabilities":["calm-home","attention","sse","desk-handoff","adaptive-entitlements","app-switcher","carplay","audit","undo","help-assistant","trust_guardrails"],
+  "capabilities":["calm-home","attention","sse","desk-handoff","adaptive-entitlements","app-switcher","carplay","audit","undo","help-assistant","trust_guardrails","intake"],
+  "intake": {
+    "binding":"CORE","base":"/api/intake","contract":"contracts/api-v1.json",
+    "authorization":"After session, manifest and license verification use only the verified Core bearer or cc_session and the bound surface. Deny adapters, custom IDENTITY and CarPlay. Core verifies the same principal and tenant, repository access, eligibility and caps. Reject query parameters, tenant overrides and mismatched response tenants. Fail closed without Core.",
+    "permissions":{"intake:read":"Both queues","intake:submit":"Report a bug or request a feature","intake:manage":"Dismiss, edit and manually request PRs","intake:settings":"Read and change AI settings and manage intake keys"},
+    "scope":"Only submission is available to scoped users. All other operations require an unrestricted account in addition to the specific permission.",
+    "queues":{"bugs":"Sort severity 0 to 100 descending. Filter by status, repo and source.","feature_requests":"Sort the Core combined score 0 to 100 descending. Show completeness, product fit and .blastospec alignment. Only a manual Build as PR action can dispatch a feature build."},
+    "states":["new","scored","needs_info","ready","approved_for_pr","building","pr_opened","merged","rejected"],
+    "scoring_mode":["deterministic_only","shortlist_ai"],"default":"deterministic_only",
+    "pr_builder_mode":["core_managed","byok"],
+    "limits":["daily_token_cap","requests_per_minute","max_open_prs","queue_backpressure_threshold","storm_breaker_window_seconds","storm_breaker_error_threshold"],
+    "secrets":"Core encrypts per-tenant BYOK credentials. Keys are write-only. Reveal a new intake secret only on issue or rotation. Keep all intake data out of local snapshots, conversation, audit and outbox. Never automatically retry writes.",
+    "attachments":"One optional PNG, JPEG or WebP data URL up to 512 KiB decoded. Core owns R2 storage. Preview HTTPS R2 images without referrers.",
+    "ui":["web/src/intake.tsx","web/src/intake.css"],
+    "tests":["web/test/intake.test.tsx","web/test/intake-worker.test.ts","shared/test/intake.test.js"]
+  },
   "trust_guardrails": {
     "provider":"blastoinc/core/spec/trust-guardrails.blasto.blastospec",
     "binding":"CORE",

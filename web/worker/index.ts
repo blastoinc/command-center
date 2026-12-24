@@ -72,6 +72,31 @@ function coreClient(binding:Binding,request:Request) {
       body:JSON.stringify(body),signal:AbortSignal.timeout(10000)}))
   }
 }
+// The compiled module authorizes the exact method, path and JSON, then
+// decides whether the binding's JSON may be returned. Never relay headers.
+async function coreBridge(binding:Binding|undefined,request:Request,method:string,path:string,
+  body:unknown,tenant:string,facts:Data){
+  const reply=(decision:string)=>{
+    const result=JSON.parse(decision)
+    return json(result.body,result.status)
+  }
+  const decision=invoke('intake-request',JSON.stringify({...facts,method,path,body:JSON.stringify(body)}))
+  if(decision!=='forward') return reply(decision)
+  let status=503
+  let data:Data={}
+  try{
+    if(binding){
+      const result=await coreClient(binding,request)(method,'/api'+path,method==='GET'?undefined:body,facts.surface)
+      data=await result.json() as Data
+      status=result.status
+    }
+    const output=invoke('intake-response',JSON.stringify({method,path,tenant,status,body:JSON.stringify(data),
+      code:data.code??'',error:data.error??'',reason:data.reason??'',safe_response:data.safe_response??''}))
+    return output==='pass'?json(data):reply(output)
+  }catch{
+    return reply(invoke('intake-response','{}'))
+  }
+}
 function post(url:string,data:unknown,signal?:AbortSignal) {
   return new Request(url,{method:'POST',redirect:'error',headers:{'content-type':'application/json'},body:JSON.stringify(data),signal})
 }
@@ -92,14 +117,17 @@ async function authenticate(request:Request,env:Env,cookies:string[]):Promise<Da
   try {
     if(/^Bearer\b/i.test(authorization) &&
       (env.SSO_CLIENT_ID!==undefined||env.SSO_ISSUER_URL!==undefined||env.CORE_SSO_URL))
-      return await verifyBearer(authorization,env)
-    if(ssoEnabled(env)) return await browserSession(request,env)
+      return {...await verifyBearer(authorization,env),credential:'authorization'}
+    if(ssoEnabled(env)){
+      const session=await browserSession(request,env)
+      return session&&{...session,credential:'cookie'}
+    }
     if(!env.IDENTITY) return null
     const response=await env.IDENTITY.fetch(new Request('https://identity/session',{headers:{
       authorization,cookie:request.headers.get('cookie')||''
     }}))
     if(response.ok) cookies.push(...(response.headers.getSetCookie?.()??[]))
-    return response.ok?{...await response.json() as Data,adminOperator:false}:null
+    return response.ok?{...await response.json() as Data,adminOperator:false,credential:null}:null
   } catch {
     return null
   }
@@ -142,7 +170,7 @@ export default {
           case 'public-health': return json({ok:true,model_id:ai.MODEL})
           case 'session': case 'backchannel': case 'start': case 'callback': case 'login': case 'logout':
             return await handleAuth(route,request,url,env,cookies,()=>authenticate(request,env,cookies))
-          case 'health': case 'trust': case 'confirm': case 'tenant': break
+          case 'health': case 'intake': case 'trust': case 'confirm': case 'tenant': break
           default: throw Error('Invalid Blasto route')
         }
         const session=await authenticate(request,env,cookies)
@@ -153,13 +181,24 @@ export default {
         const tenant=session.identity?.tenant_id
         if(!access.validId(tenant)||tenant!==session.manifest?.tenant_id) return json({},403)
         const raw=request.method==='GET'?'':await request.text()
-        if(raw.length>65536) return json({},413)
+        const intake=route==='intake'
+        if(raw.length>(intake?1048576:65536)) return json({},413)
         const isTrust=route==='trust'
         const packet={session,method:request.method,path:url.pathname.slice(4),
+          intake:intake?{query:Boolean(url.search),length:raw.length}:undefined,
           locale:request.headers.get('accept-language')?.startsWith('es')?'es':'en',
           body:raw?JSON.parse(raw):isTrust&&request.method==='GET'?Object.fromEntries(url.searchParams):{}}
         const dispatch=post(url.origin+'/dispatch',packet)
-        if(env.CORE&&(isTrust||route==='confirm')){
+        if(intake&&env.CORE&&session.credential){
+          const credential=session.credential
+          const value=request.headers.get(credential)!
+          dispatch.headers.set(credential,credential==='cookie'?
+            value.split(/; */).find(item=>item.startsWith('cc_session='))!:value)
+          for(const name of ['origin','accept-language']){
+            const header=request.headers.get(name)
+            if(header) dispatch.headers.set(name,header)
+          }
+        }else if(env.CORE&&(isTrust||route==='confirm')){
           for(const key of ['authorization','cookie','origin','accept-language']){
             const value=request.headers.get(key)
             if(value) dispatch.headers.set(key,value)
@@ -347,7 +386,7 @@ export class Tenant {
     let active:Plane|undefined
     try {
       ai.assertModel(this.env.ASTRA_MODEL_ID)
-      const {session,method,path,locale,body}=await request.json() as Data
+      const {session,method,path,locale,body,intake}=await request.json() as Data
       const error=surfaceError(session)
       if(error) return error
       const {identity,custom,manifest,adapter,surface}=session
@@ -373,9 +412,16 @@ export class Tenant {
       const plane=active=this.plane??this.init({manifest})
       const old=plane.manifest()
       if(old.tenant_id!==identity.tenant_id||manifest.tenant_id!==old.tenant_id) return json({},403)
-      dirty=dirty||(method!=='GET'&&!path.startsWith('/trust/'))||manifest.revision>old.revision
+      dirty=dirty||(method!=='GET'&&!intake&&!path.startsWith('/trust/'))||manifest.revision>old.revision
       if(manifest.revision>old.revision) plane.provision(manifest)
       if(manifest.revision<old.revision) return json({},409)
+      if(intake){
+        return await coreBridge(this.env.CORE,request,method,path,body,principal.tenant_id,{
+          ...intake,verified:Boolean(session.credential),surface,adapter:adapter===true,
+          stores:principal.store_ids,teams:principal.team_ids,productScoped:principal.product_scopes!==undefined,
+          account:principal.account,permissions:principal.permissions
+        })
+      }
       const call=plane.session(identity,{custom,surface,locale,navigation,adapter:adapter===true,
         core:this.env.CORE?coreClient(this.env.CORE,request):undefined})
       if(method==='GET'&&path==='/sync/stream') {

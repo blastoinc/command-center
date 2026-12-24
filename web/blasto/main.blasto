@@ -1,4 +1,5 @@
 import { authRoute, isBackchannel } from "./auth.blasto";
+import { intakeRequest, intakeResponse } from "./intake.blasto";
 
 // The host supplies method and header facts only. No credential crosses the bridge.
 function route(mode: string, path: string): string {
@@ -16,11 +17,15 @@ function route(mode: string, path: string): string {
         if (mode.startsWith("POST-")) return authRoute("POST", path);
         return "missing";
     }
+    if (path.startsWith("/api/intake/")) return "intake";
     if (path.startsWith("/api/trust/")) return "trust";
     if (path === "/api/confirm") return "confirm";
     return "tenant";
 }
 
+test(route("GET", "/api/intake/settings") === "intake");
+test(route("POST-json-cross", "/api/intake/bugs") === "forbidden");
+test(route("write-other-same", "/api/intake/settings") === "forbidden");
 test(route("GET-public", "/api/health") === "public-health");
 test(route("GET", "/api/health") === "health");
 test(route("POST-json-same", "/api/health") === "tenant");
@@ -45,5 +50,11 @@ test(route("GET", "/api/auth/session/") === "missing");
 test(route("GET", "/api/trust%2Faudit") === "tenant");
 
 function main(mode: string, path: string): void {
-    console.log(route(mode, path));
+    if (mode === "intake-request") {
+        console.log(intakeRequest(path));
+    } else if (mode === "intake-response") {
+        console.log(intakeResponse(path));
+    } else {
+        console.log(route(mode, path));
+    }
 }

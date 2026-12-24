@@ -1,4 +1,5 @@
 import {AppSwitcher,type SwitcherState} from './switcher'
+import {Intake,type Kind} from './intake'
 import {Billing} from './billing'
 import {useEffect,useRef,useState} from 'react'
 import {createRoot} from 'react-dom/client'
@@ -14,7 +15,7 @@ import './styles.css'
 
 type Item={id:string,title:string,reason:string,target_id?:string}
 type Home={
-  me:{tenant_id:string,user_id:string,role:string,store_ids:string[],team_ids:string[],permissions:string[]},
+  me:{account:boolean,product_scopes?:string[],tenant_id:string,user_id:string,role:string,store_ids:string[],team_ids:string[],permissions:string[]},
   trust?:Flags,
   modules:{chief:boolean,bots:boolean,standards:string[]},bots:{status:string}[],
   summary:Record<string,{hard_drift:number,compliant:number|null}>,
@@ -53,6 +54,7 @@ function App(){
   const [failed,setFailed]=useState(false)
   const [auth,setAuth]=useState<Auth|null>(null)
   const [signInError,setSignInError]=useState(()=>takeSignInError(location.search,url=>history.replaceState(null,'',url)))
+  const [report,setReport]=useState<Kind|null>(null)
   const [prompt,setPrompt]=useState('')
   const [screen,setScreen]=useState<Screen|null>(null)
   const current=useRef<Home|null>(null)
@@ -67,6 +69,7 @@ function App(){
   }
   function clear(){
     if(current.current){panels.current?.close();setScreen(null)}
+    setReport(null)
     current.current=null
     setHome(null)
   }
@@ -78,6 +81,7 @@ function App(){
       if(JSON.stringify(current.current?.me)!==JSON.stringify(h.me)||
         JSON.stringify(current.current?.modules)!==JSON.stringify(h.modules)) {
         panels.current?.close()
+        setReport(null)
         setScreen(null)
       } else h.trust=current.current?.trust
       current.current=h
@@ -134,6 +138,8 @@ function App(){
     <main>
     <div className="actions">
       {home&&<small>{[t(home.me.role),...home.me.store_ids,...home.me.team_ids].join(' · ')}</small>}
+      {home?.me.permissions.includes('intake:submit')&&
+        <button type="button" onClick={()=>setReport('bugs')}>{t('intake_submit')}</button>}
       <button type="button" onClick={()=>panels.current?.help(lang==='es'?helpEs:helpEn)}>{t('help')}</button>
       <button onClick={()=>{localStorage.setItem('language',lang==='es'?'en':'es');location.reload()}}>
         {lang==='es'?'English':'Español'}</button>
@@ -164,6 +170,7 @@ function App(){
         {home.modules.standards.map(x=><button key={x} onClick={()=>panels.current?.standards(x)}>
           {t(x)} · {home.summary[x].compliant===null?'-':home.summary[x].compliant+'%'} · {home.summary[x].hard_drift} {t('drift')}</button>)}
       </nav>
+      <Intake key={JSON.stringify(home.me)} me={home.me} report={report} setReport={setReport} request={request} t={t} lang={lang}/>
       {home.me.permissions.includes('attention:read')&&<section aria-live="polite">
         <h2>{t('attention')}</h2>
         {!home.attention.length&&<p className="clear">✓　{t('clear')}</p>}

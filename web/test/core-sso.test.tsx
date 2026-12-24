@@ -118,6 +118,28 @@ describe('browser sign-in through Core',()=>{
     expect(await (await send('/api/auth/session',undefined,{cookie})).json()).toEqual(
       {authenticated:true,sso_enabled:true,sso_login_url:'/api/auth/sso/login',user:account})
   })
+  it('passes only the verified browser credential and bound surface to Core intake',async()=>{
+    const {env,signIn,user,send}=sso
+    user.permissions=['command_center:operate']
+    const cookie=await signIn()
+    const calls:Request[]=[]
+    env.CORE={fetch:async request=>{
+      calls.push(request)
+      return Response.json({ok:true,tenant_id:'a'})
+    }}
+    const body={title:'Report',description:'No results',target_repo:'a/b'}
+    const response=await send('/api/intake/bugs',body,{cookie:'other=1; '+cookie+'; extra=2',
+      authorization:'Basic ignored','x-blasto-surface':'mobile','accept-language':'es'})
+    expect(response.status).toBe(200)
+    expect(calls).toHaveLength(1)
+    const headers=calls[0].headers
+    expect(headers.get('cookie')===cookie).toBe(true)
+    expect(headers.has('authorization')).toBe(false)
+    expect(headers.get('x-blasto-surface')).toBe('web')
+    expect(headers.get('accept-language')).toBe('es')
+    expect((await send('/api/intake/bugs',body,{cookie:cookie+'bad'})).status).toBe(401)
+    expect(calls).toHaveLength(1)
+  })
   it('rejects a wrong state, code, nonce or missing cookie without a session',async()=>{
     const {start,finish,state}=sso
     const attempt=async(query:Record<string,string>,error:string,cookie?:string)=>{
