@@ -1,20 +1,30 @@
 import {ActionButton,ThemeControl,explain,type Translate} from './ui'
+import {AppSwitcher} from './switcher'
+import {TopBar} from './shell'
 
 const COPY = {
-  en: {"billingTitle":"Subscription suspended","billingBody":"Your data is saved. Renew your subscription to restore access.","billingRenew":"Renew subscription","retry":"Retry","billingStill":"The subscription is still suspended."},
-  es: {"billingTitle":"Suscripción suspendida","billingBody":"Sus datos se conservan. Renueve su suscripción para recuperar el acceso.","billingRenew":"Renovar la suscripción","retry":"Volver a intentar","billingStill":"La suscripción sigue suspendida."},
+  en: {"billingTitle":"Subscription suspended","billingBody":"Your data is saved. Renew your subscription to restore access.","billingRenew":"Renew subscription","retry":"Retry","billingStill":"The subscription is still suspended.","signOut":"Sign out"},
+  es: {"billingTitle":"Suscripción suspendida","billingBody":"Sus datos se conservan. Renueve su suscripción para recuperar el acceso.","billingRenew":"Renovar la suscripción","retry":"Volver a intentar","billingStill":"La suscripción sigue suspendida.","signOut":"Cerrar sesión"},
 } as const
 
-type Props={url:string,lang:string,t?:Translate,check?:()=>Promise<boolean>}
-export function Billing({url,lang,t:translate=key=>key,check=async()=>true}:Props){
+type Props={url:string,lang:string,t?:Translate,check?:()=>Promise<boolean>,signOut?:()=>void}
+export function Billing({url,lang,t:translate=key=>key,check=async()=>true,signOut}:Props){
   const t=lang==='es'?COPY.es:COPY.en
   async function retry(){
     const licensed=await check().catch(error=>{throw explain(error,translate)})
     if(!licensed)throw Error(t.billingStill)
     location.reload()
   }
+  async function leave(){
+    if(signOut){signOut();return}
+    const logout=await fetch('/api/auth/logout',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})
+      .then(result=>result.json()).catch(()=>null) as {logout_url?:string}|null
+    location.assign(logout?.logout_url||'/')
+  }
   return <>
-    <header className="app-header blasto-topbar"><strong className="topbar-title">Command Center Web</strong></header>
+    <TopBar t={key=>key==='signOut'?t.signOut:translate(key)} signedIn signOut={leave}
+      switcher={<AppSwitcher session={null} load={async()=>null} t={translate}/>}
+      nav={<strong className="topbar-title">Command Center</strong>}/>
     <main>
       <section role="alert" className="card billing">
         <h1 className="page-title">{t.billingTitle}</h1>

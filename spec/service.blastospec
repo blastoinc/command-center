@@ -32,9 +32,9 @@
     "origins":"Use signed instance_urls or tenant manifest instance_urls, then configured origins. HTTPS only except localhost or 127.0.0.1 HTTP with BLASTO_LOCAL_MODE=true. Omit invalid and placeholder URLs.",
     "env":["COMMAND_CENTER_URL","CORE_URL","CORE_SSO_URL","VIBE_URL","PULSE_URL","BOTS_URL","ADMIN_PUBLIC_URL","BLASTO_LOCAL_MODE"],
     "backend":["web/blasto/navigation.blasto","shared/app-switcher.js","shared/control-plane.js","web/worker/index.ts","web/worker/license.ts","web/worker/sso.ts"],
-    "web":["web/index.html","web/src/main.tsx","web/src/styles.css","web/src/switcher.tsx","web/src/switcher.css","web/public/repo-icons/*.svg"],
-    "behavior":"Sticky 52px header plus the safe-area inset, with static branding for zero or one destination. Otherwise provide a keyboard menu and Cmd/Ctrl+K dialog with local substring search. On phones the navigation sheet lists the same destinations. Refresh with authenticated home, sync events and throttled foreground resume. Keep only principal-scoped in-memory state.",
-    "tests":["shared/test/app-switcher.test.js","web/test/switcher.test.tsx","web/test/sso.test.ts","web/test/native.test.ts"]
+    "web":["web/index.html","web/src/main.tsx","web/src/styles.css","web/src/switcher.tsx","web/src/switcher.css","web/src/shell.tsx","web/src/billing.tsx","web/public/repo-icons/*.svg"],
+    "behavior":"Sticky 56px unified top bar plus the safe-area inset on every Command Center web page. Top-left app switcher always shows Command Center with a chevron and opens a menu of the six apps in canonical order. Prefer entitled instance_urls and configured origins, then sibling origins on *.dev.blasto.dev or *.blasto.dev. Mark Command Center with aria-current=page. Close on Escape or outside click. Keep aria-expanded and aria-haspopup=menu. Place Command Center controls in .blasto-topbar-nav. Pin Sign out to the far right while signed in. Provide a keyboard menu and Cmd/Ctrl+K dialog with local substring search. On phones the navigation sheet lists the same destinations. Refresh with authenticated home, sync events and throttled foreground resume. Keep only principal-scoped in-memory state.",
+    "tests":["shared/test/app-switcher.test.js","web/test/switcher.test.tsx","web/test/billing.test.tsx","web/test/sso.test.ts","web/test/native.test.ts"]
   },
   "ui":{
     "kit":{
@@ -67,7 +67,7 @@
       "commit":"Retry always needs a click. Never retry a write automatically."
     },
     "mobile":{
-      "topbar":"Sticky, 52px plus the safe-area inset: app switcher, page title, menu and account.",
+      "topbar":"Sticky, 56px plus the safe-area inset: app switcher, product slot, menu, account and far-right Sign out.",
       "nav":"Bottom sheet below 480px and left drawer above. Locks scrolling, closes with Escape, the backdrop, Close or a selection, and returns focus to the menu button.",
       "overflow":"No page overflow from 320px. Long previews scroll or wrap inside their card.",
       "controls":"44px touch targets and 16px inputs."

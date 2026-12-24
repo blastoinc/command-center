@@ -4,7 +4,8 @@ import { resolve } from 'node:path'
 import {act} from 'react'
 import {createRoot,type Root} from 'react-dom/client'
 import {afterEach,beforeEach,expect,it,vi} from 'vitest'
-import {AppSwitcher,Switcher,type Destination} from '../src/switcher'
+import {AppSwitcher,Switcher,menuApps,siblingOrigin,type Destination} from '../src/switcher'
+import {TopBar} from '../src/shell'
 
 const es = JSON.parse(readFileSync(resolve(process.cwd(), '../shared/locales/es.json'), 'utf8')) as Record<string, string>
 const t=(key:string)=>es[key]
@@ -35,19 +36,33 @@ afterEach(()=>{
   vi.unstubAllGlobals()
 })
 
-it('collapses on revocation and removes the shortcut, menu and button',()=>{
+it('keeps the switcher openable with one destination and lists Command Center as current',()=>{
   for(const values of [apps,apps.slice(0,1),[]]){
     act(()=>root.render(<Switcher state={{...state,entitled_apps:values}} t={t}/>))
-    if(values.length>1){
-      act(()=>trigger().click())
-      expect(find('[role=menu]')).toBeTruthy()
-      continue
-    }
-    expect(find('#root').textContent).toBe('Command Center')
-    expect(find('#root button, #root svg, [aria-haspopup], [role=menu]')).toBeNull()
-    expect(key('k',{ctrlKey:true})).toBe(false)
-    expect(find('dialog')).toBeNull()
+    expect(trigger().getAttribute('aria-haspopup')).toBe('menu')
+    expect(trigger().getAttribute('aria-expanded')).toBe('false')
+    expect(trigger().textContent).toContain('Command Center')
+    act(()=>trigger().click())
+    expect(find('[role=menu]')).toBeTruthy()
+    expect(find('[aria-current=page]').textContent).toContain('Command Center')
+    act(()=>trigger().click())
   }
+})
+
+it('prefers entitled URLs and fills sibling origins on Blasto hosts',()=>{
+  expect(siblingOrigin('command-center','command.dev.blasto.dev')).toBe('https://command.dev.blasto.dev')
+  expect(siblingOrigin('vibe','core.blasto.dev')).toBe('https://vibe.blasto.dev')
+  expect(siblingOrigin('admin','localhost')).toBe('')
+  expect(menuApps(apps,'localhost','http://localhost').map(app=>app.id)).toEqual(['command-center','core','pulse'])
+  expect(menuApps([{...apps[1],web_url:'https://tenant.test'}],'command.dev.blasto.dev','https://command.dev.blasto.dev')
+    .map(app=>[app.id,app.web_url])).toEqual([
+    ['command-center','https://command.dev.blasto.dev'],
+    ['core','https://tenant.test'],
+    ['vibe','https://vibe.dev.blasto.dev'],
+    ['pulse','https://pulse.dev.blasto.dev'],
+    ['bots','https://bots.dev.blasto.dev'],
+    ['admin','https://admin.dev.blasto.dev']
+  ])
 })
 
 it('keeps server order, wraps focus, restores the trigger and supports middle click',()=>{
@@ -75,6 +90,9 @@ it('keeps server order, wraps focus, restores the trigger and supports middle cl
   act(()=>find('#outside').click())
   expect(document.activeElement).toBe(trigger())
   expect(trigger().getAttribute('aria-expanded')).toBe('false')
+  act(()=>trigger().click())
+  key('Escape')
+  expect(find('[role=menu]')).toBeNull()
 })
 
 it('filters locally in Spanish, traps focus and opens only the selected result',()=>{
@@ -108,7 +126,7 @@ it('filters locally in Spanish, traps focus and opens only the selected result',
   expect(document.activeElement).toBe(find('#outside'))
 })
 
-it('keeps the same session cache on 5xx, retries on focus and clears denied access',async()=>{
+it('keeps the same session cache on 5xx, retries on focus and keeps the menu after denial',async()=>{
   const load=vi.fn(async()=>state)
   const render=async()=>act(async()=>root.render(<AppSwitcher session={{}} load={load} t={t}/>))
   await render()
@@ -120,5 +138,22 @@ it('keeps the same session cache on 5xx, retries on focus and clears denied acce
   expect(trigger()).toBeTruthy()
   load.mockRejectedValueOnce({status:403})
   await act(async()=>{window.dispatchEvent(new Event('focus'))})
-  expect(trigger()).toBeNull()
+  expect(trigger()).toBeTruthy()
+  act(()=>trigger().click())
+  expect(find('[role=menu]')).toBeTruthy()
+})
+
+it('pins Sign out to the far right of the unified top bar',()=>{
+  const signOut=vi.fn()
+  act(()=>root.render(<TopBar t={t} signedIn signOut={signOut}
+    switcher={<Switcher state={state} t={t}/>}
+    nav={<span className="topbar-title">Inicio</span>}/>))
+  const header=find('header.app-header')
+  expect(header.querySelector('.app-switcher')).toBeTruthy()
+  expect(header.querySelector('.blasto-topbar-nav')).toBeTruthy()
+  const button=header.querySelector<HTMLButtonElement>('.blasto-topbar-signout')!
+  expect(button.textContent).toBe(es.signOut)
+  expect(header.lastElementChild).toBe(button)
+  act(()=>button.click())
+  expect(signOut).toHaveBeenCalledTimes(1)
 })

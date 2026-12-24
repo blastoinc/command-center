@@ -13,7 +13,7 @@ import {preferredLanguage} from './locale'
 import {Guardrails,discoverTrust,type Flags,type Screen} from './trust'
 import {SignIn,SignInErrorBanner,takeSignInError,type Auth} from './signin'
 import {ActionButton,StatusStrip,SubmitButton,ThemeControl,explain,kit,mayLeave,submitForm} from './ui'
-import {AccountMenu,MenuButton,NavSheet} from './shell'
+import {AccountMenu,MenuButton,NavSheet,TopBar} from './shell'
 import {themeSync} from './theme'
 import './panels.js'
 import './styles.css'
@@ -176,22 +176,22 @@ function App(){
     <ThemeControl t={t}/>
     <button type="button" className="nav-item" onClick={()=>{localStorage.setItem('language',lang==='es'?'en':'es');location.reload()}}>
       {lang==='es'?'English':'Español'}</button>
-    {home&&<button type="button" className="nav-item" onClick={signOut}>{t('signOut')}</button>}
   </>
   const canReport=home?.me.permissions.includes('intake:submit')
   const reportIssue=()=>setReport('bugs')
   const guide=lang==='es'?helpEs:helpEn
   return <>
-    <header className="app-header blasto-topbar">
-      <AppSwitcher key={JSON.stringify(home?.me)} session={home?.modules??null} load={loadSwitcher} t={t} onApps={setApps}/>
-      <span className="topbar-title"><span className="topbar-module">Command Center{page&&' · '}</span>{t(page)}</span>
-      <MenuButton t={t}/>
-      <AccountMenu t={t}>
-        {home&&<p className="scopes">{[t(home.me.role),...home.me.store_ids,...home.me.team_ids].join(' · ')}</p>}
-        <button type="button" className="nav-item" onClick={go(()=>panels.current?.help(guide))}>{t('help')}</button>
-        {utilities}
-      </AccountMenu>
-    </header>
+    <TopBar t={t} signedIn={!!home} signOut={signOut}
+      switcher={<AppSwitcher key={JSON.stringify(home?.me)} session={home?.modules??null} load={loadSwitcher} t={t} onApps={setApps}/>}
+      nav={<>
+        <span className="topbar-title"><span className="topbar-module">Command Center{page&&' · '}</span>{t(page)}</span>
+        <MenuButton t={t}/>
+        <AccountMenu t={t}>
+          {home&&<p className="scopes">{[t(home.me.role),...home.me.store_ids,...home.me.team_ids].join(' · ')}</p>}
+          <button type="button" className="nav-item" onClick={go(()=>panels.current?.help(guide))}>{t('help')}</button>
+          {utilities}
+        </AccountMenu>
+      </>}/>
     <NavSheet apps={home?apps:[]} t={t}>
       <nav aria-label={t('pages')}>
         <p className="eyebrow">{t('pages')}</p>
