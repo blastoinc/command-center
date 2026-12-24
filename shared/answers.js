@@ -136,7 +136,7 @@ const answers={
   'license.terms':shape({products:list(any)}),
   'license.state':word('active','grace','suspended_unpaid'),
   'license.fresh':flag,
-  'license.outage':word('read','previous','deny'),
+  'license.outage':either(word('read','previous'),shape({status:word(503),body:shape({error:word('license_unavailable')})})),
   'license.answer':shape({grant:flag},{renewUrl:text}),
   'license.suspended':shape({status:word(402),body:object}),
 

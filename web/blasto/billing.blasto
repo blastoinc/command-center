@@ -33,7 +33,7 @@ export function licenseState(f: Facts): string {
     const now = number(f, "/now");
     const due = number(f, "/times/nextCheckInAt");
     const ended = isNumber(f, "/times/expires_at") && now >= number(f, "/times/expires_at");
-    if (text(f, "/m/access") !== "active" || !among("active grace", text(f, "/m/state")) || number(f, "/times/issuedAt") > now ||
+    if (text(f, "/m/access") !== "active" || !among("active grace", text(f, "/m/state")) || number(f, "/times/issuedAt") > now + 300000.0 ||
         ended || !isNumber(f, "/grace") || now >= due + graceHours(f) * 3600000.0) return done('"suspended_unpaid"');
     return done(now < due ? '"active"' : '"grace"');
 }
@@ -52,15 +52,21 @@ export function licensePlan(f: Facts): string {
         pair("offline", flag(isNumber(f, "/grace") && number(f, "/grace") > 0.0))]));
 }
 export function licenseFresh(f: Facts): string {
+    const now = number(f, "/now");
+    const checked = number(f, "/checked");
     return done(flag(!isTrue(f, "/force") && text(f, "/state") === "active" && isNumber(f, "/checked") &&
-        number(f, "/now") - number(f, "/checked") < 60000.0));
+        now - checked < 60000.0 && checked <= now + 300000.0));
 }
-export function answered(f: Facts): boolean { return isNumber(f, "/status") && whole(f, "/status", 0) < 500; }
+export function answered(f: Facts): boolean {
+    const status = whole(f, "/status", 0);
+    return status >= 200 && status < 500 && (status < 300 || status >= 400) && status !== 408 && status !== 429;
+}
 // An outage may use the previous license while it lasts. A signed refusal ends it at once.
 export function licenseOutage(f: Facts): string {
     if (answered(f)) return done('"read"');
     const state = text(f, "/state");
-    return done(state === "active" || state === "grace" ? '"previous"' : '"deny"');
+    if (state === "active" || state === "grace") return done('"previous"');
+    return reply(503, '{"error":"license_unavailable"}');
 }
 export function licenseAnswer(f: Facts): string {
     const status = whole(f, "/status", 0);

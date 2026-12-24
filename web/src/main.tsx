@@ -66,7 +66,7 @@ async function loadSwitcher():Promise<SwitcherState|null>{
 }
 function App(){
   const [home,setHome]=useState<Home|null>(null)
-  const [failed,setFailed]=useState(false)
+  const [failed,setFailed]=useState<boolean|'license_unavailable'>(false)
   const [auth,setAuth]=useState<Auth|null>(null)
   const [signInError,setSignInError]=useState(()=>takeSignInError(location.search,url=>history.replaceState(null,'',url)))
   const [report,setReport]=useState<Kind|null>(null)
@@ -122,6 +122,10 @@ function App(){
       if(id!==sequence.current)return latest.current
       const signedOut=me?.authenticated===false&&me.sso_enabled
       setAuth(signedOut?me:null)
+      if((e as {error?:string}|undefined)?.error==='license_unavailable'){
+        setFailed('license_unavailable')
+        return false
+      }
       setFailed(!signedOut)
       if(signedOut) setSignInError(currentError=>
         currentError==='network'||currentError==='identity_unavailable'?'':currentError)
@@ -210,7 +214,8 @@ function App(){
     <main>
     {leaving&&<StatusStrip kind="info" label={t('signingOut')} lang={lang} progress/>}
     {failed&&<section className="signin card">
-      <SignInErrorBanner error={signInError||'network'} t={t}/>
+      {failed==='license_unavailable'?<p role="alert">{t(failed)}</p>:
+        <SignInErrorBanner error={signInError||'network'} t={t}/>}
       <ActionButton action={check} pending={t('checking')}>{t('retry')}</ActionButton>
     </section>}
     {auth&&!home&&!leaving&&<SignIn auth={auth} t={t} error={signInError}/>}

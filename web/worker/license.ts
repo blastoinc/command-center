@@ -1,12 +1,13 @@
 // License checks. The program reads the terms and decides. This file verifies the Ed25519
 // signature, calls Blasto Admin and keeps the cache. The license key never reaches the program.
-import {decide,send,type Reply} from './blasto-runtime'
+import {decide,isReply,send,type Reply} from './blasto-runtime'
 import {site} from './local'
 import type {StorageContext} from './index'
 
 export type LicenseEnv={
   BLASTO_LICENSE_KEY?:string
   LICENSE_TENANT_ID?:string
+  ADMIN?:{fetch(input:RequestInfo|URL,init?:RequestInit):Promise<Response>}
   ADMIN_PUBLIC_URL?:string
   LICENSE_ED25519_PUBLIC_KEY?:string
   LICENSE_OFFLINE_GRACE_HOURS?:string
@@ -63,7 +64,8 @@ export async function check(env:LicenseEnv,cache:LicenseCache,tenant:string,forc
   const cached=cache.get()
   const license_key=env.BLASTO_LICENSE_KEY
   if(!license_key) return deny()
-  const fingerprint=btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest('SHA-256',utf8.encode(license_key)))))
+  const digest=await crypto.subtle.digest('SHA-256',utf8.encode(JSON.stringify([plan.checkin,license_key])))
+  const fingerprint=btoa(String.fromCharCode(...new Uint8Array(digest)))
   let previous:Awaited<ReturnType<typeof verify>>|undefined
   try{
     if(cached&&plan.offline){
@@ -75,13 +77,15 @@ export async function check(env:LicenseEnv,cache:LicenseCache,tenant:string,forc
   }catch{}
   let response:Response|undefined
   try{
-    response=await fetch(plan.checkin,{method:'POST',redirect:'error',
+    const init:RequestInit={method:'POST',redirect:'manual',
       headers:{'Content-Type':'application/json'},body:JSON.stringify({license_key,tenant_id:plan.tenant||undefined}),
-      signal:AbortSignal.timeout(5000)})
+      signal:AbortSignal.timeout(5000)}
+    response=await (env.ADMIN?env.ADMIN.fetch(plan.checkin,init):fetch(plan.checkin,init))
   }catch{}
   const status=response?.status
-  const next=decide<string>('license.outage',{status,state:previous?.(Date.now())})
-  if(next!=='read') return next==='previous'?allow(previous!):deny()
+  const next=decide<'read'|'previous'|Reply>('license.outage',{status,state:previous?.(Date.now())})
+  if(isReply(next)) return send(next)
+  if(next==='previous') return allow(previous!)
   let grant:string|undefined
   let approved:typeof previous
   try{

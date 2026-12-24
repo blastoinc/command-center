@@ -80,9 +80,13 @@ it('rejects tampered, unentitled or cross-tenant grants',async()=>{
   await expect(verify(env,'a',signed({entitlements:{products:['core']}}).signed)).rejects.toThrow()
   const now=Date.now()
   for(const fields of [{expires_at:new Date(now).toISOString()},{access:'suspended_unpaid'},
-    {state:'revoked'},{issuedAt:new Date(now+10000).toISOString()}]){
+    {state:'revoked'},{issuedAt:new Date(now+300001).toISOString()}]){
     const check=await verify(env,'a',signed({issuedAt:new Date(now).toISOString(),...fields}).signed)
     expect(check(now)).toBe('suspended_unpaid')
+  }
+  for(const offset of [1,60000,300000]){
+    const evaluate=await verify(env,'a',signed({issuedAt:new Date(now+offset).toISOString()}).signed)
+    expect(evaluate(now)).toBe('active')
   }
   const wildcard=await verify(env,'a',signed({entitlements:{products:['*']},state:'grace'}).signed)
   expect(wildcard(Date.now())).toBe('active')
@@ -109,6 +113,40 @@ it('exposes the same verified switcher grant online, cached and offline, then cl
   expect((await check(env,cache,'a',true,accepted))?.status).toBe(402)
   expect(accepted).not.toHaveBeenCalled()
   expect(saved).toBeUndefined()
+})
+it('uses the Admin binding and preserves offline grace until an authoritative denial',async()=>{
+  vi.useFakeTimers({toFake:['Date']})
+  const globalFetch=vi.fn()
+  vi.stubGlobal('fetch',globalFetch)
+  const grant=signed()
+  const binding=vi.fn().mockResolvedValueOnce(Response.json(grant))
+  const env={BLASTO_LICENSE_KEY:testLicense,LICENSE_ED25519_PUBLIC_KEY:key,ADMIN:{fetch:binding}}
+  let saved:string|undefined
+  const cache={get:()=>saved,set:(value?:string)=>{saved=value}}
+  expect(await check(env,cache,'a')).toBeUndefined()
+  expect(binding).toHaveBeenCalledWith('https://admin.blasto.dev/api/v1/licenses/checkin',
+    expect.objectContaining({redirect:'manual',method:'POST'}))
+  const original=saved
+  expect(original).toBeDefined()
+  binding.mockResolvedValueOnce(new Response(null,{status:503}))
+  expect((await check({...env,ADMIN_PUBLIC_URL:'https://other.test'},cache,'a'))?.status).toBe(503)
+  expect(saved).toBe(original)
+  vi.setSystemTime(Date.parse(grant.nextCheckInAt)+1)
+  for(const status of [302,408,429,503]){
+    binding.mockResolvedValueOnce(new Response(null,{status}))
+    expect(await check(env,cache,'a')).toBeUndefined()
+    expect(saved).toBe(original)
+  }
+  binding.mockResolvedValueOnce(Response.json(signed({state:'revoked'}),{status:402}))
+  const denied=await check(env,cache,'a')
+  expect(denied?.status).toBe(402)
+  expect(await denied?.json()).toMatchObject({code:'LICENSE_SUSPENDED'})
+  expect(saved).toBeUndefined()
+  binding.mockResolvedValueOnce(new Response(null,{status:429}))
+  const unavailable=await check(env,cache,'a')
+  expect(unavailable?.status).toBe(503)
+  expect(await unavailable?.json()).toEqual({error:'license_unavailable'})
+  expect(globalFetch).not.toHaveBeenCalled()
 })
 it('licenses LICENSE_TENANT_ID instead of the identity tenant when it is set',async()=>{
   const checkin=vi.fn(async(_url:string,_init:RequestInit)=>Response.json(signed({tenant_id:'licensed'})))
@@ -168,7 +206,8 @@ it.skipIf(major<22||(major===22&&minor<5))('locks local SQLite across restart an
     vi.setSystemTime(Date.now()+3600000)
     expect((await request()).status).toBe(200)
     vi.setSystemTime(Date.now()+72*3600000)
-    for(status of ['offline','suspended_unpaid','revoked','expired']){
+    expect((await request(true)).status).toBe(503)
+    for(status of ['suspended_unpaid','revoked','expired']){
       const locked=await request(true)
       expect(locked.status).toBe(402)
       expect(await locked.json()).toEqual({code:'LICENSE_SUSPENDED',error:'suspended_unpaid',renewUrl:'https://admin.blasto.dev/billing'})
@@ -178,6 +217,6 @@ it.skipIf(major<22||(major===22&&minor<5))('locks local SQLite across restart an
     status='suspended_unpaid'
     expect((await request(true)).status).toBe(402)
     status='offline'
-    expect((await request()).status).toBe(402)
+    expect((await request()).status).toBe(503)
   }finally{await state.close();await rm(root,{recursive:true})}
 })
