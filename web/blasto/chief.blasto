@@ -1,0 +1,110 @@
+import { Facts, defined, brief, clip, copyPair, count, done, fact, fail, flag, isObject, isTrue, item, listHas, object, pair, quote, raw, text, textPair, truthy } from "./facts.blasto";
+import { holds, sessionCurrent } from "./access.blasto";
+import { modelsOk, wrongModel } from "./gateway.blasto";
+import { joined } from "./rules.blasto";
+
+export function isWord(letter: string): boolean {
+    return letter !== "" && "abcdefghijklmnopqrstuvwxyz0123456789_".includes(letter);
+}
+export function hasWord(prompt: string, word: string): boolean {
+    let rest = prompt;
+    let before = "";
+    while (rest !== "") {
+        if (const at = rest.indexOf(word)) {
+            const start = i64(at);
+            const left = start === 0 ? before : rest.slice(start - 1, start);
+            const end = start + word.chars();
+            if (!isWord(left) && !isWord(rest.slice(end, end + 1))) return true;
+            before = rest.slice(start, start + 1);
+            rest = rest.slice(start + 1, rest.chars());
+        } else {
+            return false;
+        }
+    }
+    return false;
+}
+// Whether the text names a product that this workspace does not have.
+export function namesUnowned(f: Facts, value: string): boolean {
+    const plain = value.toLowerCase();
+    const owned = "/modules/products";
+    return (!listHas(f, owned, "pulse") && hasWord(plain, "pulse")) || (!listHas(f, owned, "vibe") && hasWord(plain, "vibe")) ||
+        (!listHas(f, owned, "php_pos") && (hasWord(plain, "php_pos") || hasWord(plain, "php pos") || hasWord(plain, "phppos"))) ||
+        (!listHas(f, owned, "blastoclean") && hasWord(plain, "blastoclean"));
+}
+// The limits keep one conversation turn small. The host sends no more than these.
+export function openTurn(f: Facts): string {
+    if (!holds(f, "/p", "chief_of_staff:tier0")) return fail(403);
+    if (!modelsOk(f, "/models")) return wrongModel();
+    if (!brief(f, "/prompt")) return fail(400);
+    if (namesUnowned(f, text(f, "/prompt"))) return done('{"do":"say","say":"unowned"}');
+    return done('{"do":"ask","limits":{"attention":20,"bots":30,"standards":25,"drift":5,"outcomes":2,"history":12}}');
+}
+
+export function turnInstructions(): string {
+    return "Brief blockers, decisions, drift, then outcomes. Clarify ambiguity. Propose one tool {kind,action,id,input}. Never claim execution. Stay within workspace.";
+}
+export function botBrief(f: Facts, row: string): string {
+    let recent = "";
+    for (let i = 0; i < count(f, row + "/recent_outcomes"); i++) {
+        recent = joined(recent, raw(f, item(row + "/recent_outcomes", i) + "/summary"));
+    }
+    return object([copyPair(f, "id", row + "/bot_id"), copyPair(f, "name", row + "/display_name"), copyPair(f, "status", row + "/status"),
+        copyPair(f, "objective", row + "/current_objective"), copyPair(f, "blocker", row + "/blocker_summary"),
+        copyPair(f, "pending", row + "/pending_approvals"), copyPair(f, "stores", row + "/store_ids"),
+        copyPair(f, "teams", row + "/team_ids"), pair("recent_outcomes", "[" + recent + "]")]);
+}
+export function standardBrief(f: Facts, row: string): string {
+    return object([copyPair(f, "standard_id", row + "/standard_id"), copyPair(f, "product", row + "/product"),
+        copyPair(f, "scope", row + "/scope"), copyPair(f, "name", truthy(f, row + "/live/name") ? row + "/live/name" : row + "/draft/name"),
+        copyPair(f, "version", row + "/live/version"), copyPair(f, "drift", row + "/drift"), copyPair(f, "changes", row + "/draft/change_summary")]);
+}
+// Older turns keep a short excerpt. The last four keep their prompt and answer.
+export function compactHistory(f: Facts): string {
+    const total = i64(count(f, "/history"));
+    let previous = "";
+    let recent = "";
+    for (let i = 0; i < count(f, "/history"); i++) {
+        const row = item("/history", i);
+        if (i64(i) < total - 4) {
+            previous = joined(previous, quote(clip(text(f, row + "/text"), 80)));
+        } else {
+            recent = joined(recent, object([copyPair(f, "prompt", row + "/prompt"), copyPair(f, "text", row + "/text")]));
+        }
+    }
+    return '{"previous":[' + previous + '],"recent":[' + recent + "]}";
+}
+// Bots and standards can cover many stores, so they arrive in batches of rows.
+export function turnBriefs(f: Facts): string {
+    let briefs = "";
+    for (let i = 0; i < count(f, "/rows"); i++) {
+        const row = item("/rows", i);
+        briefs = joined(briefs, defined(f, row + "/bot_id") ? botBrief(f, row) : standardBrief(f, row));
+    }
+    return done("[" + briefs + "]");
+}
+export function turnContext(f: Facts): string {
+    return done(object([
+        pair("prefix", object([copyPair(f, "tenant_id", "/p/tenant_id"), copyPair(f, "modules", "/modules"), copyPair(f, "tools", "/tools"),
+            textPair("instructions", turnInstructions())])),
+        pair("context", object([copyPair(f, "attention", "/attention"), pair("bots", "[]"),
+            pair("standards", "[]"), pair("conversation", compactHistory(f))])),
+    ]));
+}
+
+// A proposed tool runs only on what the person saw, and only if nothing changed since.
+export function planReply(f: Facts): string {
+    if (!sessionCurrent(f)) return fail(409);
+    if (truthy(f, "/answer/error")) return done('{"do":"answer"}');
+    if (namesUnowned(f, text(f, "/answer/text"))) return done('{"do":"say","say":"unowned"}');
+    const tool = "/answer/tool";
+    if (!truthy(f, tool)) return done('{"do":"text"}');
+    const kind = text(f, tool + "/kind");
+    if (kind === "desk") return done('{"do":"desk"}');
+    const action = text(f, tool + "/action");
+    if ((kind !== "bot" && kind !== "standard") || !listHas(f, "/tools/" + kind, action)) return fail(403);
+    if (action !== "create") {
+        if (!isObject(f, "/shown")) return fail(403);
+        if (!isObject(f, "/current") || fact(f, "/current/revision") !== fact(f, "/shown/revision")) return fail(409);
+    }
+    return done('{"do":"execute","review":' + flag(action === "create" && isTrue(f, tool + "/review") && holds(f, "/p", "attention:read")) + "}");
+}

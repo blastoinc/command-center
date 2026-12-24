@@ -1,4 +1,5 @@
 'use strict';
+const {decide}=require('./blasto');
 // Invalidate only. Sessions reauthorize and fetch their own projection.
 const sse=data=>'data: '+JSON.stringify(data)+'\n\n';
 const websocket=data=>JSON.stringify(data);
@@ -15,23 +16,5 @@ class SyncHub {
     }
   }
 }
-function contextKey(p,m) {
-  // Core intake has no local conversations, handoffs or approvals. Preserve
-  // the existing context when the only change is a new intake grant.
-  const local=p.permissions.filter(name=>!name.startsWith('intake:'));
-  return JSON.stringify([p.tenant_id,p.user_id,p.role,local,p.store_ids,p.team_ids,p.product_scopes,m.revision]);
-}
-function handoff(state,key,item,parked=false) {
-  const id=crypto.randomUUID();
-  const pin={...structuredClone(item),id,parked,rank:0,severity:'critical',key};
-  state.pins.push(pin);
-  return {id,parked};
-}
-function record(state,key,turn) {
-  const history=state.conversations[key] ||= [];
-  history.push(structuredClone(turn));
-}
-function compact(history) {
-  return {previous:history.slice(-12,-4).map(t=>t.text.slice(0,80)),recent:history.slice(-4).map(({prompt,text})=>({prompt,text}))};
-}
-module.exports={SyncHub,sse,websocket,contextKey,handoff,record,compact};
+const contextKey=(p,{revision})=>decide('access.context',{p,revision});
+module.exports={SyncHub,sse,websocket,contextKey};

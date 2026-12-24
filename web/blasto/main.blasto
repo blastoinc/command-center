@@ -1,7 +1,23 @@
 import { authRoute, isBackchannel } from "./auth.blasto";
 import { intakeRequest, intakeResponse } from "./intake.blasto";
+import { Facts, allow, among, done, fail, flag, object, pair, quote, whole, wordList } from "./facts.blasto";
+import { accessCatalog, canDo, contextAnswer, coreGrant, fromCore, principal, roleGrants } from "./access.blasto";
+import { manifestOk, provision } from "./entitlements.blasto";
+import { botCatalog, ingestBot } from "./bots.blasto";
+import { ruleCatalog, ruleVerdict } from "./rules.blasto";
+import { attentionOrder, boardRows, consume, deskPin, homeExtras, notifies, openPins, openSession, planCommand, planRemediation, planRoute, planUndo, resolveItem, sessionFacts, surfaceNames, unpin, visibleRows } from "./plane.blasto";
+import { openTurn, planReply, turnBriefs, turnContext } from "./chief.blasto";
+import { admitAttempt, admits, laneAnswer, ledger, modelId, pinModel, planTurn, settle } from "./gateway.blasto";
+import { approvalNeeded, discovered, gateCommitted, gateDecision, gatePlan, isCsv, openTrust, previewCurrent, sendTrust, trustCatalog, trustRefusal, trustReply } from "./trust.blasto";
+import { adminOperator, switcher } from "./navigation.blasto";
+import { admitted, authorizeUrl, backchannel, browserFailure, callbackPlan, challengeResult, cookieRule, coreRefusal, identityCatalog, identitySettings, issuerReady, landed, loginFields, loginPlan, loginReply, logoutReply, projectSession, sessionLives, sessionReply, signInOutcome, signingKey, tokenClaims, tokenHeader, trustedKeys } from "./identity.blasto";
+import { licenseAnswer, licenseFresh, licenseOutage, licensePlan, licenseState, licenseTerms, suspended } from "./billing.blasto";
+import { bucketReady, databaseUrl, hyperdriveBinding, identityEndpoint, mailServer, nativeRoute, objectBackend, objectKey, openNative, tenantKey } from "./adapters.blasto";
+import { alarmDelay, coreHeaders, exportHeaders, failureReply, forwardPlan, localAnswer, mailMessage, nativeStorage, openRequest, routeStep, serviceUrl, sessionStep, surfaceStep, tenantOpen, tenantState, tenantStep, workerStorage } from "./edge.blasto";
 
 // The host supplies method and header facts only. No credential crosses the bridge.
+// Decisions follow the same rule: a password, token, session ID or secret arrives as a
+// fact such as "set", never as its value.
 function route(mode: string, path: string): string {
     if (!path.startsWith("/api/")) return "missing";
     const read = mode === "GET" || mode === "GET-public";
@@ -49,12 +65,246 @@ test(route("write-other-cross", "/api/auth/sso/backchannel-logout") === "missing
 test(route("GET", "/api/auth/session/") === "missing");
 test(route("GET", "/api/trust%2Faudit") === "tenant");
 
+// Names and tables the host shows but never defines.
+function catalog(): string {
+    return done(object([pair("access", accessCatalog()), pair("bots", botCatalog()), pair("rules", ruleCatalog()),
+        pair("trust", trustCatalog()), pair("identity", identityCatalog()), pair("surfaces", wordList(surfaceNames())), pair("model", "\"" + modelId() + "\"")]));
+}
+
+function planeDecision(op: string, f: Facts): string {
+    if (op === "plane.manifest") return allow(manifestOk(f, "/m"), 400);
+    if (op === "plane.open") return openSession(f);
+    if (op === "plane.session") return sessionFacts(f);
+    if (op === "plane.provision") return provision(f);
+    if (op === "plane.ingest") return ingestBot(f);
+    if (op === "plane.visible") return visibleRows(f);
+    if (op === "plane.notifies") return notifies(f);
+    if (op === "plane.board") return boardRows(f);
+    if (op === "plane.pins") return openPins(f);
+    if (op === "plane.attention") return attentionOrder(f);
+    if (op === "plane.home") return homeExtras(f);
+    if (op === "plane.route") return planRoute(f);
+    if (op === "plane.resolve") return resolveItem(f);
+    if (op === "plane.unpin") return unpin(f);
+    if (op === "plane.desk") return deskPin(f);
+    if (op === "plane.consume") return consume(f);
+    if (op === "plane.command") return planCommand(f);
+    if (op === "plane.undo") return planUndo(f);
+    if (op === "plane.remediation") return planRemediation(f);
+    if (op === "plane.turn") return openTurn(f);
+    if (op === "plane.briefs") return turnBriefs(f);
+    if (op === "plane.context") return turnContext(f);
+    return op === "plane.reply" ? planReply(f) : fail(500);
+}
+
+function gatewayDecision(op: string, f: Facts): string {
+    if (op === "gateway.pin") return pinModel(f);
+    if (op === "gateway.plan") return planTurn(f);
+    if (op === "gateway.lane") return laneAnswer(f);
+    if (op === "gateway.admits") return admits(f);
+    if (op === "gateway.ledger") return ledger(f);
+    if (op === "gateway.attempt") return admitAttempt(f);
+    return op === "gateway.settle" ? settle(f) : fail(500);
+}
+
+function trustDecision(op: string, f: Facts): string {
+    if (op === "trust.discover") return discovered(f);
+    if (op === "trust.open") return openTrust(f);
+    if (op === "trust.send") return sendTrust(f);
+    if (op === "trust.preview") return previewCurrent(f);
+    if (op === "trust.csv") return isCsv(f);
+    if (op === "trust.reply") return trustReply(f);
+    if (op === "trust.refuse") return trustRefusal(whole(f, "/status", 400));
+    if (op === "trust.pending") return approvalNeeded(f);
+    if (op === "trust.gate") return gatePlan(f);
+    if (op === "trust.decision") return gateDecision(f);
+    return op === "trust.committed" ? gateCommitted(f) : fail(500);
+}
+
+function accessDecision(op: string, f: Facts): string {
+    if (op === "access.principal") return principal(f);
+    if (op === "access.core") return fromCore(f);
+    if (op === "access.can") return canDo(f);
+    if (op === "access.context") return contextAnswer(f);
+    if (op === "access.admin") return done(flag(adminOperator(f, "/names")));
+    if (op === "access.switcher") return switcher(f);
+    return op === "access.rule" ? ruleVerdict(f) : fail(500);
+}
+
+function identityDecision(op: string, f: Facts): string {
+    if (op === "identity.settings") return identitySettings(f);
+    if (op === "identity.issuer") return issuerReady(f);
+    if (op === "identity.header") return tokenHeader(f);
+    if (op === "identity.discovery") return trustedKeys(f);
+    if (op === "identity.key") return signingKey(f);
+    if (op === "identity.claims") return tokenClaims(f);
+    if (op === "identity.project") return projectSession(f);
+    if (op === "identity.lives") return sessionLives(f);
+    if (op === "identity.session") return sessionReply(f);
+    if (op === "identity.outcome") return signInOutcome(f);
+    if (op === "identity.refusal") return coreRefusal(f);
+    if (op === "identity.browser") return browserFailure(f);
+    if (op === "identity.cookie") return cookieRule(f);
+    if (op === "identity.authorize") return authorizeUrl(f);
+    if (op === "identity.callback") return callbackPlan(f);
+    if (op === "identity.landed") return landed(f);
+    if (op === "identity.admitted") return admitted(f);
+    if (op === "identity.login") return loginPlan(f);
+    if (op === "identity.challenge") return challengeResult(f);
+    if (op === "identity.fields") return loginFields(f);
+    if (op === "identity.signedin") return loginReply(f);
+    if (op === "identity.logout") return logoutReply(f);
+    return op === "identity.backchannel" ? backchannel(f) : fail(500);
+}
+
+function licenseDecision(op: string, f: Facts): string {
+    if (op === "license.plan") return licensePlan(f);
+    if (op === "license.terms") return licenseTerms(f);
+    if (op === "license.state") return licenseState(f);
+    if (op === "license.fresh") return licenseFresh(f);
+    if (op === "license.outage") return licenseOutage(f);
+    if (op === "license.answer") return licenseAnswer(f);
+    return op === "license.suspended" ? suspended(f) : fail(500);
+}
+
+function edgeDecision(op: string, f: Facts): string {
+    if (op === "edge.local") return localAnswer(f);
+    if (op === "edge.open") return openRequest(f);
+    if (op === "edge.route") return routeStep(f);
+    if (op === "edge.session") return sessionStep(f);
+    if (op === "edge.surface") return surfaceStep(f);
+    if (op === "edge.forward") return forwardPlan(f);
+    if (op === "edge.core") return coreHeaders(f);
+    if (op === "edge.failure") return failureReply(f);
+    if (op === "edge.service") return serviceUrl(f);
+    if (op === "edge.storage") return workerStorage(f);
+    if (op === "edge.native") return nativeStorage(f);
+    if (op === "edge.mail") return mailMessage(f);
+    if (op === "tenant.open") return tenantOpen(f);
+    if (op === "tenant.state") return tenantState(f);
+    if (op === "tenant.step") return tenantStep(f);
+    if (op === "tenant.export") return exportHeaders(f);
+    return op === "tenant.alarm" ? alarmDelay(f) : fail(500);
+}
+
+function adapterDecision(op: string, f: Facts): string {
+    if (op === "adapter.hyperdrive") return hyperdriveBinding(f);
+    if (op === "adapter.database") return databaseUrl(f);
+    if (op === "adapter.tenant") return tenantKey(f);
+    if (op === "adapter.objects") return objectBackend(f);
+    if (op === "adapter.bucket") return bucketReady(f);
+    if (op === "adapter.key") return objectKey(f);
+    if (op === "adapter.smtp") return mailServer(f);
+    if (op === "adapter.identity") return identityEndpoint(f);
+    if (op === "adapter.open") return openNative(f);
+    return op === "adapter.route" ? nativeRoute(f) : fail(500);
+}
+
+// The host sends facts and carries out exactly the answer. It adds no rule of its own.
+function decide(op: string, input: string): string {
+    if (op === "catalog") return catalog();
+    if (const f: Facts = JSON.parse(input)) {
+        if (op.startsWith("plane.")) return planeDecision(op, f);
+        if (op.startsWith("gateway.")) return gatewayDecision(op, f);
+        if (op.startsWith("trust.")) return trustDecision(op, f);
+        if (op.startsWith("access.")) return accessDecision(op, f);
+        if (op.startsWith("identity.")) return identityDecision(op, f);
+        if (op.startsWith("license.")) return licenseDecision(op, f);
+        if (op.startsWith("edge.") || op.startsWith("tenant.")) return edgeDecision(op, f);
+        return op.startsWith("adapter.") ? adapterDecision(op, f) : fail(500);
+    } else {
+        return fail(400);
+    }
+}
+
 function main(mode: string, path: string): void {
     if (mode === "intake-request") {
         console.log(intakeRequest(path));
     } else if (mode === "intake-response") {
         console.log(intakeResponse(path));
+    } else if (mode.startsWith("decide:")) {
+        console.log(decide(mode.stripPrefix("decide:"), path));
     } else {
         console.log(route(mode, path));
     }
 }
+
+// Checks for the decisions. Facts are written the way the host flattens them.
+function ask(op: string, entries: string): string {
+    const rest = "bcdefghijklmnop";
+    let maps = '{"a":' + entries;
+    for (let i = 0; i < rest.length; i++) {
+        maps = maps + ',"' + rest.charAt(i) + '":{}';
+    }
+    return decide(op, maps + "}");
+}
+function refused(op: string, entries: string): boolean { return ask(op, entries).startsWith('{"fail":'); }
+
+// Tokens. Only a current RS256 or ES256 token for this app passes.
+function claims(exp: string, aud: string, native: string): string {
+    return '{"/env/CORE_SSO_URL":"shttps://core.test","/native":"' + native + '","/header/alg":"sRS256","/bits":"n2048","/now":"n1000",' +
+        '"/claims/iss":"shttps://core.test","/claims/aud":"s' + aud + '","/claims/exp":"n' + exp + '","/claims/iat":"n900"}';
+}
+test(ask("identity.claims", claims("2000", "command-center", "b0")) === '{"ok":true}');
+test(refused("identity.claims", claims("970", "command-center", "b0")) === true);
+test(refused("identity.claims", claims("2000", "other", "b1")) === true);
+test(ask("identity.claims", claims("2000", "command-center-mobile", "b1")) === '{"ok":true}');
+test(refused("identity.claims", claims("2000", "command-center-mobile", "b0")) === true);
+test(refused("identity.header", '{"/header/alg":"snone","/header/kid":"sk"}') === true);
+test(refused("identity.header", '{"/header/alg":"sRS256","/header/kid":"sk","/header/crit":"a0"}') === true);
+test(refused("identity.header", '{"/header/alg":"sRS256","/header/kid":"sk","/header/typ":"sJWT","/type":"slogout+jwt"}') === true);
+test(refused("identity.issuer", '{"/env/CORE_SSO_URL":"shttp://core.test","/url/protocol":"shttp:","/url/plain":"b1"}') === true);
+test(refused("identity.discovery", '{"/env/CORE_SSO_URL":"shttps://core.test","/discovery/issuer":"shttps://core.test","/discovery/jwks_uri":"shttps://evil.test/keys"}') === true);
+
+// Licenses. Suspend at the deadline and trust a signature only for its own tenant.
+function license(now: string, tenant: string): string {
+    return '{"/tenant":"s' + tenant + '","/m/tenant_id":"sa","/m/access":"sactive","/m/state":"sactive","/m/offlineGraceHours":"n1","/grace":"n72",' +
+        '"/times/issuedAt":"n0","/times/nextCheckInAt":"n1000","/m/expires_at":"z","/m/issuedAt":"st","/m/nextCheckInAt":"st",' +
+        '"/m/entitlements/products":"a1[\\"command-center\\"]","/now":"n' + now + '"}';
+}
+test(ask("license.state", license("999", "a")) === '{"ok":"active"}');
+test(ask("license.state", license("1000", "a")) === '{"ok":"grace"}');
+test(ask("license.state", license("3601000", "a")) === '{"ok":"suspended_unpaid"}');
+test(refused("license.terms", license("1", "b")) === true);
+test(ask("license.outage", '{"/state":"sgrace"}') === '{"ok":"previous"}');
+test(ask("license.outage", "{}") === '{"ok":"deny"}');
+test(ask("license.outage", '{"/status":"n402","/state":"sactive"}') === '{"ok":"read"}');
+test(ask("license.answer", '{"/status":"n403","/state":"sactive"}') === '{"ok":{"grant":false}}');
+test(refused("license.plan", '{"/configured":"shttp://admin.test","/admin/protocol":"shttp:","/admin/open":"b1"}') === true);
+
+// Requests. Another site cannot send writes, and HTTPS pages always get Secure cookies.
+test(ask("edge.open", '{"/method":"sPOST","/type":"sapplication/json","/source":"shttps://evil.test","/url/origin":"shttps://a.test"}') === '{"ok":{"mode":"POST-json-cross","preflight":false}}');
+test(ask("edge.open", '{"/method":"sGET"}') === '{"ok":{"mode":"GET-public","preflight":false}}');
+test(ask("edge.local", '{"/url/hostname":"sa.test","/url/protocol":"shttp:","/local":"strue"}') === '{"ok":{"local":false,"secure":true}}');
+test(ask("tenant.alarm", '{"/event":"ssuspended"}') === '{"ok":60000}');
+
+// Adapters.
+test(ask("adapter.database", '{"/kind":"smysql","/protocol":"smysql:"}') === '{"ok":{"sslmode":"verify-full","verify":true}}');
+test(ask("adapter.database", '{"/kind":"smysql","/protocol":"smysql:","/sslmode":"srequire"}') === '{"ok":{"error":"Invalid DATABASE_URL"}}');
+test(ask("adapter.tenant", '{"/key":"s61"}') === '{"ok":{}}');
+test(ask("adapter.tenant", '{"/key":"s../a"}') === '{"ok":{"error":"Invalid tenant key"}}');
+test(ask("adapter.key", '{"/key":"sa/../b"}') === '{"ok":{"error":"Invalid object key"}}');
+test(ask("adapter.smtp", '{"/host":"b1"}') === '{"ok":{"tls":false,"port":587,"starttls":true}}');
+test(ask("adapter.smtp", '{"/host":"b1","/secure":"strue","/user":"b1"}') === '{"ok":{"tls":true,"port":465,"starttls":false}}');
+test(ask("adapter.smtp", '{"/host":"b1","/port":"n25"}') === '{"ok":{"tls":false,"port":587,"starttls":false}}');
+test(refused("adapter.open", '{"/host":"sa/b","/target":"s/"}') === true);
+test(ask("adapter.route", '{"/path":"s/settings","/extension":"s"}') === '{"ok":{"do":"file","path":"/index.html","type":"text/html"}}');
+test(ask("adapter.route", '{"/path":"s/server.map","/extension":"s.map"}') === '{"ok":{"do":"missing"}}');
+test(refused("edge.mail", '{"/from":"sa@b.test","/to":"sc@d.test","/subject":"sx\\nBcc: y","/text":"s"}') === true);
+
+// A stale manifest never replaces or reads the stored one.
+test(ask("tenant.state", '{"/tenant":"sa","/manifest/tenant_id":"sa","/stored/tenant_id":"sa","/manifest/revision":"n1","/stored/revision":"n2"}') === '{"ok":{"status":409,"body":{}}}');
+test(ask("tenant.state", '{"/tenant":"sa","/manifest/tenant_id":"sb","/stored/tenant_id":"sb","/manifest/revision":"n1","/stored/revision":"n1"}') === '{"ok":{"status":403,"body":{}}}');
+// A Core permission is matched whole, and a scope without its list covers nothing.
+test(refused("access.core", '{"/names":"a1[\\"x rbac:manage\\"]","/names/0":"sx rbac:manage"}') === true);
+test(ask("access.can", '{"/permission":"sstandards:read","/scoped":"b1","/p/tenant_id":"sa","/p/account":"b1","/p/permissions":"a1[\\"standards:read\\"]","/r":"o[]","/r/tenant_id":"sa","/r/scope/type":"sstore"}') === '{"ok":false}');
+test((quote("a\"b") === '"a\\"b"' && quote("tab\t") === '"tab\\t"' && quote("día") === '"día"') === true);
+
+// Access and the model pin. Unknown decisions and unreadable facts fail closed.
+test(coreGrant("command_center:admin") === "rbac:manage intake:settings");
+test((!canBe("viewer", "standards:publish") && canBe("owner", "rbac:manage")) === true);
+function canBe(role: string, permission: string): boolean { return among(roleGrants(role), permission); }
+test(refused("gateway.pin", '{"/models":"a1[\\"other\\"]","/models/0":"sother"}') === true);
+test(ask("access.admin", '{"/names":"a1[\\"command_center:admin\\"]","/names/0":"scommand_center:admin"}') === '{"ok":false}');
+test((refused("identity.other", "{}") && refused("other", "{}")) === true);
+test(decide("access.can", "x") === '{"fail":400}');

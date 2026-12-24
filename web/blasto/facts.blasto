@@ -1,0 +1,254 @@
+// The host flattens JSON into JSON Pointer paths before a call. Each value starts with
+// its kind: s text, n number, b1 or b0 boolean, z null, x a number JSON cannot hold,
+// a array (its length, then its JSON when every item is text), o object (its keys) and
+// j raw JSON that only passes through. A path that is not there was not sent.
+// Each map holds up to 1,024 entries and the host fills them in order. Separate
+// fields let a lookup borrow one map without copying it.
+export interface Facts {
+    a: Map<string, string>; b: Map<string, string>; c: Map<string, string>; d: Map<string, string>;
+    e: Map<string, string>; f: Map<string, string>; g: Map<string, string>; h: Map<string, string>;
+    i: Map<string, string>; j: Map<string, string>; k: Map<string, string>; l: Map<string, string>;
+    m: Map<string, string>; n: Map<string, string>; o: Map<string, string>; p: Map<string, string>;
+}
+
+export function fact(f: Facts, path: string): string {
+    if (const v = f.a.get(path)) { return v; } else { if (f.a.size < 1024) return ""; }
+    if (const v = f.b.get(path)) { return v; } else { if (f.b.size < 1024) return ""; }
+    if (const v = f.c.get(path)) { return v; } else { if (f.c.size < 1024) return ""; }
+    if (const v = f.d.get(path)) { return v; } else { if (f.d.size < 1024) return ""; }
+    if (const v = f.e.get(path)) { return v; } else { if (f.e.size < 1024) return ""; }
+    if (const v = f.f.get(path)) { return v; } else { if (f.f.size < 1024) return ""; }
+    if (const v = f.g.get(path)) { return v; } else { if (f.g.size < 1024) return ""; }
+    if (const v = f.h.get(path)) { return v; } else { if (f.h.size < 1024) return ""; }
+    if (const v = f.i.get(path)) { return v; } else { if (f.i.size < 1024) return ""; }
+    if (const v = f.j.get(path)) { return v; } else { if (f.j.size < 1024) return ""; }
+    if (const v = f.k.get(path)) { return v; } else { if (f.k.size < 1024) return ""; }
+    if (const v = f.l.get(path)) { return v; } else { if (f.l.size < 1024) return ""; }
+    if (const v = f.m.get(path)) { return v; } else { if (f.m.size < 1024) return ""; }
+    if (const v = f.n.get(path)) { return v; } else { if (f.n.size < 1024) return ""; }
+    if (const v = f.o.get(path)) { return v; } else { if (f.o.size < 1024) return ""; }
+    if (const v = f.p.get(path)) { return v; } else { if (f.p.size < 1024) return ""; }
+    return "";
+}
+
+export function defined(f: Facts, path: string): boolean { return fact(f, path) !== ""; }
+export function present(f: Facts, path: string): boolean {
+    const value = fact(f, path);
+    return value !== "" && value !== "z";
+}
+export function isText(f: Facts, path: string): boolean { return fact(f, path).startsWith("s"); }
+export function text(f: Facts, path: string): string {
+    const value = fact(f, path);
+    return value.startsWith("s") ? value.stripPrefix("s") : "";
+}
+export function isTrue(f: Facts, path: string): boolean { return fact(f, path) === "b1"; }
+export function isBoolean(f: Facts, path: string): boolean { return fact(f, path).startsWith("b"); }
+export function isList(f: Facts, path: string): boolean {
+    const value = fact(f, path);
+    return value.startsWith("a") || value.startsWith("j[");
+}
+export function isObject(f: Facts, path: string): boolean {
+    const value = fact(f, path);
+    return value.startsWith("o") || value.startsWith("j{");
+}
+export function isNumber(f: Facts, path: string): boolean { return fact(f, path).startsWith("n"); }
+export function isScalar(f: Facts, path: string): boolean {
+    return isText(f, path) || isNumber(f, path) || isBoolean(f, path);
+}
+
+// JavaScript truthiness, for optional fields.
+export function truthy(f: Facts, path: string): boolean {
+    const value = fact(f, path);
+    return value !== "" && value !== "z" && value !== "x" && value !== "b0" && value !== "n0" && value !== "s";
+}
+
+export function number(f: Facts, path: string): float {
+    const value = fact(f, path);
+    if (!value.startsWith("n")) return 0.0;
+    if (const n = float(value.stripPrefix("n"))) {
+        return n;
+    } else {
+        return 0.0;
+    }
+}
+
+export function readWhole(value: string, other: i64): i64 {
+    if (const n = i64(value)) {
+        return n >= -9007199254740991 && n <= 9007199254740991 ? n : other;
+    } else {
+        return other;
+    }
+}
+export function whole(f: Facts, path: string, other: i64): i64 {
+    const value = fact(f, path);
+    return value.startsWith("n") ? readWhole(value.stripPrefix("n"), other) : other;
+}
+// Zero or a larger safe integer.
+export function isCount(f: Facts, path: string): boolean { return whole(f, path, -1) >= 0; }
+
+export function count(f: Facts, path: string): u32 {
+    const value = fact(f, path);
+    if (!value.startsWith("a")) return 0;
+    let digits = value.stripPrefix("a");
+    if (const at = digits.indexOf("[")) {
+        digits = digits.slice(0, i64(at));
+    } else {
+        digits = digits.trim();
+    }
+    return u32(readWhole(digits, 0));
+}
+
+export function item(path: string, index: u32): string { return path + "/" + index.toString(); }
+export function field(path: string, key: string): string {
+    return path + "/" + key.replaceAll("~", "~0").replaceAll("/", "~1");
+}
+
+// Whether JSON needs an escape anywhere in this text.
+export function escapes(value: string): boolean {
+    const data = Bytes.fromString(value);
+    for (const byte of data) {
+        if (byte < 32 || byte === 34 || byte === 92) return true;
+    }
+    return false;
+}
+// Write text exactly as JSON.stringify does in JavaScript. Most text and every name is plain.
+export function quote(value: string): string {
+    if (!escapes(value)) return "\"" + value + "\"";
+    let out = value.replaceAll("\\", "\\\\").replaceAll("\"", "\\\"").replaceAll("\n", "\\n").replaceAll("\r", "\\r").replaceAll("\t", "\\t");
+    for (let code = 0; code < 32; code++) {
+        const control = Bytes.toString(Bytes.from([u8(code)])) ?? "";
+        if (out.includes(control)) {
+            const short = code === 8 ? "\\b" : code === 12 ? "\\f" : "\\u00" + Bytes.toHex(Bytes.from([u8(code)]));
+            out = out.replaceAll(control, short);
+        }
+    }
+    return "\"" + out + "\"";
+}
+
+// The value as JSON, or an empty string if it was not sent.
+export function raw(f: Facts, path: string): string {
+    const value = fact(f, path);
+    if (value === "") return "";
+    if (value === "z" || value === "x") return "null";
+    if (value === "b1") return "true";
+    if (value === "b0") return "false";
+    if (value.startsWith("s")) return quote(value.stripPrefix("s"));
+    if (value.startsWith("n")) return value.stripPrefix("n");
+    if (value.startsWith("j")) return value.stripPrefix("j");
+    let out = "";
+    if (value.startsWith("a")) {
+        if (const at = value.indexOf("[")) {
+            return value.slice(i64(at), value.chars());
+        } else {
+            for (let i = 0; i < count(f, path); i++) {
+                out += (i === 0 ? "" : ",") + raw(f, item(path, i));
+            }
+            return "[" + out + "]";
+        }
+    }
+    let keys: string[] = JSON.parse(value.stripPrefix("o"));
+    for (const key of keys) {
+        out += (out === "" ? "" : ",") + quote(key) + ":" + raw(f, field(path, key));
+    }
+    return "{" + out + "}";
+}
+
+// Whether a list holds this text. A list of text arrives with its JSON, so this
+// does not walk long lists. Text that could confuse the search takes the slow way.
+export function listHas(f: Facts, path: string, value: string): boolean {
+    const list = fact(f, path);
+    if (!list.startsWith("a")) return false;
+    if (list.includes("[") && !value.includes(",") && !value.includes("\"") && !value.includes("\\")) {
+        return ("," + raw(f, path).stripPrefix("[").stripSuffix("]") + ",").includes("," + quote(value) + ",");
+    }
+    for (let i = 0; i < count(f, path); i++) {
+        if (isText(f, item(path, i)) && text(f, item(path, i)) === value) return true;
+    }
+    return false;
+}
+
+// A space-separated constant holds this word.
+export function among(words: string, value: string): boolean {
+    return value !== "" && !value.includes(" ") && (" " + words + " ").includes(" " + value + " ");
+}
+export function onlyKeys(f: Facts, path: string, words: string): boolean {
+    const value = fact(f, path);
+    if (!value.startsWith("o")) return false;
+    let keys: string[] = JSON.parse(value.stripPrefix("o"));
+    return keys.every(key => among(words, key));
+}
+
+export function wordList(words: string): string {
+    if (words.trim() === "") return "[]";
+    let list: string[] = words.trim().split(" ");
+    return "[" + list.map(word => quote(word)).join(",") + "]";
+}
+
+// UTF-16 length, which every published limit uses.
+export function units(value: string): i64 {
+    const size = value.bytes();
+    if (size === value.chars()) return size;
+    let total = value.chars();
+    const data = Bytes.fromString(value);
+    for (const byte of data) {
+        if (byte >= 240) total++;
+    }
+    return total;
+}
+export function within(value: string, limit: i64): boolean {
+    return value.bytes() <= limit || (value.chars() <= limit && units(value) <= limit);
+}
+export function clip(value: string, limit: i64): string {
+    if (within(value, limit)) return value;
+    let out = value.slice(0, limit);
+    while (!within(out, limit)) {
+        out = out.slice(0, -1);
+    }
+    return out;
+}
+
+// The spaces that String.trim removes in JavaScript.
+export function isSpace(letter: string): boolean {
+    if (letter === "") return false;
+    const code = Bytes.toHex(Bytes.fromString(letter));
+    return among("20 09 0a 0b 0c 0d c2a0 e19a80 e28080 e28081 e28082 e28083 e28084 e28085 e28086 e28087 " +
+        "e28088 e28089 e2808a e280a8 e280a9 e280af e2819f e38080 efbbbf", code);
+}
+export function blank(value: string): boolean {
+    for (let i = 0; i < value.length; i++) {
+        if (!isSpace(value.charAt(i))) return false;
+    }
+    return true;
+}
+export function tidy(value: string): string {
+    let out = value;
+    while (out !== "" && isSpace(out.slice(0, 1))) {
+        out = out.slice(1, out.chars());
+    }
+    while (out !== "" && isSpace(out.slice(-1, out.chars()))) {
+        out = out.slice(0, -1);
+    }
+    return out;
+}
+// Between 1 and 1,000 characters that are not all spaces.
+export function brief(f: Facts, path: string): boolean {
+    const value = text(f, path);
+    return value !== "" && within(value, 1000) && !blank(value);
+}
+
+export function pair(name: string, json: string): string { return json === "" ? "" : quote(name) + ":" + json; }
+export function textPair(name: string, value: string): string { return pair(name, quote(value)); }
+export function copyPair(f: Facts, name: string, path: string): string { return pair(name, raw(f, path)); }
+export function object(pairs: string[]): string { return "{" + pairs.filter(entry => entry !== "").join(",") + "}"; }
+export function flag(value: boolean): string { return value ? "true" : "false"; }
+
+// Every decision is exactly one of these envelopes. The host rejects anything else.
+export function done(json: string): string { return '{"ok":' + json + "}"; }
+export function fail(status: u32): string { return '{"fail":' + status.toString() + "}"; }
+export function failWith(status: u32, kind: string, data: string): string {
+    return '{"fail":' + status.toString() + "," + pair("kind", quote(kind)) + "," + pair("data", data) + "}";
+}
+export function allow(condition: boolean, status: u32): string { return condition ? done("true") : fail(status); }
+export function reply(status: u32, body: string): string {
+    return done('{"status":' + status.toString() + ',"body":' + body + "}");
+}

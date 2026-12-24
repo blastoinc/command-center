@@ -2,6 +2,7 @@ import {createHash,createHmac} from 'node:crypto'
 import {mkdir,readFile,rm,writeFile} from 'node:fs/promises'
 import {join} from 'node:path'
 import type {Objects} from './bindings'
+import {configure} from '../blasto-runtime'
 
 export function disk(root:string):Objects{
   const file=(key:string)=>join(root,createHash('sha256').update(key).digest('hex'))
@@ -16,9 +17,9 @@ const mac=(key:string|Buffer,value:string)=>createHmac('sha256',key).update(valu
 export function s3(env:NodeJS.ProcessEnv):Objects{
   const {S3_ACCESS_KEY:access,S3_SECRET_KEY:secret,S3_BUCKET:bucket,S3_REGION:region='us-east-1'}=env
   const base=new URL(env.S3_ENDPOINT||`https://s3.${region}.amazonaws.com`)
-  if(!access||!secret||!bucket) throw Error('Missing S3 configuration')
+  configure('adapter.bucket',{access:Boolean(access),secret:Boolean(secret),bucket:Boolean(bucket)})
   async function request(method:string,key:string,data?:Uint8Array){
-    if(key.split('/').some(p=>p==='.'||p==='..')) throw Error('Invalid object key')
+    configure('adapter.key',{key})
     const path='/'+encode(bucket!)+'/'+key.split('/').map(encode).join('/')
     const date=new Date().toISOString().replace(/[-:]|\.\d{3}/g,'')
     const day=date.slice(0,8)
@@ -39,9 +40,6 @@ export function s3(env:NodeJS.ProcessEnv):Objects{
   return {get:key=>request('GET',key),async put(k,d){await request('PUT',k,d)},async delete(k){await request('DELETE',k)}}
 }
 export function objects(env:NodeJS.ProcessEnv){
-  switch(env.OBJECT_STORAGE_BACKEND||'local'){
-    case 's3':return s3(env)
-    case 'local':return disk(env.OBJECT_PATH||'./objects')
-    default:throw Error('Invalid native object backend')
-  }
+  const {use}=configure('adapter.objects',{backend:env.OBJECT_STORAGE_BACKEND})
+  return use==='s3'?s3(env):disk(env.OBJECT_PATH||'./objects')
 }

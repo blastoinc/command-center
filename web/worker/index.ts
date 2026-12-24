@@ -1,13 +1,13 @@
+import {configure,decide,invoke,invokeProfile,isReply,json,send,type Reply} from './blasto-runtime'
 import {check,localCache,type LicenseCache,type LicenseEnv,type LicenseGrant} from './license'
 import {d1,StorageError,TenantStore,type D1Binding,type Database,type Saved} from './adapters/database'
-import {local,cookie} from './local'
+import {cookie,site} from './local'
 import core from '../../shared/control-plane.js'
 import ai from '../../shared/ai-gateway.js'
 import sync from '../../shared/sync-hub.js'
 import access from '../../shared/rbac.js'
 import trust from '../../shared/trust-guardrails.js'
-import {verifyBearer,type Binding,type SsoConfig} from './sso.ts'
-import {invoke,invokeProfile} from './blasto-runtime'
+import {settings,verifyBearer,type Binding,type SsoConfig} from './sso.ts'
 import {browserSession,handleAuth,profileTheme,ssoEnabled} from './core-sso.ts'
 
 type Data = Record<string, any>
@@ -42,45 +42,37 @@ export type StorageContext = {
   }
   blockConcurrencyWhile<T>(fn:()=>Promise<T>):Promise<T>
 }
-const json=(data:unknown,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'no-store'}})
-function surfaceError(session:Data) {
-  if(session?.surface==null) return json({error:'surface_required'},403)
-  if(!core.surfaces.includes(session.surface) ||
-    (session.cc_surface!==undefined && session.cc_surface!==session.surface)) return json({},401)
-}
 function failure(e:unknown) {
   if(e instanceof trust.TrustError) return json(e.data,e.status)
-  if(e instanceof StorageError) return json({error:'storage_unavailable'},503)
-  const status=e instanceof ai.AstraModelViolationError?503:(e as Data)?.status||400
-  return json({error:status===503?'model_unavailable':'request_failed'},status)
+  const kind=e instanceof StorageError?'storage':e instanceof ai.AstraModelViolationError?'model':undefined
+  try{return send(decide<Reply>('edge.failure',{kind,status:(e as Data)?.status}))}
+  // The program itself is broken, so it cannot word the refusal.
+  catch{return json({error:'model_unavailable'},503)}
 }
 // Forward just the caller's credential to the optional Core binding. Never put it
 // in a session snapshot or let discovery select a destination.
 function coreClient(binding:Binding,request:Request) {
   return (method:string,path:string,body?:unknown,surface?:string)=>{
     const headers=new Headers()
-    if(surface){
-      const auth=request.headers.get('authorization')?'authorization':'cookie'
-      for(const key of [auth,'origin','accept-language']){
-        const value=request.headers.get(key)
-        if(value) headers.set(key,value)
-      }
-      headers.set('X-Blasto-Surface',surface)
+    for(const key of decide<string[]>('edge.core',{surface,authorization:Boolean(request.headers.get('authorization'))})){
+      const value=request.headers.get(key)
+      if(value) headers.set(key,value)
     }
+    if(surface) headers.set('X-Blasto-Surface',surface)
     if(body!==undefined) headers.set('Content-Type','application/json')
     return binding.fetch(new Request(new URL(path,request.url),{method,headers,redirect:'error',
       body:JSON.stringify(body),signal:AbortSignal.timeout(10000)}))
   }
 }
+// The program checks that a key is there and how long it is, so it gets no character of it.
+const masked=(value:unknown)=>JSON.stringify(value,(name,item)=>
+  (name==='api_key'||name==='secret')&&typeof item==='string'?item.replace(/\S/gu,'x'):item)
 // The compiled module authorizes the exact method, path and JSON, then
 // decides whether the binding's JSON may be returned. Never relay headers.
 async function coreBridge(binding:Binding|undefined,request:Request,method:string,path:string,
   body:unknown,tenant:string,facts:Data){
-  const reply=(decision:string)=>{
-    const result=JSON.parse(decision)
-    return json(result.body,result.status)
-  }
-  const decision=invoke('intake-request',JSON.stringify({...facts,method,path,body:JSON.stringify(body)}))
+  const reply=(decision:string)=>send(JSON.parse(decision))
+  const decision=invoke('intake-request',JSON.stringify({...facts,method,path,body:masked(body)}))
   if(decision!=='forward') return reply(decision)
   let status=503
   let data:Data={}
@@ -90,7 +82,7 @@ async function coreBridge(binding:Binding|undefined,request:Request,method:strin
       data=await result.json() as Data
       status=result.status
     }
-    const output=invoke('intake-response',JSON.stringify({method,path,tenant,status,body:JSON.stringify(data),
+    const output=invoke('intake-response',JSON.stringify({method,path,tenant,status,body:masked(data),
       code:data.code??'',error:data.error??'',reason:data.reason??'',safe_response:data.safe_response??''}))
     return output==='pass'?json(data):reply(output)
   }catch{
@@ -102,12 +94,9 @@ function post(url:string,data:unknown,signal?:AbortSignal) {
 }
 function service(env:Env,name:'ASTRA'|'ADAPTERS',data:unknown,signal?:AbortSignal) {
   const binding=env[name]
-  const path=name==='ASTRA'?'/turn':'/dispatch'
-  if(binding) return binding.fetch(post('https://'+name.toLowerCase()+path,data,signal))
-  const url=new URL(env[`${name}_URL` as const]||'')
-  if(url.protocol!=='https:'||url.username||url.password||url.search||url.hash) throw Error('Invalid service URL')
-  url.pathname=url.pathname.replace(/\/$/,'')+path
-  const request=post(url.href,data,signal)
+  const url=new URL(binding?'https://'+name.toLowerCase():env[`${name}_URL` as const]||'')
+  const request=post(decide('edge.service',{name,url:site(url)}),data,signal)
+  if(binding) return binding.fetch(request)
   const secret=env[`${name}_TOKEN` as const]
   if(secret) request.headers.set('Authorization','Bearer '+secret)
   return fetch(request)
@@ -115,8 +104,7 @@ function service(env:Env,name:'ASTRA'|'ADAPTERS',data:unknown,signal?:AbortSigna
 async function authenticate(request:Request,env:Env,cookies:string[]):Promise<Data|null> {
   const authorization=request.headers.get('authorization')||''
   try {
-    if(/^Bearer\b/i.test(authorization) &&
-      (env.SSO_CLIENT_ID!==undefined||env.SSO_ISSUER_URL!==undefined||env.CORE_SSO_URL))
+    if(/^Bearer\b/i.test(authorization) && settings(env).bearer)
       return {...await verifyBearer(authorization,env),credential:'authorization'}
     if(ssoEnabled(env)){
       const session=await browserSession(request,env)
@@ -132,100 +120,64 @@ async function authenticate(request:Request,env:Env,cookies:string[]):Promise<Da
     return null
   }
 }
+async function answer(request:Request,env:Env) {
+  const url=new URL(request.url)
+  const {method,headers}=request
+  const source=headers.get('origin')
+  const cookies:string[]=[]
+  const open=decide<{mode:string,preflight:boolean,headers?:Record<string,string>}>('edge.open',{url:site(url),
+    local:env.BLASTO_LOCAL_MODE,method,credentials:headers.has('authorization')||headers.has('cookie'),
+    type:headers.get('content-type')??undefined,source:source??undefined,
+    origin:source&&URL.canParse(source)?site(new URL(source)):undefined})
+  const response=open.preflight?new Response(null,{status:204}):await handle()
+  if(!open.headers&&!cookies.length) return response
+  const out=new Response(response.body,response)
+  for(const [name,value] of Object.entries(open.headers??{})) out.headers.set(name,value)
+  if(open.headers) out.headers.append('Vary','Origin')
+  for(const value of cookies) out.headers.append('Set-Cookie',cookie(value,url,env.BLASTO_LOCAL_MODE))
+  return out
+  async function handle(){
+    try {
+      ai.assertModel(env.ASTRA_MODEL_ID)
+      const primary=invoke(open.mode,url.pathname)
+      const route=primary==='tenant'?invokeProfile('route',method,url.pathname):primary
+      const identify=()=>authenticate(request,env,cookies)
+      const step=decide<Reply|string>('edge.route',{route})
+      if(isReply(step)) return send(step)
+      if(step==='auth') return await handleAuth(route as Parameters<typeof handleAuth>[0],request,url,env,cookies,identify)
+      if(step==='theme') return await profileTheme(route as Parameters<typeof profileTheme>[0],request,env,identify)
+      const session=await identify()
+      const tenant=session?.identity?.tenant_id
+      const refused=decide<Reply|null>('edge.session',{route,known:Boolean(session),surface:session?.surface,
+        cc_surface:session?.cc_surface,tenant,manifest_tenant:session?.manifest?.tenant_id})
+      if(refused) return send(refused)
+      const raw=method==='GET'?'':await request.text()
+      const credential=session!.credential as string|null
+      const plan=decide<Reply|{headers:string[],session_only:boolean,locale:string}>('edge.forward',{route,length:raw.length,
+        core:Boolean(env.CORE),credential,language:headers.get('accept-language')??''})
+      if(isReply(plan)) return send(plan)
+      const packet={session,method,path:url.pathname.slice(4),
+        intake:route==='intake'?{query:Boolean(url.search),length:raw.length}:undefined,locale:plan.locale,
+        body:raw?JSON.parse(raw):route==='trust'&&method==='GET'?Object.fromEntries(url.searchParams):{}}
+      const dispatch=post(url.origin+'/dispatch',packet)
+      for(const name of plan.headers){
+        const value=headers.get(name)
+        const sent=name==='cookie'&&plan.session_only?value?.split(/; */).find(item=>item.startsWith('cc_session=')):value
+        if(sent) dispatch.headers.set(name,sent)
+      }
+      return await env.TENANTS.get(env.TENANTS.idFromName(tenant)).fetch(dispatch)
+    } catch(e){return failure(e)}
+  }
+}
 export default {
   async fetch(request:Request,env:Env) {
-    const url=new URL(request.url)
-    const origin=request.headers.get('origin')
-    const mode=env.BLASTO_LOCAL_MODE
-    const cors=origin&&local(url,mode)&&URL.canParse(origin)&&local(new URL(origin),mode)
-    const cookies:string[]=[]
-    const response=cors&&request.method==='OPTIONS'?new Response(null,{status:204}):await handle()
-    if(cors||cookies.length){
-      const out=new Response(response.body,response)
-      if(cors){
-        out.headers.set('Access-Control-Allow-Origin',origin!)
-        out.headers.set('Access-Control-Allow-Credentials','true')
-        out.headers.set('Access-Control-Allow-Headers','Authorization,Content-Type,Accept-Language')
-        out.headers.set('Access-Control-Allow-Methods','GET,POST,PUT,PATCH,DELETE')
-        out.headers.append('Vary','Origin')
-      }
-      for(const value of cookies) out.headers.append('Set-Cookie',cookie(value,url,mode))
-      return out
-    }
-    return response
-    async function handle(){
-      try {
-        ai.assertModel(env.ASTRA_MODEL_ID)
-        const {method,headers}=request
-        const write=method==='POST'?'POST':'write'
-        const format=headers.get('content-type')?.startsWith('application/json')?'json':'other'
-        const source=cors||origin===null||origin===url.origin?'same':'cross'
-        const mode=method==='GET'
-          ? (headers.has('authorization')||headers.has('cookie')?'GET':'GET-public')
-          : `${write}-${format}-${source}`
-        const primary=invoke(mode,url.pathname)
-        const route=primary==='tenant'?invokeProfile('route',method,url.pathname):primary
-        switch(route){
-          case 'missing': return json({},404)
-          case 'forbidden': return json({},403)
-          case 'public-health': return json({ok:true,model_id:ai.MODEL})
-          case 'session': case 'backchannel': case 'start': case 'callback': case 'login': case 'logout':
-            return await handleAuth(route,request,url,env,cookies,()=>authenticate(request,env,cookies))
-          case 'theme-read': case 'theme-write':
-            return await profileTheme(route,request,env,()=>authenticate(request,env,cookies))
-          case 'health': case 'intake': case 'trust': case 'confirm': case 'tenant': break
-          default: throw Error('Invalid Blasto route')
-        }
-        const session=await authenticate(request,env,cookies)
-        if(!session) return json({},401)
-        const error=surfaceError(session)
-        if(error) return error
-        if(route==='health') return json({ok:true,model_id:ai.MODEL})
-        const tenant=session.identity?.tenant_id
-        if(!access.validId(tenant)||tenant!==session.manifest?.tenant_id) return json({},403)
-        const raw=request.method==='GET'?'':await request.text()
-        const intake=route==='intake'
-        if(raw.length>(intake?1048576:65536)) return json({},413)
-        const isTrust=route==='trust'
-        const packet={session,method:request.method,path:url.pathname.slice(4),
-          intake:intake?{query:Boolean(url.search),length:raw.length}:undefined,
-          locale:request.headers.get('accept-language')?.startsWith('es')?'es':'en',
-          body:raw?JSON.parse(raw):isTrust&&request.method==='GET'?Object.fromEntries(url.searchParams):{}}
-        const dispatch=post(url.origin+'/dispatch',packet)
-        if(intake&&env.CORE&&session.credential){
-          const credential=session.credential
-          const value=request.headers.get(credential)!
-          dispatch.headers.set(credential,credential==='cookie'?
-            value.split(/; */).find(item=>item.startsWith('cc_session='))!:value)
-          for(const name of ['origin','accept-language']){
-            const header=request.headers.get(name)
-            if(header) dispatch.headers.set(name,header)
-          }
-        }else if(env.CORE&&(isTrust||route==='confirm')){
-          for(const key of ['authorization','cookie','origin','accept-language']){
-            const value=request.headers.get(key)
-            if(value) dispatch.headers.set(key,value)
-          }
-        }
-        return await env.TENANTS.get(env.TENANTS.idFromName(tenant)).fetch(dispatch)
-      } catch(e){return failure(e)}
-    }
+    try{return await answer(request,env)}catch(e){return failure(e)}
   }
 }
 
 function database(env:Env):Database|undefined {
-  if(env.DATABASE) return env.DATABASE
-  switch(env.STORAGE_BACKEND||'cloudflare'){
-    case 'd1':
-      if(!env.DB) throw Error('STORAGE_BACKEND=d1 requires the DB binding')
-      return d1(env.DB)
-    case 'hyperdrive':
-      throw Error('STORAGE_BACKEND=hyperdrive requires main = "worker/hyperdrive.ts"')
-    case 'cloudflare':case 'sqlite':case 'postgres':
-      return
-    default:
-      throw Error('Invalid STORAGE_BACKEND')
-  }
+  const {use}=configure('edge.storage',{bound:Boolean(env.DATABASE),backend:env.STORAGE_BACKEND,db:Boolean(env.DB)})
+  return use==='bound'?env.DATABASE:use==='d1'?d1(env.DB!):undefined
 }
 const chunks=(row:unknown)=>JSON.stringify(row).match(/[\s\S]{1,60000}/gu) || []
 
@@ -307,7 +259,10 @@ export class Tenant {
         await this.write(remote,plane)
       }
     }
-    if(this.canDispatch()) await this.db.setAlarm(Date.now()+100)
+    if(this.canDispatch()) await this.wake('ready')
+  }
+  private wake(event:'ready'|'sent'|'failed'|'suspended') {
+    return this.db.setAlarm(Date.now()+decide<number>('tenant.alarm',{event}))
   }
   private async write(remote:TenantStore,plane:Plane) {
     if(this.plane!==plane) throw new StorageError()
@@ -358,14 +313,14 @@ export class Tenant {
       await this.dispatch()
     }catch(e){
       if(!(e instanceof StorageError)) throw e
-      await this.db.setAlarm(Date.now()+30000)
+      await this.wake('failed')
     }
   }
   private async dispatch() {
     const plane=this.plane
     if(!plane||!this.canDispatch()) return
     if(await this.license(plane.manifest().tenant_id)){
-      await this.db.setAlarm(Date.now()+60000)
+      await this.wake('suspended')
       return
     }
     // Never deliver work before its outbox entry and audit record are durable.
@@ -379,7 +334,7 @@ export class Tenant {
       const saved=this.persist(plane)
       if(saved) await saved
     }
-    await this.db.setAlarm(Date.now()+(res.ok?100:30000))
+    await this.wake(res.ok?'sent':'failed')
   }
   async fetch(request:Request) {
     try{return await this.handle(request)}catch(e){return failure(e)}
@@ -390,16 +345,17 @@ export class Tenant {
     try {
       ai.assertModel(this.env.ASTRA_MODEL_ID)
       const {session,method,path,locale,body,intake}=await request.json() as Data
-      const error=surfaceError(session)
-      if(error) return error
+      const refused=decide<Reply|null>('edge.surface',{surface:session?.surface,cc_surface:session?.cc_surface})
+      if(refused) return send(refused)
       const {identity,custom,manifest,adapter,surface}=session
       const principal=access.principal(identity,custom)
       const loaded=this.load(identity.tenant_id)
       if(loaded) await loaded
-      const force=method!=='GET'||!this.plane||manifest.revision>this.plane.manifest().revision
+      const start=decide<{force:boolean,navigation:boolean}>('tenant.open',{method,path,revision:manifest.revision,
+        known:this.plane?.manifest().revision})
       let navigation:object|undefined
-      const locked=await this.license(identity.tenant_id,force,grant=>{
-        if(path!=='/entitlements'&&path!=='/entitlements/sync')return
+      const locked=await this.license(identity.tenant_id,start.force,grant=>{
+        if(!start.navigation) return
         const env=this.env
         navigation={
           products:grant.products,operator:session.adminOperator===true,local:env.BLASTO_LOCAL_MODE,
@@ -414,10 +370,12 @@ export class Tenant {
       if(!this.plane&&this.remote&&!this.empty) throw new StorageError()
       const plane=active=this.plane??this.init({manifest})
       const old=plane.manifest()
-      if(old.tenant_id!==identity.tenant_id||manifest.tenant_id!==old.tenant_id) return json({},403)
-      dirty=dirty||(method!=='GET'&&!intake&&!path.startsWith('/trust/'))||manifest.revision>old.revision
-      if(manifest.revision>old.revision) plane.provision(manifest)
-      if(manifest.revision<old.revision) return json({},409)
+      const state=decide<Reply|{dirty:boolean,provision:boolean}>('tenant.state',{method,path,intake:Boolean(intake),
+        tenant:identity.tenant_id,manifest:{tenant_id:manifest.tenant_id,revision:manifest.revision},
+        stored:{tenant_id:old.tenant_id,revision:old.revision}})
+      if(isReply(state)) return send(state)
+      dirty=dirty||state.dirty
+      if(state.provision) plane.provision(manifest)
       if(intake){
         return await coreBridge(this.env.CORE,request,method,path,body,principal.tenant_id,{
           ...intake,verified:Boolean(session.credential),surface,adapter:adapter===true,
@@ -427,7 +385,11 @@ export class Tenant {
       }
       const call=plane.session(identity,{custom,surface,locale,navigation,adapter:adapter===true,
         core:this.env.CORE?coreClient(this.env.CORE,request):undefined})
-      if(method==='GET'&&path==='/sync/stream') {
+      const step=decide<Reply|string>('tenant.step',{method,path,p:principal,adapter:adapter===true,
+        r:body&&{tenant_id:body.tenant_id,product:body.product,product_scope:body.product_scope,store_ids:body.store_ids,
+          team_ids:body.team_ids,scope:body.scope}})
+      if(isReply(step)) return send(step)
+      if(step==='stream') {
         let close:()=>void
         const stream=new ReadableStream({
           start(controller){
@@ -441,26 +403,21 @@ export class Tenant {
         })
         return new Response(stream,{headers:{'Content-Type':'text/event-stream','Cache-Control':'no-store'}})
       }
-      if(method==='POST'&&path==='/entitlements/sync'){
-        access.requireGrant(principal,'rbac:manage')
-        return json(await call('GET','/entitlements'))
-      }
-      if(method==='POST'&&path==='/bots/telemetry'){
-        if(adapter!==true||!principal.account||!access.inScope(principal,body)) return json({},403)
+      if(step==='entitlements') return json(await call('GET','/entitlements'))
+      if(step==='telemetry'){
         plane.ingest(body)
         return json({ok:true})
       }
       const result=await call(method,path,body)
-      if(path==='/trust/audit/export'&&typeof result==='string')
-        return new Response(result,{headers:{'Content-Type':'text/csv','Cache-Control':'no-store',
-          'Content-Disposition':'attachment; filename="audit.csv"'}})
+      const download=typeof result==='string'?decide<Record<string,string>|null>('tenant.export',{path}):null
+      if(download) return new Response(result,{headers:{...download,'Cache-Control':'no-store'}})
       return json(result)
     }catch(e){return failure(e)}
     finally {
       if(active&&dirty) {
         const saved=this.persist(active)
         if(saved) await saved
-        if(this.canDispatch(active)) await this.db.setAlarm(Date.now()+100)
+        if(this.canDispatch(active)) await this.wake('ready')
       } else if(active&&this.remote) await this.settled(active)
     }
   }

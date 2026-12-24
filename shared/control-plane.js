@@ -1,28 +1,79 @@
 'use strict';
-const {principal,can,requireGrant,check,validId}=require('./rbac');
-const {Gateway,MODEL,assertModel,usage}=require('./ai-gateway');
+// Holds one tenant's state. Every decision comes from web/blasto/plane.blasto, and
+// this file only gathers its facts, stores the answer and calls the network.
+const {decide,catalog,matches}=require('./blasto');
+const {own}=require('./rbac');
+const {Gateway,models,usage}=require('./ai-gateway');
 const {switcher}=require('./app-switcher');
-const ent=require('./entitlements');
-const rules=require('./standards-engine');
-const bots=require('./bot-control');
-const safety=require('./safety-tiers');
 const trust=require('./trust-guardrails');
-const audit=require('./audit-log');
 const sync=require('./sync-hub');
-const presets=require('./presets/standards-presets');
 
-const surfaces=Object.freeze(['web','mobile','desktop','carplay']);
-const grants={create:'standards:author',edit:'standards:author',publish:'standards:publish',
-  rollback:'standards:rollback',toggle:'standards:publish',evaluate:'standards:remediate',
-  exceptions:'standards:exception',remediate:'standards:remediate',archive:'standards:publish'};
-const read=r=>r.bot_id?'bots:read':'standards:read';
-const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
-const revision=()=>crypto.randomUUID();
+const uuid=()=>crypto.randomUUID();
+const time=value=>Date.parse(value);
+const kindOf=r=>r.bot_id?'bot':'standard';
+const idOf=r=>r.bot_id||r.standard_id;
+const refuse=status=>{throw Object.assign(new Error('Invalid request'),{status});};
+/** A resource without its long lists. states holds the first letter of each version's state. */
+function slim(r) {
+  if(!r) return;
+  const {history,drift,exceptions,recent_outcomes,...rest}=r;
+  return {...rest,states:history?.map(v=>v.state[0]).join('')};
+}
+/** Only what visibility and the board need. */
+const row=r=>r&&({tenant_id:r.tenant_id,bot_id:r.bot_id,display_name:r.display_name,role_category:r.role_category,
+  product_scope:r.product_scope,store_ids:r.store_ids,team_ids:r.team_ids,status:r.status,pending_approvals:r.pending_approvals,
+  standard_id:r.standard_id,product:r.product,scope:r.scope,archived:r.archived,enabled:r.enabled,
+  live:r.live&&{name:r.live.name,severity:r.live.severity},draft:r.draft?true:undefined});
+const DRIFT=100;
+/** A long drift list becomes several rows. Each brings only its own exceptions, and the draft counts once. */
+function* boardRows(r) {
+  const drift=r.drift||[];
+  for(let start=0;start===0||start<drift.length;start+=DRIFT) {
+    const part=drift.slice(start,start+DRIFT);
+    const targets=new Set(part.map(d=>d.target_id));
+    yield {...row(r),...(start&&{draft:undefined}),
+      drift:part.map(d=>({target_id:d.target_id,status:d.status,at:time(d.observed_at)})),
+      exceptions:r.exceptions?.filter(e=>targets.has(e.target_id)).map(e=>({target_id:e.target_id,until:time(e.expires_at)}))};
+  }
+}
+/** Split rows so one call stays well inside the program's limits. */
+function* batches(rows,limit=200) {
+  let batch=[],size=0;
+  for(const item of rows) {
+    // Every value follows one of these marks, so their number covers the facts in the row.
+    const text=JSON.stringify(item);
+    const weight=Math.max(text.replace(/[^,:[{]+/g,'').length+1,text.length/40);
+    if(batch.length&&(batch.length>=limit||size+weight>5000)) {yield batch;batch=[];size=0;}
+    batch.push(item);
+    size+=weight;
+  }
+  if(batch.length) yield batch;
+}
+/** Apply one change to a copy of a resource. */
+function apply(resource,change={}) {
+  const r=structuredClone(resource);
+  if(change.draft) {
+    r.draft=structuredClone(change.draft);
+    r.history.push(structuredClone(change.draft));
+  }
+  if(change.release) {
+    const {from,set}=change.release;
+    r.live={...structuredClone(from==='draft'?r.draft:r.history[from]),...set};
+    r.history.push(structuredClone(r.live));
+  }
+  for(const [list,{by,value}] of Object.entries(change.replace||{}))
+    r[list]=[...r[list].filter(x=>x[by]!==value[by]),value];
+  for(const [list,value] of Object.entries(change.push||{})) r[list].push(value);
+  Object.assign(r,change.set);
+  for(const key of change.unset||[]) delete r[key];
+  return r;
+}
 
 class ControlPlane {
   #state;
-  constructor({manifest,state,now=Date.now,provider,log,model=MODEL,wait}) {
-    this.#state=structuredClone(state||{manifest:ent.validateManifest(manifest),bots:[],standards:[],audit:[],
+  constructor({manifest,state,now=Date.now,provider,log,model=catalog().model,wait}) {
+    if(!state) decide('plane.manifest',{m:manifest});
+    this.#state=structuredClone(state||{manifest,bots:[],standards:[],audit:[],
       pins:[],pending:[],conversations:{},ledger:{},dismissed:[],outbox:[]});
     this.now=now;
     this.gateway=new Gateway({now,provider,model,log,wait,ledger:this.#state.ledger});
@@ -32,7 +83,7 @@ class ControlPlane {
   snapshot(){return structuredClone(this.#state);}
   checkpoint(auditOffset){
     const {audit:entries,...state}=this.#state;
-    check(Number.isSafeInteger(auditOffset)&&auditOffset>=0&&auditOffset<=entries.length);
+    if(!Number.isSafeInteger(auditOffset)||auditOffset<0||auditOffset>entries.length) refuse(400);
     return structuredClone({state,appended:entries.slice(auditOffset)});
   }
   nextDispatch(){
@@ -44,303 +95,250 @@ class ControlPlane {
   hasWork(){return this.#state.outbox.length>0;}
   acknowledge(id){this.#state.outbox=this.#state.outbox.filter(x=>x.id!==id);}
   changed(event){this.hub.emit(this.#state.manifest.tenant_id,event);}
-  subscribe(identity,custom,receive) {
-    const p=principal(identity,custom);
-    const m=this.#state.manifest;
-    check(p.tenant_id===m.tenant_id,403);
-    return this.hub.subscribe(p.tenant_id,receive,({resource,key,admins})=>
-      (!key||key===sync.contextKey(p,this.#state.manifest))&&(!admins||p.account)&&
-      (!resource||can(p,read(resource),resource)&&ent.entitled(this.#state.manifest,resource)));
+  #open(identity,custom,surface) {
+    return decide('plane.open',{identity,custom:own(custom,identity?.role),surface,m:{tenant_id:this.#state.manifest.tenant_id}});
   }
-  provision(m){ent.update(this.#state,m);this.changed();}
+  subscribe(identity,custom,receive) {
+    const p=this.#open(identity,custom,'web');
+    return this.hub.subscribe(p.tenant_id,receive,({resource,key,admins})=>
+      decide('plane.notifies',{p,m:this.#state.manifest,event:{key,admins,resource:row(resource)}}));
+  }
+  provision(next) {
+    const s=this.#state;
+    const {activation,advance}=decide('plane.provision',{m:s.manifest,next});
+    s.manifest=structuredClone(next);
+    s.activation=activation;
+    if(advance) {
+      const {from,to}=advance;
+      const move=key=>key.endsWith(from)?key.slice(0,-from.length)+to:key;
+      s.conversations=Object.fromEntries(Object.entries(s.conversations).map(([key,value])=>[move(key),value]));
+      for(const pin of s.pins) pin.key=move(pin.key);
+    }
+    s.pending=[];
+    s.dismissed=[];
+    this.changed();
+  }
   ingest(input) {
     const s=this.#state;
-    const bot=bots.normalize(input);
-    check(ent.entitled(s.manifest,bot),403);
-    s.bots=s.bots.filter(x=>x.bot_id!==bot.bot_id);
-    s.bots.push({...bot,revision:revision()});
+    const outcomes=input?.recent_outcomes;
+    const bot=decide('plane.ingest',{input,m:s.manifest,id:uuid(),heartbeat:time(input?.last_heartbeat_at),
+      times:Array.isArray(outcomes)?outcomes.map(o=>time(o?.timestamp)):undefined});
+    s.bots=[...s.bots.filter(x=>x.bot_id!==bot.bot_id),bot];
     this.changed({resource:bot});
   }
   /** @param {{surface:string, locale?:string, custom?:object, adapter?:boolean, core?:Function, navigation?:object}} options */
   session(identity,options) {
-    check(options && surfaces.includes(options.surface),403);
-    const {surface,locale='en',custom={},adapter=false,core}=options;
+    const {surface,locale='en',custom={},adapter=false,core,navigation}=options||{};
     const s=this.#state;
-    const p=principal(identity,custom);
-    check(s.manifest.tenant_id===p.tenant_id,403);
+    const p=this.#open(identity,custom,surface);
+    const {key,modules,tools}=decide('plane.session',{p,m:s.manifest});
     const t=locale==='es'?require('./locales/es.json'):require('./locales/en.json');
-    const key=sync.contextKey(p,s.manifest);
-    const visible=r=>r&&ent.entitled(s.manifest,r)&&can(p,read(r),r);
-    const modules=()=>ent.modules(s.manifest,p);
-    const roster=()=>s.bots.filter(visible);
-    const standards=()=>s.standards.filter(r=>visible(r)&&!r.archived).map(r=>rules.view(r,this.now()));
-    const resource=(kind,id)=>(kind==='bot'?s.bots:s.standards)
-      .find(r=>(r.bot_id||r.standard_id)===id&&!r.archived&&visible(r));
-    const pins=()=>s.pins.filter(x=>x.key===key&&resource(x.kind,x.resource_id));
-    const attention=(rows=standards())=>{
-      if(!can(p,'attention:read')) return [];
-      const issues=roster().map(bots.attention).filter(Boolean);
-      for(const r of rows) for(const d of r.drift) if(d.status==='hard_drift')
-        issues.push({id:'rule-'+r.standard_id+'.'+d.target_id,standard_id:r.standard_id,
-          target_id:d.target_id,reason:d.status,title:r.live.name,severity:r.live.severity,rank:3});
-      const pinned=pins();
-      return [...pinned.map(({key,command,...item})=>item),
-        ...issues.filter(i=>!pinned.some(x=>x.source===i.id))].sort((a,b)=>a.rank-b.rank);
+    const ask=(op,facts)=>decide('plane.'+op,{p,m:s.manifest,key,surface,...facts});
+    const find=(kind,id)=>typeof id==='string'?
+      (kind==='bot'?s.bots:kind==='standard'?s.standards:[]).find(r=>idOf(r)===id&&!r.archived):undefined;
+    const facts=()=>{
+      const now=this.now();
+      return {now,at:new Date(now).toISOString(),ids:[uuid(),uuid(),uuid(),uuid()]};
     };
-    const tools=()=>!modules().chief?{}:Object.fromEntries([['bot',bots.actions],['standard',grants]].map(([kind,map])=>
-      [kind,Object.keys(map).filter(a=>a!=='evaluate'&&can(p,map[a])
-        && (kind==='bot'?modules().bots:modules().standards.length)
-        && can(p,'chief_of_staff:tier'+safety.classify(a,{})))]));
+    // Score the rows in batches. Hidden rows come back as 0 and are dropped here.
+    const board=(list,totals={})=>{
+      const rows=new Map(),issues=[];
+      for(const batch of batches(list.filter(r=>!r.archived).flatMap(r=>[...boardRows(r)]))) {
+        const result=ask('board',{rows:batch,totals,now:this.now()});
+        totals=result.totals;
+        for(const [i,shown] of result.rows.entries()) if(shown) {
+          const id=idOf(batch[i]);
+          const drift=[...rows.get(id)?.drift||[],...shown.drift||[]];
+          rows.set(id,{...shown,drift:shown.drift&&drift});
+          issues.push(...shown.issues);
+        }
+      }
+      const byId=new Map(list.map(r=>[idOf(r),r]));
+      return {totals,issues,rows:[...rows].map(([id,shown])=>{
+        const r=structuredClone(byId.get(id));
+        if(shown.drift) r.drift=shown.enabled?r.drift.map((d,i)=>Object.assign(d,shown.drift[i]||{})):[];
+        return r;
+      })};
+    };
+    const attention=(bots=board(s.bots),standards=board(s.standards))=>{
+      const pins=s.pins.filter(x=>x.key===key);
+      const issues=[...bots.issues,...standards.issues];
+      const open=[],ranked=[[],[],[]];
+      let start=0;
+      for(const batch of batches(pins.map(x=>row(find(x.kind,x.resource_id))??null))) {
+        open.push(...ask('pins',{pins:batch}).map(i=>pins[start+i]));
+        start+=batch.length;
+      }
+      const sources=[...new Set(open.map(x=>x.source).filter(x=>typeof x==='string'))];
+      start=0;
+      for(const batch of batches(issues.map(({id,rank})=>sources.length?{id,rank}:{rank}),1000)) {
+        for(const [i,found] of ask('attention',{sources,issues:batch}).entries())
+          ranked[i].push(...found.map(n=>issues[start+n]));
+        start+=batch.length;
+      }
+      return [...open.map(({key:_key,command:_command,...item})=>item),...ranked.flat()];
+    };
     const home=()=>{
-      const m=modules(), a=s.activation;
-      const activated=a&&!s.dismissed.includes(key)?
-        [...new Set([...a.products.filter(x=>m.products.includes(x)),...a.standards.filter(x=>m.standards.includes(x)),
-          ...(a.bots.length&&m.bots?['bots']:[])])]:[];
-      const rows=standards();
-      return {me:p,modules:m,attention:attention(rows),bots:roster(),standards:rows,activated,
-        warnings:p.account?usage(s.manifest,s.ledger,this.now()).warnings:[],
-        summary:Object.fromEntries(m.standards.map(x=>[x,rules.summary(rows.filter(r=>r.product===x))])),
-        history:m.chief?s.conversations[key]?.slice(-40)||[]:[],
-        presets:can(p,'standards:author')?presets.filter(x=>m.standards.includes(x.product)):[],
-        schema:m.standards.length?rules.schema:undefined};
+      const bots=board(s.bots),standards=board(s.standards);
+      const {history,...rest}=ask('home',{totals:standards.totals,activation:s.activation,dismissed:s.dismissed.includes(key),
+        warnings:p.account?usage(s.manifest,s.ledger,this.now()).warnings:[]});
+      return {me:p,modules,attention:attention(bots,standards),bots:bots.rows,standards:standards.rows,...rest,
+        history:history?s.conversations[key]?.slice(-history)||[]:[]};
     };
-    const save=(command,before,after,tier)=>{
-      const {kind,action,input}=command;
-      const list=kind==='bot'?s.bots:s.standards;
-      if(after) after.revision=revision();
+    const pinned=pin=>{
+      s.pins.push({...pin,key});
+      this.changed({key});
+      return {id:pin.id,parked:pin.parked};
+    };
+    const save=(plan,before,after)=>{
+      const {entry,outbox,revision,unpin}=plan;
+      const list=kindOf(after||before)==='bot'?s.bots:s.standards;
+      if(after) after.revision=revision;
       if(!before) list.push(after);
       else if(!after) list.splice(list.indexOf(before),1);
       else list[list.indexOf(before)]=after;
-      const id=audit.append(s,p,surface,tier,action,before,after,this.now(),input);
-      if(kind==='bot'||['publish','rollback','toggle','remediate','exceptions','archive'].includes(action))
-        s.outbox.push({id,kind,action,input,resource_id:command.id,revision:after?.revision});
-      s.pins=s.pins.filter(x=>x.kind!==kind||x.resource_id!==command.id||
-        action==='evaluate'&&x.target_id!==input.target_id);
+      s.audit.push(structuredClone({...entry,before,after}));
+      if(outbox) s.outbox.push({...outbox,revision:after?.revision});
+      if(unpin) s.pins=s.pins.filter(x=>Object.entries(unpin).some(([name,value])=>x[name]!==value));
       this.changed({resource:after||before});
-      return {result:after,audit_id:id,undo:tier===1&&action!=='undo'?id:undefined};
+      return {result:after,audit_id:entry.id,undo:plan.undo?entry.id:undefined};
     };
-    const execute=(command,consent)=>{
-      const {kind,id,action,input,chief}=command;
-      check(['bot','standard'].includes(kind)&&input&&typeof input==='object');
-      const map=kind==='bot'?bots.actions:grants;
-      check(typeof action==='string'&&Object.hasOwn(map,action));
-      const create=action==='create';
-      const r=create?rules.create(p,input):resource(kind,id);
-      check(visible(r),403);
-      requireGrant(p,map[action],r);
-      if(action==='evaluate') check(adapter&&!chief,403);
-      if(action==='remediate'||action==='exceptions') rules.target(r,input.target_id);
-      if(action==='remediate'){
-        if(input.revision!==undefined) check(input.revision===r.revision,409);
-        command.input={target_id:input.target_id};
-      }
-      if(action==='publish') check(r.draft,409);
-      if(action==='rollback') check(r.history.filter(v=>v.state==='published').length>1,409);
-      if(action==='toggle') check(typeof input.enabled==='boolean');
-      if(kind==='bot') bots.act(r,{action,note:input.note});
-      const tier=safety.classify(action,r);
-      if(chief) requireGrant(p,'chief_of_staff:tier'+tier,r);
-      const now=this.now();
-      if(consent) check(consent.revision===r.revision,409);
-      if(tier===2 && surface==='carplay') {
-        requireGrant(p,'attention:act');
-        requireGrant(p,'attention:read');
-        const pin=sync.handoff(s,key,{kind,resource_id:id,command,revision:r.revision,
-          title:r.display_name||r.draft?.name||r.live?.name,reason:'parked'},true);
-        this.changed({key});
-        return {...pin,text:t.parked};
-      }
-      if(!consent&&(tier===2||tier===1&&surface==='carplay'))
-        return safety.challenge(s,key,command,r,tier,surface,now);
-      const next=structuredClone(r);
-      if(kind==='bot') return save(command,r,bots.act(r,{action,note:input.note}),tier);
-      switch(action) {
-        case 'create':case 'edit':rules.draft(next,input,locale);break;
-        case 'publish':case 'rollback':rules.publish(next,p,action==='rollback',now);break;
-        case 'toggle':check(typeof input.enabled==='boolean');next.enabled=input.enabled;break;
-        case 'evaluate': {
-          const compliant=rules.observe(next,input,now);
-          const pending=next.remediation;
-          if(compliant && pending?.status==='queued' && pending.target_id===input.target_id
-            && Date.parse(input.observed_at)>=(pending.queued_at??0)) delete next.remediation;
-          break;
-        }
-        case 'exceptions':rules.exception(next,p,input,now);break;
-        case 'archive':next.archived=true;next.enabled=false;break;
-        case 'remediate':
-          rules.target(next,input.target_id);
-          next.remediation={target_id:input.target_id,version:r.live.version,status:'queued',queued_at:now};
-          break;
-      }
-      return save(command,create?null:r,next,tier);
+    const challenge=({pending,restore},r)=>{
+      if(restore!==undefined) pending.confirmation.impact.restore=structuredClone(r.history[restore]);
+      s.pending=s.pending.filter(x=>x.expires>this.now());
+      s.pending.push({...pending,key});
+      return {confirmation:pending.confirmation};
+    };
+    const execute=(command,consent,approval_id)=>{
+      const r=find(command.kind,command.id);
+      const c=command;
+      const input={c,r:slim(r),adapter,locale,approval_id,...facts(),
+        consent:consent&&{revision:consent.revision},observed:time(c.input?.observed_at),expires:time(c.input?.expires_at)};
+      let plan=ask('command',input);
+      if(plan.do==='match') plan=ask('command',{...input,matches:matches(plan.patterns)});
+      if(plan.do==='pin') return {...pinned(plan.pin),text:t[plan.say]};
+      if(plan.do==='confirm') return challenge(plan,r);
+      return save(plan,plan.create?null:r,apply(plan.create||r,plan.change));
     };
     const undo=id=>{
-      const e=s.audit.find(x=>x.id===id&&x.actor===p.user_id&&x.tier===1&&x.action!=='undo');
-      check(e&&visible(e.after),403);
-      const kind=e.after.bot_id?'bot':'standard';
-      const rid=e.after.bot_id||e.after.standard_id;
-      const r=resource(kind,rid);
-      check(r&&same(r,e.after),409);
-      requireGrant(p,(kind==='bot'?bots.actions:grants)[e.action],r);
-      check(surface!=='carplay',403);
+      const e=s.audit.find(x=>x.id===id);
+      const kind=e?.after&&kindOf(e.after);
+      const rid=e?.after&&idOf(e.after);
+      const r=find(kind,rid);
+      const plan=ask('undo',{c:{kind,id:rid},r:row(r),unchanged:JSON.stringify(r)===JSON.stringify(e?.after),...facts(),
+        e:e&&{id:e.id,actor:e.actor,tier:e.tier,action:e.action,after:row(e.after)}});
       const next=structuredClone(e.before);
-      if(next&&kind==='standard') next.history=r.history;
-      return save({kind,id:rid,action:'undo',input:{id}},r,next,1);
+      if(next&&plan.restore==='history') next.history=structuredClone(r.history);
+      return save(plan,r,next);
     };
-    const desk=(id,standard_id)=>{
-      requireGrant(p,'attention:read');
-      if(standard_id){
-        const r=resource('standard',standard_id);
-        check(r,403);
-        const pin=sync.handoff(s,key,{kind:'standard',resource_id:standard_id,standard_id,
-          title:(r.draft||r.live).name,reason:'inspect'});
-        this.changed({key});
-        return pin;
-      }
-      const item=attention().find(x=>x.id===id&&x.rank>0);
-      check(item,403);
-      const pin=sync.handoff(s,key,{...item,source:item.id,kind:item.bot_id?'bot':'standard',
-        resource_id:item.bot_id||item.standard_id});
-      this.changed({key});
-      return pin;
-    };
-    const unowned=prompt=>['pulse','vibe','php_pos','blastoclean'].some(x=>!modules().products.includes(x)
-      && new RegExp('\\b'+x.replace('_','[ _]?')+'\\b','i').test(prompt));
+    const desk=(id,standard_id)=>pinned(ask('desk',standard_id?
+      {standard:true,r:slim(find('standard',standard_id)),...facts()}:{item:attention().find(x=>x.id===id),...facts()}));
     const turn=async input=>{
-      requireGrant(p,'chief_of_staff:tier0');
-      assertModel(this.gateway.model);
-      for(const k of ['model','model_id','ASTRA_MODEL_ID']) if(Object.hasOwn(input,k)) assertModel(input[k]);
-      check(bots.brief(input.prompt));
+      const open=ask('turn',{models:models(input,this.gateway.model??''),prompt:input.prompt,modules});
+      const {limits}=open;
       const h=structuredClone(home());
-      if(unowned(input.prompt)) return {text:t.unowned};
-      const previousWarnings=usage(s.manifest,s.ledger,this.now()).warnings.length;
+      if(open.do==='say') return {text:t[open.say]};
+      const warned=usage(s.manifest,s.ledger,this.now()).warnings.length;
+      const {prefix,context}=ask('context',{modules,tools,attention:h.attention.slice(0,limits.attention),
+        history:h.history.slice(-limits.history).map(({prompt,text})=>({prompt,text}))});
+      const briefs=rows=>[...batches(rows)].flatMap(batch=>ask('briefs',{rows:batch}));
+      context.bots=briefs(h.bots.slice(0,limits.bots).map(b=>({...b,recent_outcomes:b.recent_outcomes.slice(-limits.outcomes)})));
+      context.standards=briefs(h.standards.slice(0,limits.standards).map(({standard_id,product,scope,live,drift,draft})=>({standard_id,
+        product,scope,live:live&&{name:live.name,version:live.version},drift:drift.slice(0,limits.drift),
+        draft:draft&&{name:draft.name,change_summary:draft.change_summary}})));
       const answer=await this.gateway.run(s.manifest,{kind:'conversation',prompt:input.prompt,locale,surface,
-        voice:input.voice===true,prefix:{tenant_id:p.tenant_id,modules:h.modules,tools:tools(),
-          instructions:'Brief blockers, decisions, drift, then outcomes. Clarify ambiguity. Propose one tool {kind,action,id,input}. Never claim execution. Stay within workspace.'},
-        context:{attention:h.attention.slice(0,20),bots:h.bots.slice(0,30).map(b=>({
-            id:b.bot_id,name:b.display_name,status:b.status,objective:b.current_objective,
-            blocker:b.blocker_summary,pending:b.pending_approvals,stores:b.store_ids,teams:b.team_ids,
-            recent_outcomes:b.recent_outcomes.slice(-2).map(o=>o.summary)})),
-          standards:h.standards.slice(0,25).map(({standard_id,product,scope,live,drift,draft})=>({standard_id,product,scope,
-            name:live?.name||draft?.name,version:live?.version,drift:drift.slice(0,5),changes:draft?.change_summary})),
-          conversation:sync.compact(h.history)}});
-      check(key===sync.contextKey(p,s.manifest),409);
-      if(usage(s.manifest,s.ledger,this.now()).warnings.length>previousWarnings) this.changed({admins:true});
-      if(answer.error) return answer;
-      if(unowned(answer.text)) return {text:t.unowned};
+        voice:input.voice===true,prefix,context});
+      if(usage(s.manifest,s.ledger,this.now()).warnings.length>warned) this.changed({admins:true});
       const {tool,text}=answer;
+      const shown=tool&&(tool.kind==='bot'?h.bots:h.standards).find(r=>idOf(r)===tool.id);
+      const current=tool&&find(tool.kind,tool.id);
+      const plan=ask('reply',{answer:{error:answer.error,text,tool:tool&&(typeof tool==='object'?
+        {kind:tool.kind,action:tool.action,review:tool.review}:true)},modules,tools,
+        shown:shown&&{revision:shown.revision},current:current&&{revision:current.revision}});
+      if(plan.do==='answer') return answer;
+      if(plan.do==='say') return {text:t[plan.say]};
       let result={};
-      if(tool) {
-        if(tool.kind==='desk') result=desk(tool.id);
-        else {
-          check(['bot','standard'].includes(tool.kind)&&tools()[tool.kind].includes(tool.action),403);
-          if(tool.action!=='create'){
-            const shown=(tool.kind==='bot'?h.bots:h.standards).find(r=>(r.bot_id||r.standard_id)===tool.id);
-            check(shown,403);
-            check(resource(tool.kind,tool.id)?.revision===shown.revision,409);
-          }
-          result=execute({kind:tool.kind,id:tool.id,action:tool.action,input:tool.input||{},chief:true});
-        }
-      }
-      if(tool?.action==='create'&&tool.review===true&&result.result&&can(p,'attention:read'))
-        desk(null,result.result.standard_id);
-      sync.record(s,key,{prompt:input.prompt,text:result.text||text,undo:result.undo,surface,at:this.now()});
+      if(plan.do==='desk') result=desk(tool.id);
+      if(plan.do==='execute')
+        result=execute({kind:tool.kind,id:tool.id,action:tool.action,input:tool.input||{},chief:true});
+      if(plan.review&&result.result) desk(null,result.result.standard_id);
+      (s.conversations[key]||=[]).push({prompt:input.prompt,text:result.text||text,undo:result.undo,surface,at:this.now()});
       this.changed({key});
       return {text,...result};
     };
-    const remediation=(id,target_id,consent)=>{
-      check(key===sync.contextKey(p,s.manifest),403);
-      const r=resource('standard',id);
-      check(r,403);
-      requireGrant(p,grants.remediate,r);
-      if(consent?.command.chief) requireGrant(p,'chief_of_staff:tier2',r);
-      if(consent) check(r.revision===consent.revision,409);
-      rules.target(r,target_id);
-      return trust.action(r,target_id,surface);
+    const remediation=(id,target,consent)=>ask('remediation',{r:slim(find('standard',id)),target,
+      consent:consent&&{revision:consent.revision,chief:consent.command.chief}});
+    const confirm=async input=>{
+      const index=s.pending.findIndex(x=>x.key===key&&x.confirmation.id===input.id);
+      const item=s.pending[index];
+      const plan=ask('consume',{spoken:input.spoken,now:this.now(),item:item&&{expires:item.expires,surface:item.surface,
+        kind:item.command.kind,action:item.command.action}});
+      s.pending.splice(index,1);
+      const {command}=item;
+      if(plan.remediate) {
+        const build=()=>remediation(command.id,command.input.target_id,item);
+        const approval=await trust.gate(core,build,item.approval_id);
+        build();
+        if(approval) decide('trust.pending',{approval,...execute(command,undefined,approval.id)});
+      }
+      return execute(command,item);
+    };
+    const resolve=(id,input)=>{
+      const pin=s.pins.find(x=>x.key===key&&x.id===id);
+      const plan=ask('resolve',{input:{action:input.action},item:attention().find(x=>x.id===id),
+        pin:pin&&{parked:pin.parked,revision:pin.revision},r:pin&&slim(find(pin.kind,pin.resource_id))});
+      return execute(plan.do==='parked'?pin.command:{kind:plan.kind,id:plan.id,action:plan.action,input:plan.input??input});
+    };
+    const audit=()=>{
+      const entries=[];
+      let start=0;
+      for(const batch of batches(s.audit.map(e=>({...row(e.after||e.before),owner:e.tenant_id})))) {
+        entries.push(...ask('visible',{rows:batch}).map(i=>s.audit[start+i]));
+        start+=batch.length;
+      }
+      return entries;
     };
     const route=async(method,path,body={})=>{
-      check(key===sync.contextKey(p,s.manifest),403);
       const input=structuredClone(body);
-      check(input&&typeof input==='object'&&!Array.isArray(input));
-      if(input.tenant_id!==undefined) check(input.tenant_id===p.tenant_id,403);
-      if(path.startsWith('/trust/')){
-        try {return await trust.route(core,p,surface,method,path.slice('/trust'.length),input,remediation);}
-        catch(e){
-          if(e instanceof trust.TrustError) throw e;
-          const status=e.status||400;
-          throw new trust.TrustError(status,status===403?'forbidden':status===404?'not_found':'invalid_request');
+      const plan=ask('route',{method,path,input});
+      switch(plan.do) {
+        case 'trust':return trust.route(core,p,surface,method,path.slice('/trust'.length),input,remediation);
+        case 'home':return home();
+        case 'me':return p;
+        case 'capabilities':{
+          const block=await trust.available(core,p).catch(()=>null);
+          return {...modules,tools,model_id:catalog().model,...(block?{trust_guardrails:block}:{})};
         }
-      }
-      if(method==='GET') switch(path) {
-        case '/home':return home();
-        case '/rbac/me':return p;
-        case '/capabilities':{
-          const block=await trust.available(core,p).catch(()=>undefined);
-          return {...modules(),tools:tools(),model_id:MODEL,...(block?{trust_guardrails:block}:{})};
-        }
-        case '/entitlements':
-          requireGrant(p,'entitlements:read');
-          return {...modules(),package_tier:s.manifest.package_tier,api_version:'1',switcher:switcher(p,options.navigation)};
-        case '/bots':requireGrant(p,'bots:read');return roster();
-        case '/standards':requireGrant(p,'standards:read');return standards();
-        case '/attention':requireGrant(p,'attention:read');return attention();
-        case '/audit':return audit.query(s,p);
-      }
-      if(method==='POST') switch(path) {
-        case '/chief-of-staff/turn':return turn(input);
-        case '/confirm':{
-          const item=safety.consume(s,key,input.id,surface,input.spoken,this.now());
-          if(item.command.kind==='standard'&&item.command.action==='remediate'){
-            const {command}=item;
-            const build=()=>remediation(command.id,command.input.target_id,item);
-            const approval=await trust.gate(core,build,item.approval_id);
-            build();
-            if(approval){
-              const r=resource('standard',command.id);
-              const review=safety.challenge(s,key,command,r,2,surface,this.now(),approval.id);
-              throw new trust.TrustError(409,'approval_required',{approval,...review});
-            }
-          }
-          return execute(item.command,item);
-        }
-        case '/undo':return undo(input.id);
-        case '/handoff/dismiss':{
-          requireGrant(p,'attention:read');
-          const pin=pins().find(x=>x.id===input.id);
-          check(pin,403);
-          s.pins.splice(s.pins.indexOf(pin),1);
+        case 'entitlements':
+          return {...modules,package_tier:s.manifest.package_tier,api_version:'1',switcher:switcher(p,navigation)};
+        case 'bots':return board(s.bots).rows;
+        case 'standards':return board(s.standards).rows;
+        case 'attention':return attention();
+        case 'audit':return audit();
+        case 'turn':return turn(input);
+        case 'confirm':return confirm(input);
+        case 'undo':return undo(input.id);
+        case 'unpin':{
+          const index=s.pins.findIndex(x=>x.key===key&&x.id===input.id);
+          const pin=s.pins[index];
+          ask('unpin',{r:pin&&row(find(pin.kind,pin.resource_id))});
+          s.pins.splice(index,1);
           this.changed({key});
           return {};
         }
-        case '/handoff/desk':return desk(input.id,input.standard_id);
-        case '/entitlements/dismiss':if(!s.dismissed.includes(key)) s.dismissed.push(key);this.changed({key});return {};
-        case '/standards':return execute({kind:'standard',action:'create',input});
+        case 'desk':return desk(input.id,input.standard_id);
+        case 'dismiss':
+          if(!s.dismissed.includes(key)) s.dismissed.push(key);
+          this.changed({key});
+          return {};
+        case 'resolve':return resolve(plan.id,input);
+        case 'execute':return execute({kind:plan.kind,id:plan.id,action:plan.action,input:plan.input??input});
+        default:refuse(503);
       }
-      const [,group,id,action,extra]=path.split('/');
-      check(extra===undefined&&typeof id==='string',404);
-      if(group==='bots'&&method==='POST'&&action==='action')
-        return execute({kind:'bot',id,action:input.action,input:{note:input.note}});
-      if(group==='standards'&&validId(id)){
-        if(method==='PATCH'&&!action) return execute({kind:'standard',id,action:'edit',input});
-        if(method==='POST'&&action&& !['edit','create'].includes(action))
-          return execute({kind:'standard',id,action,input});
-      }
-      if(group==='attention'&&method==='POST'&&action==='resolve') {
-        requireGrant(p,'attention:act');
-        const item=attention().find(x=>x.id===id);
-        check(item,403);
-        const pin=pins().find(x=>x.id===id);
-        if(pin?.parked) {
-          check(surface!=='carplay'&&pin.revision===resource(pin.kind,pin.resource_id)?.revision,409);
-          return execute(pin.command);
-        }
-        if(item.bot_id) check(['approve','reject','resolve'].includes(input.action||'resolve'));
-        if(item.bot_id) return execute({kind:'bot',id:item.bot_id,action:input.action||'resolve',input});
-        return execute({kind:'standard',id:item.standard_id,action:'remediate',input:{target_id:item.target_id}});
-      }
-      check(false,404);
     };
     return async(...args)=>structuredClone(await route(...args));
   }
 }
-module.exports={ControlPlane,surfaces};
+module.exports={ControlPlane,get surfaces(){return catalog().surfaces;}};
+// Node finds named exports by reading the source and skips getters, so list them here.
+0&&(module.exports={ControlPlane,surfaces});

@@ -1,0 +1,113 @@
+import { Facts, among, done, isList, isText, isTrue, listHas, object, pair, present, quote, text, textPair } from "./facts.blasto";
+import { joined } from "./rules.blasto";
+
+export function appName(id: string): string {
+    if (id === "command-center") return "Command Center";
+    if (id === "core") return "Blasto Core";
+    if (id === "vibe") return "Blasto Vibe";
+    if (id === "pulse") return "Blasto Pulse";
+    return id === "bots" ? "Blasto Bots" : "Blasto Admin";
+}
+export function appScheme(id: string): string {
+    return id === "core" || id === "admin" ? "null" : quote("blasto-" + id + "://");
+}
+export function adminOperator(f: Facts, path: string): boolean {
+    return isList(f, path) && (listHas(f, path, "admin:read") || listHas(f, path, "admin:operate") || listHas(f, path, "admin:admin"));
+}
+export function onlyLetters(value: string, letters: string): boolean {
+    for (let i = 0; i < value.length; i++) {
+        if (!letters.includes(value.charAt(i))) return false;
+    }
+    return value !== "";
+}
+// The text itself must be a bare origin, before any normalization by a URL parser.
+export function bareOrigin(value: string): boolean {
+    const lower = value.toLowerCase();
+    let rest = lower.startsWith("https://") ? lower.stripPrefix("https://") : lower.startsWith("http://") ? lower.stripPrefix("http://") : "";
+    if (rest.endsWith("/")) rest = rest.slice(0, -1);
+    let host = rest;
+    if (rest.startsWith("[")) {
+        if (const end = rest.indexOf("]")) {
+            host = rest.slice(1, i64(end));
+            rest = rest.slice(i64(end) + 1, rest.chars());
+            if (!onlyLetters(host, "0123456789abcdef:")) return false;
+        } else {
+            return false;
+        }
+    } else {
+        if (const at = rest.indexOf(":")) {
+            host = rest.slice(0, i64(at));
+            rest = rest.slice(i64(at), rest.chars());
+        } else {
+            rest = "";
+        }
+        if (!onlyLetters(host, "abcdefghijklmnopqrstuvwxyz0123456789_.-")) return false;
+    }
+    return rest === "" || (rest.startsWith(":") && onlyLetters(rest.stripPrefix(":"), "0123456789"));
+}
+export function hostLabels(host: string): boolean {
+    if (host.length > 253) return false;
+    let labels: string[] = host.split(".");
+    return labels.every(label => label.length <= 63 && !label.startsWith("-") && !label.endsWith("-") &&
+        onlyLetters(label, "abcdefghijklmnopqrstuvwxyz0123456789-"));
+}
+export function placeholderHost(host: string): boolean {
+    for (const name of ["example", "example.org", "example.net", "example.com", "invalid"]) {
+        if (host === name || host.endsWith("." + name)) return true;
+    }
+    const words = "-" + host.replaceAll(".", "-") + "-";
+    for (const name of ["placeholder", "changeme", "your-domain", "yourdomain", "replace-me", "replaceme"]) {
+        if (words.includes("-" + name + "-")) return true;
+    }
+    return false;
+}
+// The host parses each URL. This decides whether the result may be shown.
+export function safeOrigin(f: Facts, site: string): string {
+    if (!isText(f, site + "/value") || !isText(f, site + "/origin") || !bareOrigin(text(f, site + "/value"))) return "";
+    const host = text(f, site + "/hostname");
+    if ((!host.startsWith("[") && !hostLabels(host)) || among("0.0.0.0 [::]", host) || text(f, site + "/port") === "0" || placeholderHost(host)) return "";
+    if (text(f, site + "/protocol") === "http:") {
+        const typed = text(f, site + "/value").toLowerCase().stripPrefix("http://");
+        const loopback = typed.startsWith("localhost") || typed.startsWith("127.0.0.1");
+        if (text(f, "/local") !== "true" || !loopback || (host !== "localhost" && host !== "127.0.0.1")) return "";
+    }
+    return text(f, site + "/origin");
+}
+
+// Exclusive or of a number with one byte. Blasto has no bitwise operators.
+export function mixByte(hash: i64, byte: i64): i64 {
+    let out = hash;
+    let place: i64 = 1;
+    for (let bit = 0; bit < 8; bit++) {
+        if ((byte / place) % 2 === 1) out += (hash / place) % 2 === 1 ? -place : place;
+        place = place * 2;
+    }
+    return out;
+}
+// FNV-1a over the canonical public state. This is a change marker, not a sequence.
+export function marker(state: string): string {
+    let hash: i64 = 2166136261;
+    const data = Bytes.fromString(state);
+    for (const byte of data) {
+        hash = (mixByte(hash, i64(byte)) * 16777619) % 4294967296;
+    }
+    return hash.toString();
+}
+// Only the license verifier supplies products. Tenant roles never confer Admin access.
+export function switcher(f: Facts): string {
+    let apps = "";
+    for (const id of ["command-center", "core", "vibe", "pulse", "bots", "admin"]) {
+        if (id === "admin") {
+            if (!isTrue(f, "/operator")) continue;
+        } else if ((!listHas(f, "/products", "*") && !listHas(f, "/products", id)) ||
+            (present(f, "/scopes") && !listHas(f, "/scopes", id))) {
+            continue;
+        }
+        const url = safeOrigin(f, (present(f, "/instances/" + id) ? "/instances/" : "/urls/") + id);
+        if (url === "") continue;
+        apps = joined(apps, object([textPair("id", id), textPair("name", appName(id)), textPair("icon_key", id),
+            textPair("web_url", url), pair("uri_scheme", appScheme(id)), pair("sso_handoff", "true")]));
+    }
+    return done(object([textPair("current_app", "command-center"), pair("revision", marker('["command-center",[' + apps + "]]")),
+        pair("entitled_apps", "[" + apps + "]")]));
+}

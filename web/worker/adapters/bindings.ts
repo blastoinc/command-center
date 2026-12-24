@@ -1,3 +1,5 @@
+import {decide} from '../blasto-runtime'
+
 export interface Objects {
   get(key:string):Promise<Uint8Array|null>
   put(key:string,data:Uint8Array):Promise<void>
@@ -16,12 +18,9 @@ export function r2(bucket:{
 }
 export type Mail={from:string,to:string,raw:string}
 export type Sender=(to:string,subject:string,text:string)=>Promise<void>
+/** The program rejects addresses and subjects that could add header lines. */
 export function message(from:string,to:string,subject:string,text:string):Mail{
-  if(![from,to].every(s=>/^[^\s<>@]+@[^\s<>@]+$/.test(s))||/[\r\n]/.test(subject)) throw Error('Invalid mail headers')
-  const encoded=btoa(Array.from(new TextEncoder().encode(subject),n=>String.fromCharCode(n)).join(''))
-  return {from,to,raw:[`From: ${from}`,`To: ${to}`,`Subject: =?UTF-8?B?${encoded}?=`,
-    'MIME-Version: 1.0','Content-Type: text/plain; charset=utf-8','Content-Transfer-Encoding: 8bit','',
-    text.replace(/\r\n?|\n/g,'\r\n')].join('\r\n')}
+  return {from,to,raw:decide('edge.mail',{from,to,subject,text})}
 }
 export function sendEmail<T>(binding:{send(mail:T):Promise<void>},Message:new(from:string,to:string,raw:string)=>T,from:string):Sender{
   return (to,subject,text)=>binding.send(new Message(from,to,message(from,to,subject,text).raw))

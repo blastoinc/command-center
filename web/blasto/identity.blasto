@@ -1,0 +1,271 @@
+import { Facts, allow, among, blank, copyPair, count, defined, done, fact, fail, flag, isList, isNumber, isObject, isText, isTrue, item, listHas, object, pair, present, raw, reply, text, textPair, tidy, truthy, whole, wordList } from "./facts.blasto";
+import { principalJson, resolveCore } from "./access.blasto";
+import { manifestOk } from "./entitlements.blasto";
+import { adminOperator } from "./navigation.blasto";
+import { encodeForm, encodeSegment } from "./trust.blasto";
+
+// Public client IDs of the desktop and mobile apps in Core. Only bearer checks accept them.
+export function nativeClientIds(): string { return "command-center-desktop command-center-mobile"; }
+export function loginPath(): string { return "/api/auth/sso/login"; }
+export function callbackPath(): string { return "/api/auth/sso/callback"; }
+export function identityCatalog(): string {
+    return object([pair("native_clients", wordList(nativeClientIds())), textPair("session_cookie", "cc_session"),
+        textPair("state_cookie", "blasto_sso_state"), textPair("callback", callbackPath()), textPair("scope", "openid profile email"),
+        textPair("app", "command_center"), textPair("turnstile", "https://challenges.cloudflare.com/turnstile/v0/siteverify"),
+        pair("body_limit", "65536"), pair("check_ms", "15000"), pair("ended_ms", "600000"), pair("timeout_ms", "10000")]);
+}
+
+export function withoutSlashes(value: string): string {
+    let out = value;
+    while (out.endsWith("/")) {
+        out = out.slice(0, -1);
+    }
+    return out;
+}
+export function issuerFor(f: Facts): string {
+    const core = withoutSlashes(text(f, "/env/CORE_SSO_URL"));
+    if (core !== "") return core;
+    return defined(f, "/env/SSO_ISSUER_URL") ? text(f, "/env/SSO_ISSUER_URL") : "https://auth.blasto.dev";
+}
+export function clientFor(f: Facts): string {
+    if (truthy(f, "/env/CORE_SSO_CLIENT_ID")) return text(f, "/env/CORE_SSO_CLIENT_ID");
+    if (truthy(f, "/env/SSO_CLIENT_ID")) return text(f, "/env/SSO_CLIENT_ID");
+    return truthy(f, "/env/CORE_SSO_URL") || isTrue(f, "/env/secret") ? "command-center" : "";
+}
+// Which identity service this installation uses. The host sends only whether a secret is set.
+// Browser sign-in needs a confidential client, because only that may introspect sessions.
+export function identitySettings(f: Facts): string {
+    const core = truthy(f, "/env/CORE_SSO_URL");
+    const issuer = issuerFor(f);
+    return done(object([textPair("issuer", issuer), textPair("base", issuer.stripSuffix("/")), textPair("client", clientFor(f)),
+        pair("core", flag(core)), pair("browser", flag(isTrue(f, "/env/secret") && (core || truthy(f, "/env/SSO_ISSUER_URL")))),
+        pair("bearer", flag(core || defined(f, "/env/SSO_CLIENT_ID") || defined(f, "/env/SSO_ISSUER_URL")))]));
+}
+
+// The signature checks run on the host. Everything the token claims is judged here.
+export function tokenHeader(f: Facts): string {
+    const alg = text(f, "/header/alg");
+    return allow((alg === "RS256" || alg === "ES256") && text(f, "/header/kid") !== "" && !defined(f, "/header/crit") &&
+        !defined(f, "/header/b64") && (!defined(f, "/type") || fact(f, "/header/typ") === fact(f, "/type")), 400);
+}
+// Neither token headers nor discovery can redirect key retrieval to another host.
+export function trustedKeys(f: Facts): string {
+    const jwks = issuerFor(f).stripSuffix("/") + "/.well-known/jwks.json";
+    return allow(text(f, "/discovery/issuer") === issuerFor(f) && text(f, "/discovery/jwks_uri") === jwks, 400);
+}
+export function signingKey(f: Facts): string {
+    if (!isList(f, "/keys")) return fail(400);
+    let found = "";
+    for (let i = 0; i < count(f, "/keys"); i++) {
+        if (!isObject(f, item("/keys", i))) return fail(400);
+        if (fact(f, item("/keys", i) + "/kid") !== fact(f, "/header/kid")) continue;
+        if (found !== "") return fail(400);
+        found = i.toString();
+    }
+    if (found === "") return fail(400);
+    const key = "/keys/" + found;
+    const rsa = text(f, "/header/alg") === "RS256";
+    const fits = rsa ? text(f, key + "/kty") === "RSA" : text(f, key + "/kty") === "EC" && text(f, key + "/crv") === "P-256";
+    return (!defined(f, key + "/use") || text(f, key + "/use") === "sig") &&
+        (!defined(f, key + "/alg") || fact(f, key + "/alg") === fact(f, "/header/alg")) && fits ? done(found) : fail(400);
+}
+export function audienceHas(f: Facts, client: string): boolean {
+    if (client === "" || blank(client)) return false;
+    const many = isList(f, "/claims/aud");
+    const named = many ? listHas(f, "/claims/aud", client) : text(f, "/claims/aud") === client;
+    const single = !many || count(f, "/claims/aud") === 1;
+    return named && (text(f, "/claims/azp") === client || (!defined(f, "/claims/azp") && single));
+}
+// SSO_CLIENT_ID can name one more client next to the browser's client.
+export function clientAccepted(f: Facts): boolean {
+    if (audienceHas(f, text(f, "/env/SSO_CLIENT_ID")) || audienceHas(f, clientFor(f))) return true;
+    if (!isTrue(f, "/native")) return false;
+    let names: string[] = nativeClientIds().split(" ");
+    return names.some(name => audienceHas(f, name));
+}
+export function issuerReady(f: Facts): string {
+    const named = !blank(text(f, "/env/SSO_CLIENT_ID")) || !blank(clientFor(f)) || isTrue(f, "/native");
+    return allow(named && text(f, "/url/protocol") === "https:" && isTrue(f, "/url/plain"), 400);
+}
+export function tokenClaims(f: Facts): string {
+    const c = "/claims";
+    if (text(f, "/header/alg") === "RS256" && whole(f, "/bits", 0) < 2048) return fail(400);
+    if (!isText(f, c + "/iss") || text(f, c + "/iss") !== issuerFor(f)) return fail(400);
+    if (isList(f, c + "/aud")) {
+        for (let i = 0; i < count(f, c + "/aud"); i++) {
+            if (text(f, item(c + "/aud", i)) === "") return fail(400);
+        }
+    } else if (text(f, c + "/aud") === "") {
+        return fail(400);
+    }
+    if (!clientAccepted(f)) return fail(400);
+    const now = whole(f, "/now", 0);
+    const exp = whole(f, c + "/exp", -1);
+    const iat = whole(f, c + "/iat", -1);
+    const nbf = whole(f, c + "/nbf", -1);
+    if (exp < 0 || iat < 0 || exp <= now - 30 || iat > now + 30 || iat >= exp) return fail(400);
+    return allow(!defined(f, c + "/nbf") || (nbf >= 0 && nbf <= now + 30 && nbf < exp), 400);
+}
+
+// The Command Center session in claims that Core signed or returned from introspection.
+// Permissions from Core replace those of the role, and a session without any is refused.
+export function sessionJson(f: Facts): string {
+    const c = "/claims";
+    const personal = defined(f, c + "/permissions");
+    const grants = personal ? resolveCore(f, c + "/permissions") : "";
+    if (personal && grants === "") return "";
+    if (principalJson(f, "/claims", "/none", grants) === "") return "";
+    if (!manifestOk(f, c + "/manifest") || fact(f, c + "/manifest/tenant_id") !== fact(f, c + "/tenant_id")) return "";
+    if (defined(f, c + "/surface") && defined(f, c + "/cc_surface") && raw(f, c + "/surface") !== raw(f, c + "/cc_surface")) return "";
+    return object([
+        pair("identity", object([copyPair(f, "tenant_id", c + "/tenant_id"), copyPair(f, "user_id", c + "/user_id"),
+            copyPair(f, "role", c + "/role"), copyPair(f, "store_ids", c + "/store_ids"), copyPair(f, "team_ids", c + "/team_ids"),
+            copyPair(f, "product_scopes", c + "/product_scopes"), personal ? pair("permissions", wordList(grants)) : ""])),
+        copyPair(f, "manifest", c + "/manifest"), pair("adminOperator", flag(adminOperator(f, c + "/permissions"))),
+        copyPair(f, "surface", defined(f, c + "/surface") ? c + "/surface" : c + "/cc_surface"),
+        pair("adapter", flag(isTrue(f, c + "/adapter")))]);
+}
+export function projectSession(f: Facts): string {
+    const session = sessionJson(f);
+    return session === "" ? fail(403) : done(session);
+}
+// Whether an introspected session may still be used. A logout can arrive while Core answers.
+export function sessionLives(f: Facts): string {
+    return done(flag(isTrue(f, "/active") && isTrue(f, "/same") && !isTrue(f, "/ended") && sessionJson(f) !== ""));
+}
+export function accountJson(f: Facts): string {
+    const c = "/claims";
+    const name = present(f, c + "/username") ? raw(f, c + "/username") : raw(f, c + "/preferred_username");
+    const email = raw(f, c + "/email");
+    const names = raw(f, c + "/permissions");
+    return object([copyPair(f, "id", c + "/user_id"), pair("username", name === "" ? "null" : name),
+        pair("email", email === "" ? "null" : email), copyPair(f, "role", c + "/role"),
+        pair("permissions", names === "" || names === "null" ? "[]" : names)]);
+}
+export function sessionReply(f: Facts): string {
+    const known = isObject(f, "/claims");
+    return reply(200, object([pair("authenticated", flag(known)), pair("sso_enabled", flag(isTrue(f, "/enabled"))),
+        textPair("sso_login_url", loginPath()), pair("user", known ? accountJson(f) : "null")]));
+}
+
+// The status of each sign-in outcome. The names are part of the API.
+export function outcomeStatus(code: string): u32 {
+    if (code === "invalid_credentials") return 401;
+    if (code === "access_denied" || code === "mfa_required") return 403;
+    return code === "identity_unavailable" || code === "sso_not_configured" ? 503 : 400;
+}
+export function refuseSignIn(code: string, status: u32): string { return reply(status, object([textPair("error", code)])); }
+export function signInOutcome(f: Facts): string {
+    const code = text(f, "/code");
+    if (code === "too_large") return reply(413, "{}");
+    if (code === "signed_out") return reply(401, "{}");
+    return refuseSignIn(code, outcomeStatus(code));
+}
+// What Core refused. Unknown answers mean that identity is unavailable.
+export function coreRefusal(f: Facts): string {
+    const error = text(f, "/error");
+    if (error === "invalid_grant") {
+        return isTrue(f, "/password") ? refuseSignIn("invalid_credentials", 401) : refuseSignIn("sign_in_failed", 400);
+    }
+    const code = among("access_denied mfa_required invalid_request", error) ? error : "identity_unavailable";
+    return refuseSignIn(code, outcomeStatus(code));
+}
+export function acceptsHtml(accept: string): boolean {
+    const plain = " " + accept.toLowerCase() + " ";
+    let rest = plain;
+    const word = "abcdefghijklmnopqrstuvwxyz0123456789_";
+    while (rest.includes("text/html")) {
+        const at = i64(rest.indexOf("text/html") ?? 0);
+        if (!word.includes(rest.slice(at - 1, at)) && !word.includes(rest.slice(at + 9, at + 10))) return true;
+        rest = rest.slice(at + 1, rest.chars());
+    }
+    return false;
+}
+// A browser that navigated here gets a page with the reason. Other callers keep the JSON.
+export function browserFailure(f: Facts): string {
+    const status = whole(f, "/status", 0);
+    if ((status >= 200 && status < 300) || status === 302 || text(f, "/method") !== "GET" || !acceptsHtml(text(f, "/accept"))) return done("null");
+    const error = text(f, "/error");
+    const known = among("invalid_request invalid_credentials invalid_state sign_in_failed access_denied mfa_required " +
+        "identity_unavailable sso_not_configured turnstile_failed", error);
+    return done(object([textPair("location", "/?signin_error=" + (known ? error : "sign_in_failed"))]));
+}
+
+// Cookie attributes. The host adds the value and the Worker adds Secure outside local HTTP.
+export function cookieRule(f: Facts): string {
+    const session = text(f, "/name") === "session";
+    let age: i64 = 0;
+    if (!isTrue(f, "/clear")) {
+        if (session) {
+            if (!isNumber(f, "/exp")) return fail(400);
+            age = whole(f, "/exp", 0) - whole(f, "/now", 0);
+            if (age < 0) age = 0;
+        } else {
+            age = 600;
+        }
+    }
+    return done(object([textPair("name", session ? "cc_session" : "blasto_sso_state"),
+        textPair("attributes", "; Path=" + (session ? "/" : "/api/auth/sso") + "; HttpOnly; SameSite=Lax; Max-Age=" + age.toString())]));
+}
+export function authorizeUrl(f: Facts): string {
+    let query = "response_type=code";
+    for (const name of ["client_id", "redirect_uri", "scope", "state", "nonce", "code_challenge"]) {
+        const value = name === "client_id" ? clientFor(f) : name === "redirect_uri" ? text(f, "/origin") + callbackPath() :
+            name === "scope" ? "openid profile email" : text(f, "/" + name);
+        query += "&" + name + "=" + encodeForm(value);
+    }
+    return done(object([textPair("location", issuerFor(f).stripSuffix("/") + "/authorize?" + query + "&code_challenge_method=S256")]));
+}
+export function callbackPlan(f: Facts): string {
+    if (!isTrue(f, "/state")) return refuseSignIn("invalid_state", 400);
+    if (text(f, "/error") === "access_denied") return refuseSignIn("access_denied", 403);
+    return isTrue(f, "/code") ? done("null") : refuseSignIn("sign_in_failed", 400);
+}
+export function landed(f: Facts): string {
+    return isTrue(f, "/nonce") && isTrue(f, "/sid") ? done("null") : refuseSignIn("sign_in_failed", 400);
+}
+export function admitted(f: Facts): string {
+    return isTrue(f, "/known") && isTrue(f, "/same") ? done("null") : refuseSignIn("access_denied", 403);
+}
+
+// Password sign-in for clients released before single sign-on. Each field arrives as
+// its kind only: text, blank, missing or other.
+export function loginPlan(f: Facts): string {
+    if (whole(f, "/length", 0) > 65536) return reply(413, "{}");
+    if (!isTrue(f, "/parsed")) return refuseSignIn("invalid_request", 400);
+    const site = tidy(text(f, "/env/TURNSTILE_SITE_KEY")) !== "";
+    const secret = isTrue(f, "/env/turnstile_secret");
+    if (site || secret || text(f, "/env/TURNSTILE_REQUIRED") === "true") {
+        if (!site || !secret) return refuseSignIn("turnstile_failed", 503);
+        const size = whole(f, "/token", 0);
+        return size > 0 && size <= 2048 ? done('{"do":"challenge"}') : refuseSignIn("turnstile_failed", 403);
+    }
+    return done('{"do":"password"}');
+}
+export function challengeResult(f: Facts): string {
+    if (!isTrue(f, "/ok")) return refuseSignIn("turnstile_failed", 503);
+    return isTrue(f, "/result/success") && isText(f, "/hostname") && fact(f, "/result/hostname") === fact(f, "/hostname") &&
+        text(f, "/result/action") === "login" ? done("null") : refuseSignIn("turnstile_failed", 403);
+}
+export function loginFields(f: Facts): string {
+    for (const name of ["username", "password", "surface", "mfa_code"]) {
+        const kind = text(f, "/fields/" + name);
+        if (kind === "other" || ((name === "username" || name === "password") && kind !== "text")) return refuseSignIn("invalid_request", 400);
+    }
+    return done("null");
+}
+// The cookie is always a web session. Other surfaces must use the token, which carries the signed surface.
+export function loginReply(f: Facts): string {
+    return done(object([pair("cookie", flag(!truthy(f, "/surface") || text(f, "/surface") === "web")),
+        pair("body", object([pair("ok", "true"), pair("user", accountJson(f))]))]));
+}
+export function logoutReply(f: Facts): string {
+    return reply(200, object([pair("ok", "true"), textPair("logout_url", issuerFor(f).stripSuffix("/") +
+        "/logout?post_logout_redirect_uri=" + encodeSegment(text(f, "/origin") + "/"))]));
+}
+// Only a logout token that Core signed for one session may end it.
+export function backchannel(f: Facts): string {
+    const event = "/claims/events/http:~1~1schemas.openid.net~1event~1backchannel-logout";
+    return (isObject(f, event) || isList(f, event)) && isTrue(f, "/sid") && !defined(f, "/claims/nonce") ?
+        reply(200, '{"ok":true}') : refuseSignIn("invalid_request", 400);
+}

@@ -1,0 +1,89 @@
+import { Facts, among, brief, copyPair, count, defined, done, fail, isBoolean, isCount, isList, isNumber, isObject, item, object, pair, raw, text, textPair, truthy, whole, wordList } from "./facts.blasto";
+import { idsOrMissing, isId } from "./access.blasto";
+import { entitledTo } from "./entitlements.blasto";
+
+export function botCategories(): string {
+    return "support developer business qa design chief_of_staff outbound_prospecting executive_assistant custom";
+}
+export function botActionNames(): string { return "direct redirect pause resume approve reject resolve"; }
+// The permission each bot action needs. An empty string means there is no such action.
+export function botGrant(action: string): string {
+    if (action === "direct" || action === "redirect" || action === "resolve") return "bots:direct";
+    if (action === "pause" || action === "resume") return "bots:pause";
+    return action === "approve" || action === "reject" ? "bots:approve" : "";
+}
+export function botCatalog(): string {
+    let names: string[] = botActionNames().split(" ");
+    return object([pair("categories", wordList(botCategories())),
+        pair("actions", object(names.map(name => textPair(name, botGrant(name)))))]);
+}
+
+// The host reads each date, because only it has a JavaScript date parser.
+export function outcomesOk(f: Facts): boolean {
+    if (!defined(f, "/input/recent_outcomes")) return true;
+    if (!isList(f, "/input/recent_outcomes")) return false;
+    for (let i = 0; i < count(f, "/input/recent_outcomes"); i++) {
+        const row = item("/input/recent_outcomes", i);
+        if (!brief(f, row + "/summary") || !isNumber(f, item("/times", i))) return false;
+        if (truthy(f, row + "/artifact_url") && !text(f, row + "/artifact_url").startsWith("https://")) return false;
+    }
+    return true;
+}
+export function ingestBot(f: Facts): string {
+    const b = "/input";
+    if (!isObject(f, b) || !isId(f, b + "/tenant_id") || !isId(f, b + "/bot_id") || !brief(f, b + "/display_name") ||
+        !among(botCategories(), text(f, b + "/role_category")) || !idsOrMissing(f, b + "/product_scope") ||
+        !idsOrMissing(f, b + "/store_ids") || !idsOrMissing(f, b + "/team_ids") ||
+        (defined(f, b + "/critical") && !isBoolean(f, b + "/critical")) ||
+        !among("active idle blocked needs_approval error paused", text(f, b + "/status")) ||
+        !brief(f, b + "/current_objective") || !isNumber(f, "/heartbeat") || !outcomesOk(f)) return fail(400);
+    if (defined(f, b + "/pending_approvals") && !isCount(f, b + "/pending_approvals")) return fail(400);
+    if (truthy(f, b + "/blocker_summary") && !brief(f, b + "/blocker_summary")) return fail(400);
+    if (!entitledTo(f, "/m", b)) return fail(403);
+    let pairs = "";
+    for (const name of ["tenant_id", "bot_id", "display_name", "role_category", "product_scope", "store_ids", "team_ids",
+        "status", "current_objective", "pending_approvals", "blocker_summary", "last_heartbeat_at", "recent_outcomes", "critical"]) {
+        const other = name === "pending_approvals" ? "0" : name === "blocker_summary" ? "null" : name === "critical" ? "false" : "[]";
+        const sent = raw(f, b + "/" + name);
+        pairs += pair(name, sent === "" ? other : sent) + ",";
+    }
+    return done("{" + pairs + copyPair(f, "revision", "/id") + "}");
+}
+
+export function botNoteOk(f: Facts, note: string): boolean { return !truthy(f, note) || brief(f, note); }
+
+// The change one action makes to a bot, or an empty string if it is not allowed now.
+export function botChange(f: Facts, r: string, action: string, note: string): string {
+    if (botGrant(action) === "" || !botNoteOk(f, note)) return "";
+    const status = text(f, r + "/status");
+    if (action === "direct" || action === "redirect") {
+        return brief(f, note) ? '{"set":' + object([copyPair(f, "current_objective", note)]) + "}" : "";
+    }
+    if (action === "pause") {
+        return status === "paused" ? "" : '{"set":' + object([textPair("previous", status), textPair("status", "paused")]) + "}";
+    }
+    if (action === "resume") {
+        if (status !== "paused") return "";
+        const back = truthy(f, r + "/previous") ? text(f, r + "/previous") : "active";
+        return '{"set":' + object([textPair("status", back)]) + ',"unset":["previous"]}';
+    }
+    if (action === "resolve") {
+        return status === "blocked" || status === "error" ? '{"set":{"blocker_summary":null,"status":"active"}}' : "";
+    }
+    const waiting = whole(f, r + "/pending_approvals", 0);
+    if (waiting <= 0 && status !== "needs_approval") return "";
+    const left = waiting > 0 ? waiting - 1 : 0;
+    return '{"set":' + object([pair("pending_approvals", left.toString()),
+        left === 0 && status === "needs_approval" ? textPair("status", "active") : "",
+        pair("decision", object([textPair("action", action), copyPair(f, "note", note)]))]) + "}";
+}
+
+// The attention item for a bot, or an empty string if it needs nobody.
+export function botIssue(f: Facts, r: string): string {
+    const status = text(f, r + "/status");
+    const urgent = status === "error" || status === "blocked";
+    if (!urgent && status !== "needs_approval" && !truthy(f, r + "/pending_approvals")) return "";
+    return object([textPair("id", "bot-" + text(f, r + "/bot_id")), copyPair(f, "bot_id", r + "/bot_id"),
+        copyPair(f, "title", r + "/display_name"), textPair("reason", urgent ? status : "needs_approval"),
+        textPair("severity", urgent ? "critical" : "error"), pair("rank", urgent ? "1" : "2")]);
+}

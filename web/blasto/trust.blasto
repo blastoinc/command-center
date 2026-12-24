@@ -1,0 +1,282 @@
+import { Facts, among, copyPair, count, defined, done, fact, failWith, flag, isCount, isNumber, isText, isTrue, item, field, number, object, onlyKeys, pair, present, quote, raw, text, textPair, truthy, blank, whole, within, wordList } from "./facts.blasto";
+import { holds } from "./access.blasto";
+import { joined } from "./rules.blasto";
+
+export function trustBase(): string { return "/api/trust"; }
+export function trustFlags(): string {
+    return "risk_tiers approvals hard_caps audit undo scoped_leases secret_redaction kill_switch dry_run circuit_breakers";
+}
+export function leaseFields(): string { return "bot_id task_id store_id org_id scopes"; }
+export function auditFields(): string { return "actor bot tenant action risk_tier surface from to q limit"; }
+// Each forwarded route: its feature flag, then the fields a caller may send.
+export function trustRoute(route: string): string {
+    if (route === "GET /approvals") return "approvals status bot user risk_tier";
+    if (route === "POST /approvals/:id/approve") return "approvals reason spoken_confirmation";
+    if (route === "POST /approvals/:id/deny") return "approvals reason";
+    if (route === "GET /caps") return "hard_caps";
+    if (route === "PUT /caps") return "hard_caps scope bot_id daily monthly";
+    if (route === "GET /usage") return "hard_caps bot_id";
+    if (route === "GET /audit") return "audit " + auditFields();
+    if (route === "GET /audit/export") return "audit " + auditFields() + " format";
+    if (route === "POST /audit/:id/undo") return "undo reason";
+    if (route === "POST /leases") return "scoped_leases " + leaseFields() + " ttl_seconds";
+    if (route === "POST /leases/verify") return "scoped_leases " + leaseFields() + " lease_token";
+    if (route === "POST /leases/:id/revoke") return "scoped_leases reason";
+    if (route === "GET /kill-switch") return "kill_switch";
+    if (route === "POST /kill-switch/pause" || route === "POST /kill-switch/resume") return "kill_switch scope scope_id reason";
+    if (route === "POST /dry-run") return "dry_run action payload";
+    if (route === "GET /breakers") return "circuit_breakers";
+    return route === "POST /breakers/:id/reset" ? "circuit_breakers reason" : "";
+}
+export function trustCatalog(): string {
+    let routes = "";
+    for (const route of ["GET /approvals", "POST /approvals/:id/approve", "POST /approvals/:id/deny", "GET /caps", "PUT /caps",
+        "GET /usage", "GET /audit", "GET /audit/export", "POST /audit/:id/undo", "POST /leases", "POST /leases/verify",
+        "POST /leases/:id/revoke", "GET /kill-switch", "POST /kill-switch/pause", "POST /kill-switch/resume", "POST /dry-run",
+        "GET /breakers", "POST /breakers/:id/reset"]) {
+        const spec = trustRoute(route);
+        if (const at = spec.indexOf(" ")) {
+            routes = joined(routes, pair(route, "[" + quote(spec.slice(0, i64(at))) + "," + quote(spec.slice(i64(at) + 1, spec.chars())) + "]"));
+        } else {
+            routes = joined(routes, pair(route, "[" + quote(spec) + "]"));
+        }
+    }
+    return object([textPair("base", trustBase()), pair("flags", wordList(trustFlags())), pair("routes", "{" + routes + "}")]);
+}
+
+export function trustFail(status: u32, code: string): string {
+    return failWith(status, "trust", object([pair("ok", "false"), textPair("api_version", "v1"), textPair("code", code), textPair("error", code)]));
+}
+export function trustRefusal(status: i64): string {
+    return trustFail(u32(status), status === 503 ? "unavailable" : status === 403 ? "forbidden" : status === 404 ? "not_found" : "invalid_request");
+}
+
+// Core fleet results do not carry the complete set of Command Center scope dimensions.
+export function fleetAccess(f: Facts): boolean {
+    return holds(f, "/p", "rbac:manage") && isTrue(f, "/p/account") && count(f, "/p/store_ids") === 0 &&
+        count(f, "/p/team_ids") === 0 && !present(f, "/p/product_scopes");
+}
+// The features a person may use. Only an explicit true from Core v1 enables one.
+export function discovered(f: Facts): string {
+    if (isTrue(f, "/none") || whole(f, "/status", 0) === 404) return done("null");
+    if (!isTrue(f, "/ok") || !defined(f, "/data")) return trustFail(503, "unavailable");
+    const block = "/data/capabilities/trust_guardrails";
+    if (text(f, block + "/api_version") !== "v1" || text(f, block + "/base") !== trustBase()) return done("null");
+    const scoped = isTrue(f, "/scoped") && !fleetAccess(f);
+    if (scoped && (!isTrue(f, block + "/dry_run") || !holds(f, "/p", "standards:remediate"))) return done("null");
+    let enabled = "";
+    let names: string[] = trustFlags().split(" ");
+    for (const name of names) {
+        if (isTrue(f, block + "/" + name) && (!scoped || name === "dry_run" || name === "secret_redaction")) {
+            enabled = joined(enabled, pair(name, "true"));
+        }
+    }
+    return done(enabled === "" ? "null" : '{"api_version":"v1","base":' + quote(trustBase()) + "," + enabled + "}");
+}
+
+export function hexDigit(letter: string): boolean { return letter !== "" && "0123456789abcdefABCDEF".includes(letter); }
+// Decode one path segment. An empty answer means it is not valid.
+export function decodeSegment(value: string): string {
+    let hex = "";
+    let rest = value;
+    while (rest !== "") {
+        const letter = rest.slice(0, 1);
+        if (letter === "%") {
+            if (!hexDigit(rest.slice(1, 2)) || !hexDigit(rest.slice(2, 3))) return "";
+            hex += rest.slice(1, 3);
+            rest = rest.slice(3, rest.chars());
+        } else {
+            hex += Bytes.toHex(Bytes.fromString(letter));
+            rest = rest.slice(1, rest.chars());
+        }
+    }
+    if (const data = Bytes.fromHex(hex.toLowerCase())) {
+        return Bytes.toString(data) ?? "";
+    } else {
+        return "";
+    }
+}
+export function encodeText(value: string, plain: string, form: boolean): string {
+    let out = "";
+    const letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789" + plain;
+    for (let i = 0; i < value.length; i++) {
+        const letter = value.charAt(i);
+        if (letters.includes(letter)) {
+            out += letter;
+        } else if (form && letter === " ") {
+            out += "+";
+        } else {
+            const hex = Bytes.toHex(Bytes.fromString(letter)).toUpperCase();
+            for (let at = 0; at < hex.length; at += 2) {
+                out += "%" + hex.slice(i64(at), i64(at) + 2);
+            }
+        }
+    }
+    return out;
+}
+export function encodeSegment(value: string): string { return encodeText(value, "-_.!~*'()", false); }
+export function encodeForm(value: string): string { return encodeText(value, "*-._", true); }
+
+export function verbFits(group: string, verb: string): boolean {
+    return among("approvals audit leases breakers", group) && among("approve deny undo revoke reset", verb);
+}
+// Match the exact method and path and check the fields before anything reaches Core.
+export function openTrust(f: Facts): string {
+    const path = text(f, "/path");
+    let pattern = path;
+    let target = path;
+    if (path.length > 8192) return trustRefusal(404);
+    if (const parts: string[] = path.split("/")) {
+        if (parts.length === 4 && parts[0] === "" && parts[2] !== "" && verbFits(parts[1], parts[3])) {
+            pattern = "/" + parts[1] + "/:id/" + parts[3];
+            if (trustRoute(text(f, "/method") + " " + pattern) === "") return trustRefusal(404);
+            const id = decodeSegment(parts[2]);
+            if (id === "" || id === "." || id === "..") return trustRefusal(400);
+            target = "/" + parts[1] + "/" + encodeSegment(id) + "/" + parts[3];
+        }
+    } else {
+        return trustRefusal(404);
+    }
+    const spec = trustRoute(text(f, "/method") + " " + pattern);
+    if (spec === "") return trustRefusal(404);
+    if (target !== "/dry-run" && !fleetAccess(f)) return trustRefusal(403);
+    let feature = spec;
+    let fields = "";
+    if (const at = spec.indexOf(" ")) {
+        feature = spec.slice(0, i64(at));
+        fields = spec.slice(i64(at) + 1, spec.chars());
+    } else {
+        fields = "";
+    }
+    if (!onlyKeys(f, "/input", fields)) return trustRefusal(400);
+    return done(object([textPair("feature", feature), textPair("pattern", pattern), textPair("path", target)]));
+}
+
+export function filled(f: Facts, path: string): boolean { return isText(f, path) && !blank(text(f, path)); }
+// Six decimal places at most. The host writes very small and very large numbers with an exponent.
+export function micros(f: Facts, path: string): boolean {
+    const value = fact(f, path);
+    if (value.includes("e-")) return false;
+    if (value.includes("e") || !value.includes(".")) return true;
+    if (const at = value.indexOf(".")) {
+        return value.chars() - i64(at) - 1 <= 6;
+    } else {
+        return true;
+    }
+}
+export function capsOk(f: Facts, path: string): boolean {
+    if (!defined(f, path)) return true;
+    if (!fact(f, path).startsWith("o") || !onlyKeys(f, path, "tokens tool_calls outbound_actions spend_usd")) return false;
+    for (const metric of ["tokens", "tool_calls", "outbound_actions"]) {
+        if (defined(f, path + "/" + metric) && !isCount(f, path + "/" + metric)) return false;
+    }
+    const spend = path + "/spend_usd";
+    return !defined(f, spend) || (isNumber(f, spend) && number(f, spend) >= 0.0 && micros(f, spend));
+}
+export function leaseScopeOk(value: string): boolean {
+    const letters = "abcdefghijklmnopqrstuvwxyz_:";
+    for (let i = 0; i < value.length; i++) {
+        if (!letters.includes(value.charAt(i))) return false;
+    }
+    return value.includes(":") && !value.startsWith(":") && !value.endsWith(":") && value.replace(":", "").includes(":") === false;
+}
+// 0 means the input is valid. Otherwise it is the status to refuse with.
+export function trustInput(f: Facts, pattern: string): u32 {
+    if (defined(f, "/input/reason") && (!isText(f, "/input/reason") || !within(text(f, "/input/reason"), 1000))) return 400;
+    if ((pattern === "/kill-switch/resume" || pattern === "/breakers/:id/reset") && !filled(f, "/input/reason")) return 400;
+    const scope = text(f, "/input/scope");
+    if (pattern.startsWith("/kill-switch/")) {
+        if (!among("user bot tenant org store global", scope)) return 400;
+        if (scope === "global" && text(f, "/p/role") !== "owner") return 403;
+        if (among("bot org store", scope) ? !filled(f, "/input/scope_id") : defined(f, "/input/scope_id")) return 400;
+    }
+    if (pattern === "/caps") {
+        if (!among("user bot tenant", scope)) return 400;
+        if (scope === "bot" ? !filled(f, "/input/bot_id") : defined(f, "/input/bot_id")) return 400;
+        if (!capsOk(f, "/input/daily") || !capsOk(f, "/input/monthly")) return 400;
+    }
+    if (pattern === "/leases" || pattern === "/leases/verify") {
+        if (pattern === "/leases") {
+            if (text(f, "/p/role") !== "owner") return 403;
+        } else if (!filled(f, "/input/lease_token")) {
+            return 400;
+        }
+        if (!filled(f, "/input/bot_id") || !filled(f, "/input/task_id") || count(f, "/input/scopes") === 0) return 400;
+        for (let i = 0; i < count(f, "/input/scopes"); i++) {
+            if (!leaseScopeOk(text(f, item("/input/scopes", i)))) return 400;
+        }
+        const seconds = whole(f, "/input/ttl_seconds", 0);
+        if (defined(f, "/input/ttl_seconds") && (seconds < 1 || seconds > 900)) return 400;
+    }
+    return 0;
+}
+export function queryText(f: Facts): string {
+    let keys: string[] = JSON.parse(fact(f, "/input").stripPrefix("o"));
+    let out = "";
+    for (const key of keys) {
+        const at = field("/input", key);
+        out += (out === "" ? "?" : "&") + encodeForm(key) + "=" + encodeForm(isText(f, at) ? text(f, at) : raw(f, at));
+    }
+    return out;
+}
+export function sendTrust(f: Facts): string {
+    const feature = text(f, "/feature");
+    const pattern = text(f, "/pattern");
+    if (!isTrue(f, "/block/" + feature) || (feature === "undo" && !isTrue(f, "/block/audit"))) return trustFail(404, "not_found");
+    if (text(f, "/method") === "GET") {
+        return done(object([textPair("path", text(f, "/path") + queryText(f)), pair("csv", flag(text(f, "/input/format") === "csv"))]));
+    }
+    if (text(f, "/surface") === "carplay" && !among("/dry-run /kill-switch/pause /approvals/:id/deny", pattern) &&
+        !(pattern === "/approvals/:id/approve" && isTrue(f, "/input/spoken_confirmation"))) return trustFail(403, "carplay_forbidden");
+    const refused = trustInput(f, pattern);
+    if (refused !== 0) return trustRefusal(i64(refused));
+    const preview = pattern === "/dry-run";
+    if (preview && (text(f, "/input/action") !== "standards.remediate" || !truthy(f, "/input/payload"))) return trustRefusal(400);
+    return done(object([copyPair(f, "path", "/path"), pair("csv", "false"), pair("preview", flag(preview))]));
+}
+export function previewCurrent(f: Facts): string {
+    return defined(f, "/wanted") && fact(f, "/wanted") !== fact(f, "/revision") ? trustFail(409, "approval_invalid") : done("true");
+}
+
+export function isCsv(f: Facts): string {
+    let kind = text(f, "/type");
+    if (const at = kind.indexOf(";")) {
+        kind = kind.slice(0, i64(at));
+    } else {
+        kind = kind.slice(0, kind.chars());
+    }
+    return done(flag(whole(f, "/status", 0) === 200 && kind === "text/csv"));
+}
+// Accept only a v1 success, or pass on a v1 refusal with its known details.
+export function trustReply(f: Facts): string {
+    if (text(f, "/data/api_version") === "v1") {
+        if (!isTrue(f, "/csv") && whole(f, "/status", 0) === 200 && isTrue(f, "/data/ok")) return done("true");
+        if (!isTrue(f, "/ok") && fact(f, "/data/ok") === "b0" && isText(f, "/data/code")) {
+            return failWith(u32(whole(f, "/status", 503)), "trust", object([pair("ok", "false"), textPair("api_version", "v1"),
+                copyPair(f, "code", "/data/code"), copyPair(f, "error", "/data/code"), copyPair(f, "approval", "/data/approval"),
+                copyPair(f, "headroom", "/data/headroom"), copyPair(f, "alerts", "/data/alerts"), copyPair(f, "frozen", "/data/frozen"),
+                copyPair(f, "metric", "/data/metric"), copyPair(f, "mfa", "/data/mfa")]));
+        }
+    }
+    return trustFail(503, "unavailable");
+}
+
+// Without approvals in Core a remediation keeps the local confirmation only.
+export function gatePlan(f: Facts): string {
+    const approved = truthy(f, "/approval_id");
+    if (!isTrue(f, "/block/approvals")) return approved ? trustFail(409, "approval_invalid") : done('"skip"');
+    return done(approved ? '"commit"' : '"evaluate"');
+}
+export function trustCode(f: Facts): string { return truthy(f, "/code") ? text(f, "/code") : "forbidden"; }
+export function gateDecision(f: Facts): string {
+    if (text(f, "/decision") === "approval_required" && isText(f, "/approval/id") && text(f, "/approval/id") !== "") return done('"approval"');
+    return text(f, "/decision") === "allow" ? done('"commit"') : trustFail(409, trustCode(f));
+}
+export function gateCommitted(f: Facts): string {
+    return text(f, "/decision") === "allow" && text(f, "/audit_id") !== "" ? done("true") : trustFail(409, trustCode(f));
+}
+// Core wants a person to decide. The new confirmation is bound to that approval.
+export function approvalNeeded(f: Facts): string {
+    return failWith(409, "trust", object([pair("ok", "false"), textPair("api_version", "v1"), textPair("code", "approval_required"),
+        textPair("error", "approval_required"), copyPair(f, "approval", "/approval"), copyPair(f, "confirmation", "/confirmation")]));
+}

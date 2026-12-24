@@ -1,4 +1,7 @@
-import contract from '../../shared/license.js'
+// License checks. The program reads the terms and decides. This file verifies the Ed25519
+// signature, calls Blasto Admin and keeps the cache. The license key never reaches the program.
+import {decide,send,type Reply} from './blasto-runtime'
+import {site} from './local'
 import type {StorageContext} from './index'
 
 export type LicenseEnv={
@@ -16,12 +19,9 @@ function bytes(value:string){
   if(btoa(decoded).replace(/=+$/,'')!==base64) throw Error()
   return Uint8Array.from(decoded,c=>c.charCodeAt(0))
 }
-function timestamp(value:unknown){
-  if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}T/.test(value)) throw Error()
-  const time=Date.parse(value)
-  if(!Number.isFinite(time)) throw Error()
-  return time
-}
+const graceOf=(env:LicenseEnv)=>Number(env.LICENSE_OFFLINE_GRACE_HOURS??72)
+type LicenseState='active'|'grace'|'suspended_unpaid'
+export type LicenseGrant={products:string[],instance_urls?:Record<string,string>}
 export async function verify(env:LicenseEnv,tenant:string,signed:string){
   const parts=signed.split('.')
   if(parts.length!==2) throw Error()
@@ -29,20 +29,12 @@ export async function verify(env:LicenseEnv,tenant:string,signed:string){
   const key=await crypto.subtle.importKey('spki',bytes(env.LICENSE_ED25519_PUBLIC_KEY||''),'Ed25519',false,['verify'])
   if(!await crypto.subtle.verify('Ed25519',key,bytes(signature),utf8.encode(payload))) throw Error()
   const m=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes(payload)))
-  const products=m.entitlements?.products
-  if((tenant&&m.tenant_id!==tenant)||!Array.isArray(products)||
-    (!products.includes('command-center')&&!products.includes('*'))||
-    !Number.isFinite(m.offlineGraceHours)||m.offlineGraceHours<0) throw Error()
-  const issued=timestamp(m.issuedAt)
-  const due=timestamp(m.nextCheckInAt)
-  const expiry=m.expires_at===null?Infinity:timestamp(m.expires_at)
-  const hours=Math.min(m.offlineGraceHours,Number(env.LICENSE_OFFLINE_GRACE_HOURS??72))
-  const evaluate=(now:number)=>{
-    if(m.access!=='active'||!['active','grace'].includes(m.state)||issued>now||
-      now>=expiry||!(now<due+hours*3600000)) return 'suspended_unpaid'
-    return now<due?'active':'grace'
-  }
-  return Object.assign(evaluate,{renewUrl:m.renewUrl as unknown,products,instance_urls:m.instance_urls??m.entitlements.instance_urls})
+  const {issuedAt,nextCheckInAt,expires_at}=m
+  const facts={tenant,m,grace:graceOf(env),times:{issuedAt:Date.parse(issuedAt),nextCheckInAt:Date.parse(nextCheckInAt),
+    expires_at:typeof expires_at==='string'?Date.parse(expires_at):undefined}}
+  const terms=decide<LicenseGrant&{renewUrl?:unknown}>('license.terms',facts)
+  const evaluate=(now:number)=>decide<LicenseState>('license.state',{...facts,now})
+  return Object.assign(evaluate,{renewUrl:terms.renewUrl,products:terms.products,instance_urls:terms.instance_urls})
 }
 export type LicenseCache={get():string|undefined,set(value?:string):void|Promise<void>}
 export function localCache({sql}:StorageContext['storage']):LicenseCache{
@@ -57,56 +49,54 @@ export function localCache({sql}:StorageContext['storage']):LicenseCache{
     }
   }
 }
-export type LicenseGrant={products:string[],instance_urls?:Record<string,string>}
 export async function check(env:LicenseEnv,cache:LicenseCache,tenant:string,force=false,
   accepted?:(grant:LicenseGrant)=>void){
   // Hand the request its own verified grant on fresh, cached and offline success.
   function allow({products,instance_urls}:LicenseGrant):undefined {
     accepted?.({products,instance_urls})
   }
-  const admin=new URL(env.ADMIN_PUBLIC_URL||'https://admin.blasto.dev')
-  if(admin.protocol!=='https:'||admin.username||admin.password) throw Error()
-  let renewUrl=admin.origin+'/billing'
-  const deny=()=>Response.json(contract.suspended(renewUrl),{
-    status:402,headers:{'Cache-Control':'no-store'}})
+  const configured=env.ADMIN_PUBLIC_URL
+  const plan=decide<{checkin:string,renewUrl:string,tenant:string,offline:boolean}>('license.plan',{configured,
+    admin:configured?site(new URL(configured)):undefined,tenant,license_tenant:env.LICENSE_TENANT_ID,grace:graceOf(env)})
+  let renewUrl:unknown=plan.renewUrl
+  const deny=()=>send(decide<Reply>('license.suspended',{renewUrl}))
   const cached=cache.get()
   const license_key=env.BLASTO_LICENSE_KEY
-  // A single-tenant installation can hold a license for a tenant that its sessions do not name.
-  const licenseTenant=env.LICENSE_TENANT_ID?.trim()||tenant
   if(!license_key) return deny()
   const fingerprint=btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest('SHA-256',utf8.encode(license_key)))))
   let previous:Awaited<ReturnType<typeof verify>>|undefined
   try{
-    if(cached&&Number(env.LICENSE_OFFLINE_GRACE_HOURS??72)>0){
+    if(cached&&plan.offline){
       const entry=JSON.parse(cached)
-      if(entry.fingerprint===fingerprint) previous=await verify(env,licenseTenant,entry.signed)
-      if(!force&&previous?.(Date.now())==='active'&&Date.now()-entry.checkedAt<60000) return allow(previous)
+      if(entry.fingerprint===fingerprint) previous=await verify(env,plan.tenant,entry.signed)
+      const now=Date.now()
+      if(previous&&decide('license.fresh',{force,state:previous(now),now,checked:entry.checkedAt})) return allow(previous)
     }
   }catch{}
-  let response
+  let response:Response|undefined
   try{
-    response=await fetch(admin.origin+'/api/v1/licenses/checkin',{method:'POST',redirect:'error',
-      headers:{'Content-Type':'application/json'},body:JSON.stringify({license_key,tenant_id:licenseTenant||undefined}),
+    response=await fetch(plan.checkin,{method:'POST',redirect:'error',
+      headers:{'Content-Type':'application/json'},body:JSON.stringify({license_key,tenant_id:plan.tenant||undefined}),
       signal:AbortSignal.timeout(5000)})
   }catch{}
-  if(!response||response.status>=500)
-    return previous&&previous(Date.now())!=='suspended_unpaid'?allow(previous):deny()
+  const status=response?.status
+  const next=decide<string>('license.outage',{status,state:previous?.(Date.now())})
+  if(next!=='read') return next==='previous'?allow(previous!):deny()
   let grant:string|undefined
   let approved:typeof previous
   try{
-    if(response.status!==200&&response.status!==402) throw Error()
-    const {signed}=await response.json() as {signed:string}
-    const evaluate=await verify(env,licenseTenant,signed)
+    const {signed}=await response!.json() as {signed:string}
+    const evaluate=await verify(env,plan.tenant,signed)
     const checkedAt=Date.now()
-    const state=evaluate(checkedAt)
-    if(response.status===200&&state!=='suspended_unpaid'){
+    const link=evaluate.renewUrl
+    const renew=typeof link==='string'&&URL.canParse(link)?new URL(link):undefined
+    const answer=decide<{grant:boolean,renewUrl?:string}>('license.answer',{status,state:evaluate(checkedAt),
+      renew:renew&&{...site(renew),href:renew.href}})
+    if(answer.grant){
       grant=JSON.stringify({signed,fingerprint,checkedAt})
       approved=evaluate
     }
-    else if(typeof evaluate.renewUrl==='string'){
-      const url=new URL(evaluate.renewUrl)
-      if(url.protocol==='https:'&&!url.username&&!url.password) renewUrl=url.href
-    }
+    renewUrl=answer.renewUrl??renewUrl
   }catch{}
   await cache.set(grant)
   return approved?allow(approved):deny()

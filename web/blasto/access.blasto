@@ -1,0 +1,186 @@
+import { Facts, among, count, defined, done, fact, fail, isList, isObject, isText, isTrue, item, listHas, object, copyPair, pair, quote, raw, text, textPair, flag, truthy, wordList } from "./facts.blasto";
+
+// Permissions are named once here. Every table is a space-separated constant.
+export function viewerGrants(): string {
+    return "bots:read standards:read attention:read chief_of_staff:tier0 entitlements:read intake:read";
+}
+export function operatorExtras(): string {
+    return "attention:act bots:direct bots:pause chief_of_staff:tier1 intake:submit";
+}
+export function leadExtras(): string {
+    return "bots:approve chief_of_staff:tier2 audit:read standards:author standards:remediate standards:exception";
+}
+export function managerExtras(): string { return "standards:publish standards:rollback intake:manage"; }
+export function adminExtras(): string { return "rbac:manage intake:settings"; }
+export function managerGrants(): string {
+    return viewerGrants() + " " + operatorExtras() + " " + leadExtras() + " " + managerExtras();
+}
+export function allGrants(): string { return managerGrants() + " " + adminExtras(); }
+
+export function roleGrants(role: string): string {
+    if (role === "owner" || role === "admin") return allGrants();
+    if (role === "store_manager") return managerGrants();
+    if (role === "team_lead") return viewerGrants() + " " + operatorExtras() + " " + leadExtras();
+    if (role === "operator") return viewerGrants() + " " + operatorExtras();
+    return role === "viewer" ? viewerGrants() : "";
+}
+export function roleNames(): string { return "owner admin store_manager team_lead operator viewer"; }
+
+// What each Core permission for the command_center app adds. None implies another,
+// so Core can deny any of them. Other names stand for themselves.
+export function coreGrant(name: string): string {
+    if (name === "command_center:read") return viewerGrants();
+    if (name === "command_center:operate") return operatorExtras();
+    if (name === "command_center:manage") return leadExtras() + " " + managerExtras();
+    return name === "command_center:admin" ? adminExtras() : name;
+}
+
+export function accessCatalog(): string {
+    let roles: string[] = roleNames().split(" ");
+    return object([
+        pair("permissions", wordList(allGrants())),
+        pair("roles", object(roles.map(role => pair(role, wordList(roleGrants(role)))))),
+    ]);
+}
+
+// Names that every JavaScript object inherits can never be identifiers.
+export function reserved(value: string): boolean {
+    return among("constructor __defineGetter__ __defineSetter__ hasOwnProperty __lookupGetter__ __lookupSetter__ " +
+        "isPrototypeOf propertyIsEnumerable toString valueOf __proto__ toLocaleString prototype", value);
+}
+export function validIdentifier(value: string): boolean {
+    if (value === "" || value.length > 100 || reserved(value)) return false;
+    const alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-";
+    for (let i = 0; i < value.length; i++) {
+        if (!alphabet.includes(value.charAt(i))) return false;
+    }
+    return true;
+}
+export function isId(f: Facts, path: string): boolean { return isText(f, path) && validIdentifier(text(f, path)); }
+export function areIds(f: Facts, path: string): boolean {
+    if (!fact(f, path).startsWith("a")) return false;
+    for (let i = 0; i < count(f, path); i++) {
+        if (!isId(f, item(path, i))) return false;
+    }
+    return true;
+}
+export function idsOrMissing(f: Facts, path: string): boolean { return !defined(f, path) || areIds(f, path); }
+export function listOr(f: Facts, path: string): string { return defined(f, path) ? raw(f, path) : "[]"; }
+
+// Resolve the permissions Core sends, which already include a person's allow and
+// deny lists. Unknown names are ignored. An empty result means no access.
+export function resolveCore(f: Facts, path: string): string {
+    if (!isList(f, path)) return "";
+    let granted = "";
+    for (let i = 0; i < count(f, path); i++) {
+        const name = text(f, item(path, i));
+        // A name with a space is no permission. It must not read as several.
+        if (!name.includes(" ")) granted += " " + coreGrant(name);
+    }
+    let known: string[] = allGrants().split(" ");
+    return known.filter(name => among(granted, name)).join(" ");
+}
+export function fromCore(f: Facts): string {
+    const names = resolveCore(f, "/names");
+    return names === "" ? fail(403) : done(wordList(names));
+}
+
+export function isAccount(role: string): boolean { return role === "owner" || role === "admin"; }
+
+// Explicit permissions replace those of the role. An empty string means refused.
+export function principalJson(f: Facts, who: string, custom: string, core: string): string {
+    const role = text(f, who + "/role");
+    const stores = who + "/store_ids";
+    const teams = who + "/team_ids";
+    const scopes = who + "/product_scopes";
+    if (!isId(f, who + "/tenant_id") || !isId(f, who + "/user_id") || !isId(f, who + "/role") ||
+        !idsOrMissing(f, stores) || !idsOrMissing(f, teams) || !idsOrMissing(f, scopes)) return "";
+    const explicit = who + "/permissions";
+    const personal = core !== "" || defined(f, explicit);
+    let grants = core !== "" ? core : roleGrants(role);
+    if (core === "" && (personal || grants === "")) {
+        const source = personal ? explicit : custom + "/" + role;
+        if (!fact(f, source).startsWith("a")) return "";
+        grants = "";
+        for (let i = 0; i < count(f, source); i++) {
+            const name = text(f, item(source, i));
+            if (!among(allGrants(), name)) return "";
+            grants += (grants === "" ? "" : " ") + name;
+        }
+        if (personal && grants === "") return "";
+    }
+    const account = isAccount(role);
+    if (!account && ((count(f, stores) === 0 && count(f, teams) === 0) ||
+        (!personal && among(grants, "rbac:manage")))) return "";
+    if ((role === "store_manager" && count(f, stores) === 0) || (role === "team_lead" && count(f, teams) === 0)) return "";
+    return object([
+        copyPair(f, "tenant_id", who + "/tenant_id"), copyPair(f, "user_id", who + "/user_id"), textPair("role", role),
+        pair("store_ids", listOr(f, stores)), pair("team_ids", listOr(f, teams)), copyPair(f, "product_scopes", scopes),
+        pair("permissions", wordList(grants)), pair("account", flag(account)),
+    ]);
+}
+export function principal(f: Facts): string {
+    const json = principalJson(f, "/identity", "/custom", "");
+    return json === "" ? fail(403) : done(json);
+}
+
+export function everyIn(f: Facts, targets: string, allowed: string): boolean {
+    for (let i = 0; i < count(f, targets); i++) {
+        if (!listHas(f, allowed, text(f, item(targets, i)))) return false;
+    }
+    return true;
+}
+export function covers(f: Facts, person: string, allowed: string, targets: string): boolean {
+    return count(f, targets) === 0 || (isTrue(f, person + "/account") && count(f, allowed) === 0) || everyIn(f, targets, allowed);
+}
+
+// Every targeted dimension must be covered. A dimension the resource does not name is open.
+export function reaches(f: Facts, person: string, product: string, stores: string, teams: string): boolean {
+    const limits = person + "/product_scopes";
+    if (product !== "" && isList(f, limits) && !listHas(f, limits, product)) return false;
+    if ((truthy(f, stores) && !areIds(f, stores)) || (truthy(f, teams) && !areIds(f, teams))) return false;
+    if (!isTrue(f, person + "/account") && count(f, stores) === 0 && count(f, teams) === 0) return false;
+    return covers(f, person, person + "/store_ids", stores) && covers(f, person, person + "/team_ids", teams);
+}
+export function inScope(f: Facts, person: string, r: string): boolean {
+    if (!isObject(f, r) || fact(f, person + "/tenant_id") !== fact(f, r + "/tenant_id")) return false;
+    const limits = person + "/product_scopes";
+    const product = truthy(f, r + "/product") ? text(f, r + "/product") : "";
+    if (product === "" && isList(f, limits) &&
+        (count(f, r + "/product_scope") === 0 || !everyIn(f, r + "/product_scope", limits))) return false;
+    const kind = text(f, r + "/scope/type");
+    if ((kind === "store" || kind === "team") && !areIds(f, r + "/scope/ids")) return false;
+    return reaches(f, person, product, kind === "store" ? r + "/scope/ids" : r + "/store_ids",
+        kind === "team" ? r + "/scope/ids" : r + "/team_ids");
+}
+
+export function holds(f: Facts, person: string, permission: string): boolean {
+    return listHas(f, person + "/permissions", permission);
+}
+export function canTouch(f: Facts, person: string, permission: string, r: string): boolean {
+    return holds(f, person, permission) && inScope(f, person, r);
+}
+export function canDo(f: Facts): string {
+    const permission = text(f, "/permission");
+    return done(flag(isTrue(f, "/scoped") ? canTouch(f, "/p", permission, "/r") : holds(f, "/p", permission)));
+}
+
+// Core intake keeps nothing in the tenant, so a new intake grant alone keeps the context.
+export function contextKey(f: Facts, person: string, revision: string): string {
+    let local = "";
+    for (let i = 0; i < count(f, person + "/permissions"); i++) {
+        const name = text(f, item(person + "/permissions", i));
+        if (!name.startsWith("intake:")) local += (local === "" ? "" : " ") + name;
+    }
+    const scopes = raw(f, person + "/product_scopes");
+    return "[" + [raw(f, person + "/tenant_id"), raw(f, person + "/user_id"), raw(f, person + "/role"), wordList(local),
+        raw(f, person + "/store_ids"), raw(f, person + "/team_ids"), scopes === "" ? "null" : scopes, revision].join(",") + "]";
+}
+export function contextAnswer(f: Facts): string {
+    return done(quote(contextKey(f, "/p", raw(f, "/revision"))));
+}
+
+// A session ends as soon as the plan it was opened with changes.
+export function sessionCurrent(f: Facts): boolean {
+    return text(f, "/key") === contextKey(f, "/p", raw(f, "/m/revision"));
+}

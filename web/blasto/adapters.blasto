@@ -1,0 +1,82 @@
+import { Facts, allow, done, flag, isNumber, isTrue, object, pair, text, textPair, truthy, whole } from "./facts.blasto";
+import { storageError } from "./edge.blasto";
+
+// Rules for the storage, object and mail adapters and the native server. The host opens the
+// connections and signs requests. Here a user name, password or access key is only "set".
+export function hyperdriveBinding(f: Facts): string {
+    if (!isTrue(f, "/bound")) return storageError("STORAGE_BACKEND=hyperdrive requires the HYPERDRIVE binding");
+    return text(f, "/scheme").toLowerCase().startsWith("postgres") ? storageError("HYPERDRIVE must connect to a MySQL database") : done("{}");
+}
+export function databaseUrl(f: Facts): string {
+    const mode = truthy(f, "/sslmode") ? text(f, "/sslmode") : "verify-full";
+    const protocol = text(f, "/protocol");
+    if (text(f, "/kind") === "postgres") {
+        if (protocol !== "postgresql:" && protocol !== "postgres:") return storageError("Invalid DATABASE_URL");
+    } else {
+        if (protocol !== "mysql:" || (mode !== "verify-full" && mode !== "disable")) return storageError("Invalid DATABASE_URL");
+    }
+    return done(object([textPair("sslmode", mode), pair("verify", flag(mode !== "disable"))]));
+}
+
+// Tenant keys are lowercase hex, so one is always a safe file name and SQL literal.
+export function tenantKey(f: Facts): string {
+    const key = text(f, "/key");
+    if (key === "" || key.length % 2 !== 0) return storageError("Invalid tenant key");
+    for (let i = 0; i < key.length; i++) {
+        if (!"0123456789abcdef".includes(key.charAt(i))) return storageError("Invalid tenant key");
+    }
+    return done("{}");
+}
+
+export function objectBackend(f: Facts): string {
+    const backend = truthy(f, "/backend") ? text(f, "/backend") : "local";
+    if (backend !== "s3" && backend !== "local") return storageError("Invalid native object backend");
+    return done(object([textPair("use", backend)]));
+}
+export function bucketReady(f: Facts): string {
+    if (!isTrue(f, "/access") || !isTrue(f, "/secret") || !isTrue(f, "/bucket")) return storageError("Missing S3 configuration");
+    return done("{}");
+}
+export function objectKey(f: Facts): string {
+    let parts: string[] = text(f, "/key").split("/");
+    return parts.some(part => part === "." || part === "..") ? storageError("Invalid object key") : done("{}");
+}
+
+// A sign-in or the submission port requires STARTTLS unless the connection already uses TLS.
+export function mailServer(f: Facts): string {
+    if (!isTrue(f, "/host")) return storageError("Missing SMTP_HOST");
+    const secure = text(f, "/secure") === "true";
+    const submission = truthy(f, "/port") ? isNumber(f, "/port") && whole(f, "/port", 0) === 587 : !secure;
+    return done(object([pair("tls", flag(secure)), pair("port", secure ? "465" : "587"),
+        pair("starttls", flag(!secure && (isTrue(f, "/user") || submission)))]));
+}
+
+export function hostHeader(value: string): boolean {
+    if (value === "") return false;
+    for (let i = 0; i < value.length; i++) {
+        if (!"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-[]:".includes(value.charAt(i))) return false;
+    }
+    return true;
+}
+export function openNative(f: Facts): string { return allow(hostHeader(text(f, "/host")) && text(f, "/target").startsWith("/"), 500); }
+export function identityEndpoint(f: Facts): string {
+    return text(f, "/protocol") === "https:" ? done("{}") : storageError("HTTPS required for identity");
+}
+export function contentType(extension: string): string {
+    if (extension === ".html") return "text/html";
+    if (extension === ".js") return "text/javascript";
+    if (extension === ".css") return "text/css";
+    if (extension === ".svg") return "image/svg+xml";
+    if (extension === ".png") return "image/png";
+    return extension === ".woff2" ? "font/woff2" : "";
+}
+// Paths without an extension belong to the web app, so they open index.html.
+export function nativeRoute(f: Facts): string {
+    const path = text(f, "/path");
+    if (path === "/healthz") return done('{"do":"health"}');
+    if (path.startsWith("/api/")) return done('{"do":"api","limit":262144}');
+    const app = text(f, "/extension") === "";
+    const kind = app ? "text/html" : contentType(text(f, "/extension"));
+    if (kind === "") return done('{"do":"missing"}');
+    return done(object(['"do":"file"', textPair("path", app ? "/index.html" : path), textPair("type", kind)]));
+}
