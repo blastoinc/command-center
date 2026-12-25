@@ -173,10 +173,12 @@ const answers={
 const json=value=>{try{return JSON.parse(value);}catch{return undefined;}};
 /** The text commands: the two routers, the intake checks and the theme preference. */
 const routes=word('missing','forbidden','public-health','health','session','start','callback','login','logout','backchannel',
-  'intake','trust','confirm','tenant');
+  'intake','github','trust','confirm','tenant');
 const lines={
   'intake-request':x=>x==='forward'||refusal(json(x)),
   'intake-response':x=>x==='pass'||refusal(json(x)),
+  'github-request':x=>x==='forward'||refusal(json(x)),
+  'github-response':x=>x==='pass'||refusal(json(x)),
   route:word('tenant','theme-read','theme-write','missing'),
   preference:x=>['"system"','"light"','"dark"','null'].includes(x),
   result:x=>shape({theme_preference:either(none,text),synced:flag})(json(x))

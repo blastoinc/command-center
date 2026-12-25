@@ -251,7 +251,7 @@ it('rejects invalid files and displays Core safety reasons and S4 resources as t
     await click(es.intake_send)
     expect(find('[role=alert]:not([hidden]) .action-error-message').textContent).toBe(es.intake_imageError)
   }
-  expect(request).not.toHaveBeenCalled()
+  expect(request.mock.calls.every(([,path])=>path==='/github/repos')).toBe(true)
   Object.defineProperty(find('[type=file]'),'files',{value:[]})
   await click(es.intake_send)
   expect(request).toHaveBeenCalledWith('POST','/intake/bugs',expect.objectContaining({title:'Error'}))

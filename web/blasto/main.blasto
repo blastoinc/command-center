@@ -1,5 +1,6 @@
 import { authRoute, isBackchannel } from "./auth.blasto";
 import { intakeRequest, intakeResponse } from "./intake.blasto";
+import { createBody, created, githubRequest, githubResponse, readRepos } from "./github.blasto";
 import { Facts, allow, among, done, fail, flag, object, pair, quote, whole, wordList } from "./facts.blasto";
 import { accessCatalog, canDo, contextAnswer, coreGrant, fromCore, principal, roleGrants } from "./access.blasto";
 import { manifestOk, provision } from "./entitlements.blasto";
@@ -34,12 +35,34 @@ function route(mode: string, path: string): string {
         return "missing";
     }
     if (path.startsWith("/api/intake/")) return "intake";
+    if (path === "/api/github/repos") {
+        if (read || mode === "POST-json-same") return "github";
+        return "missing";
+    }
     if (path.startsWith("/api/trust/")) return "trust";
     if (path === "/api/confirm") return "confirm";
     return "tenant";
 }
 
 test(route("GET", "/api/intake/settings") === "intake");
+test(route("GET", "/api/github/repos") === "github");
+test(route("POST-json-same", "/api/github/repos") === "github");
+test(route("POST-json-cross", "/api/github/repos") === "forbidden");
+test(route("write-json-same", "/api/github/repos") === "missing");
+test(route("GET", "/api/github/repos/") === "tenant");
+test(githubRequest('{"method":"GET","path":"/github/repos","query":false,"verified":true,"surface":"web","permissions":["intake:submit"],"adapter":false,"body":"{}","length":0}') === "forward");
+test(githubRequest('{"method":"POST","path":"/github/repos","query":false,"verified":true,"surface":"web","permissions":["intake:manage"],"adapter":false,"body":"{\\"name\\":\\"app\\",\\"private\\":true,\\"auto_init\\":true}","length":48}') === "forward");
+test((githubRequest('{"method":"POST","path":"/github/repos","query":false,"verified":true,"surface":"web","permissions":["intake:submit"],"adapter":false,"body":"{\\"name\\":\\"../bad\\"}","length":16}') !== "forward") === true);
+test((githubRequest('{"method":"GET","path":"/github/repos","query":true,"verified":true,"surface":"web","permissions":["intake:submit"],"adapter":false,"body":"{}","length":0}') !== "forward") === true);
+test((githubRequest('{"method":"GET","path":"/github/repos","query":false,"verified":true,"surface":"carplay","permissions":["intake:submit"],"adapter":false,"body":"{}","length":0}') !== "forward") === true);
+test(readRepos('[{"full_name":"a/b","private":true,"html_url":"https://github.com/a/b"}]') === true);
+test(readRepos('[{"full_name":"a/b","private":true,"html_url":"https://evil.test/a/b"}]') === false);
+test(created('{"repo":{"full_name":"a/b","name":"b","owner":"a","private":true,"html_url":"https://github.com/a/b","default_branch":"main"},"full_name":"a/b","private":true,"html_url":"https://github.com/a/b"}') === true);
+test(createBody('{"name":"app"}') === true);
+test(createBody('{"name":"app","org":"acme","description":"Tools","private":true,"auto_init":true}') === true);
+test(createBody('{"name":"app","token":"secret"}') === false);
+test(createBody('{"name":"app",}') === false);
+test(githubResponse('{"method":"GET","path":"/github/repos","status":200,"body":"[{\\"full_name\\":\\"a/b\\",\\"private\\":true,\\"html_url\\":\\"https://github.com/a/b\\"}]","code":"","error":"","reason":"","safe_response":""}') === "pass");
 test(route("POST-json-cross", "/api/intake/bugs") === "forbidden");
 test(route("write-other-same", "/api/intake/settings") === "forbidden");
 test(route("GET-public", "/api/health") === "public-health");
@@ -222,6 +245,10 @@ function main(mode: string, path: string): void {
         console.log(intakeRequest(path));
     } else if (mode === "intake-response") {
         console.log(intakeResponse(path));
+    } else if (mode === "github-request") {
+        console.log(githubRequest(path));
+    } else if (mode === "github-response") {
+        console.log(githubResponse(path));
     } else if (mode.startsWith("decide:")) {
         console.log(decide(mode.stripPrefix("decide:"), path));
     } else {

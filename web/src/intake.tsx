@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState,type FormEvent} from 'react'
 import {ActionButton,SubmitButton,submitForm} from './ui'
+import {RepoPicker} from './repo-picker'
 import './intake.css'
 
 export type Kind='bugs'|'feature-requests'
@@ -12,7 +13,6 @@ type Props={
 }
 type Failure={code?:string,error?:string,reason?:string,safe_response?:string,status?:number}
 const states=['new','scored','needs_info','ready','approved_for_pr','building','pr_opened','merged','rejected']
-const repoPattern='[a-zA-Z0-9_.\\-]{1,100}/[a-zA-Z0-9_.\\-]{1,100}'
 
 function failureMessage(t:Translate,error:Failure){
   if(error.code==='safety_blocked'||error.error==='safety_blocked')
@@ -105,7 +105,8 @@ type Feature={id:string,title:string,description:string,target_repo:string,state
   scores:{completeness:number,product_fit:number,blastospec_alignment:number},
   demand_count:number,duplicate_count:number,screenshots:string[],missing:string,pr_url:string}
 type QueueProps=Props&{manage:boolean,submit?:()=>void}
-type ItemTools={t:Translate,manage:boolean,number:(value:number)=>string,write:(method:string,path:string,body?:object)=>Promise<void>}
+type ItemTools={t:Translate,manage:boolean,number:(value:number)=>string,write:(method:string,path:string,body?:object)=>Promise<void>,
+  request:Props['request']}
 
 function BugCard({item:b,t,manage,number,write}:ItemTools&{item:Bug}){
   const path='bugs/'+encodeURIComponent(b.id)
@@ -132,7 +133,7 @@ function BugCard({item:b,t,manage,number,write}:ItemTools&{item:Bug}){
   </article>
 }
 
-function FeatureCard({item:f,t,manage,number,write}:ItemTools&{item:Feature}){
+function FeatureCard({item:f,t,manage,number,write,request}:ItemTools&{item:Feature}){
   const [scope,setScope]=useState(f.scope)
   const [repo,setRepo]=useState(f.target_repo)
   const dirty=scope!==f.scope||repo!==f.target_repo
@@ -159,7 +160,7 @@ function FeatureCard({item:f,t,manage,number,write}:ItemTools&{item:Feature}){
           return write('PATCH',path,{scope:String(fields.get('scope')).trim(),target_repo:String(fields.get('target_repo')).trim()})
         })}>
           <label>{t('scope')}<textarea name="scope" required maxLength={4000} value={scope} onChange={e=>setScope(e.target.value)}/></label>
-          <label>{t('intake_target')}<input name="target_repo" required pattern={repoPattern} value={repo} onChange={e=>setRepo(e.target.value)}/></label>
+          <RepoPicker t={t} request={request} value={repo} onChange={setRepo}/>
           <SubmitButton key={String(canSave)} disabled={!canSave}>{t('intake_save')}</SubmitButton>
         </form>
       </details>
@@ -183,7 +184,7 @@ function Queue(props:QueueProps&{kind:Kind}){
   const bugs=data?.bugs??[]
   const features=data?.feature_requests??[]
   const order=descending?-1:1
-  const tools:ItemTools={t,manage,number:n=>n.toLocaleString(lang),write:(method,path,body={})=>run(async()=>{
+  const tools:ItemTools={t,manage,request,number:n=>n.toLocaleString(lang),write:(method,path,body={})=>run(async()=>{
     await request(method,'/intake/'+path,body)
     reload()
   })}
@@ -385,7 +386,7 @@ export function SubmissionModal({t,request,initial,close,submitted}:Props&{
         </select></label>
         <label>{t('intake_title')}<input name="title" required maxLength={200}/></label>
         <label>{t('description')}<textarea name="description" required rows={4} maxLength={8000}/></label>
-        <label>{t('intake_target')}<input name="target_repo" required pattern={repoPattern} placeholder={t('intake_repoHint')}/></label>
+        <RepoPicker t={t} request={request}/>
         <label>{t('intake_'+detail)}<textarea key={detail} name="detail" maxLength={4000}/></label>
         <label>{t('intake_file')}<input type="file" accept="image/png,image/jpeg,image/webp"/></label>
         {notice}
