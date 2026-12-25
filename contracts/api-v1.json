@@ -214,6 +214,16 @@
       "request": {"$ref": "#/$defs/IdRequest"}, "response": {"$ref": "#/$defs/UndoResponse"}
     },
     {
+      "method": "GET", "path": "/api/github/repos",
+      "description": "List GitHub repositories available to the signed-in Core account. Requires intake:submit or intake:manage. No query parameters. A 403 from Core means GitHub is not connected.",
+      "request": null, "response": {"$ref": "#/$defs/GithubRepos"}
+    },
+    {
+      "method": "POST", "path": "/api/github/repos",
+      "description": "Create a GitHub repository through Core. private and auto_init default to true. Returns HTTP 201.",
+      "request": {"$ref": "#/$defs/GithubCreate"}, "response": {"$ref": "#/$defs/GithubCreated"}
+    },
+    {
       "method": "GET", "path": "/api/intake/bugs", "permission": "intake:read",
       "description": "Sort severity descending. Filter status, repo and source locally.",
       "request": null, "response": {"$ref": "#/$defs/IntakeBugs"}
@@ -425,6 +435,45 @@
         "error":{"const":"suspended_unpaid"},
         "code":{"const":"LICENSE_SUSPENDED"},
         "renewUrl":{"type":"string","format":"uri","pattern":"^https://"}
+      }
+    },
+    "GithubRepo": {
+      "type": "object", "required": ["full_name", "private", "html_url"], "additionalProperties": false,
+      "properties": {
+        "full_name": {"$ref": "#/$defs/IntakeRepo"},
+        "private": {"type": "boolean"},
+        "html_url": {"type": "string", "pattern": "^https://github\\.com/[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$"}
+      }
+    },
+    "GithubRepos": {"type": "array", "items": {"$ref": "#/$defs/GithubRepo"}},
+    "GithubCreate": {
+      "type": "object", "required": ["name"], "additionalProperties": false,
+      "properties": {
+        "name": {"type": "string", "pattern": "^[a-zA-Z0-9_.-]{1,100}$"},
+        "org": {"type": "string", "pattern": "^[a-zA-Z0-9_-]{1,100}$"},
+        "description": {"type": "string", "maxLength": 4000},
+        "private": {"type": "boolean", "default": true},
+        "auto_init": {"type": "boolean", "default": true}
+      }
+    },
+    "GithubCreatedRepo": {
+      "type": "object", "required": ["full_name", "name", "owner", "private", "html_url", "default_branch"], "additionalProperties": false,
+      "properties": {
+        "full_name": {"$ref": "#/$defs/IntakeRepo"},
+        "name": {"type": "string"},
+        "owner": {"type": "string"},
+        "private": {"type": "boolean"},
+        "html_url": {"type": "string"},
+        "default_branch": {"type": "string"}
+      }
+    },
+    "GithubCreated": {
+      "type": "object", "required": ["repo", "full_name", "private", "html_url"], "additionalProperties": false,
+      "properties": {
+        "repo": {"$ref": "#/$defs/GithubCreatedRepo"},
+        "full_name": {"$ref": "#/$defs/IntakeRepo"},
+        "private": {"type": "boolean"},
+        "html_url": {"type": "string"}
       }
     },
     "IntakeId": {"type": "string", "pattern": "^[a-zA-Z0-9_-]{1,100}$"},

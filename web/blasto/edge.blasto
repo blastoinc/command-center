@@ -44,7 +44,7 @@ export function routeStep(f: Facts): string {
     if (route === "public-health") return health();
     if (among("session backchannel start callback login logout", route)) return done('"auth"');
     if (among("theme-read theme-write", route)) return done('"theme"');
-    return among("health intake trust confirm tenant", route) ? done('"session"') : fail(400);
+    return among("health intake github trust confirm tenant", route) ? done('"session"') : fail(400);
 }
 export function health(): string { return reply(200, '{"ok":true,"model_id":' + quote(modelId()) + "}"); }
 
@@ -70,16 +70,17 @@ export function surfaceStep(f: Facts): string {
 export function forwardPlan(f: Facts): string {
     const route = text(f, "/route");
     const intake = route === "intake";
+    const core = intake || route === "github";
     if (whole(f, "/length", 0) > (intake ? 1048576 : 65536)) return reply(413, "{}");
     let headers = "[]";
     if (isTrue(f, "/core")) {
-        if (intake && among("authorization cookie", text(f, "/credential"))) {
+        if (core && among("authorization cookie", text(f, "/credential"))) {
             headers = "[" + raw(f, "/credential") + ',"origin","accept-language"]';
-        } else if (!intake && (route === "trust" || route === "confirm")) {
+        } else if (!core && (route === "trust" || route === "confirm")) {
             headers = '["authorization","cookie","origin","accept-language"]';
         }
     }
-    return done(object([pair("headers", headers), pair("session_only", flag(intake)),
+    return done(object([pair("headers", headers), pair("session_only", flag(core)),
         textPair("locale", text(f, "/language").startsWith("es") ? "es" : "en")]));
 }
 export function coreHeaders(f: Facts): string {
@@ -109,7 +110,7 @@ export function tenantState(f: Facts): string {
     if (fact(f, "/tenant") !== fact(f, "/stored/tenant_id") || fact(f, "/manifest/tenant_id") !== fact(f, "/stored/tenant_id")) return reply(403, "{}");
     const newer = whole(f, "/manifest/revision", 0) > whole(f, "/stored/revision", 0);
     if (whole(f, "/manifest/revision", 0) < whole(f, "/stored/revision", 0)) return reply(409, "{}");
-    const writes = text(f, "/method") !== "GET" && !isTrue(f, "/intake") && !text(f, "/path").startsWith("/trust/");
+    const writes = text(f, "/method") !== "GET" && !isTrue(f, "/intake") && !isTrue(f, "/github") && !text(f, "/path").startsWith("/trust/");
     return done(object([pair("dirty", flag(newer || writes)), pair("provision", flag(newer))]));
 }
 export function tenantStep(f: Facts): string {

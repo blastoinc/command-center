@@ -40,7 +40,7 @@ Para obtener una vista previa sin realizar cambios, abra la norma y seleccione S
 
 ## Informar de un error o solicitar una función
 
-Seleccione Informar de un error o solicitar una función en Resumen o en el Menú. Seleccione el tipo, describa el problema e indique el repositorio como propietario/repositorio. Puede adjuntar una imagen PNG, JPEG o WebP de hasta 512 KiB.
+Seleccione Informar de un error o solicitar una función en Resumen o en el Menú. Seleccione el tipo, describa el problema y elija el repositorio de destino en la lista con búsqueda. Puede crear un repositorio privado nuevo desde esa lista. Si GitHub no está conectado, indique el repositorio como propietario/repositorio. Puede adjuntar una imagen PNG, JPEG o WebP de hasta 512 KiB.
 
 ## Revisar los informes
 

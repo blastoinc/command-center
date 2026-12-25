@@ -89,6 +89,31 @@ async function coreBridge(binding:Binding|undefined,request:Request,method:strin
     return reply(invoke('intake-response','{}'))
   }
 }
+// GitHub repository listing and creation follow the same Core proxy as intake.
+// The program checks the method, path and JSON. Never relay headers.
+async function githubBridge(binding:Binding|undefined,request:Request,method:string,path:string,
+  body:unknown,facts:Data){
+  const reply=(decision:string)=>send(JSON.parse(decision))
+  const decision=invoke('github-request',JSON.stringify({...facts,method,path,body:JSON.stringify(body)}))
+  if(decision!=='forward') return reply(decision)
+  let status=503
+  let data:unknown={}
+  try{
+    if(binding){
+      const result=await coreClient(binding,request)(method,'/api'+path,method==='GET'?undefined:body,facts.surface)
+      data=await result.json()
+      status=result.status
+    }
+    const record=data&&typeof data==='object'&&!Array.isArray(data)?data as Data:{}
+    const output=invoke('github-response',JSON.stringify({method,path,status,body:JSON.stringify(data),
+      code:record.code??'',error:typeof record.error==='string'?record.error:'',
+      reason:typeof record.reason==='string'?record.reason:'',
+      safe_response:typeof record.safe_response==='string'?record.safe_response:''}))
+    return output==='pass'?json(data,status):reply(output)
+  }catch{
+    return reply(invoke('github-response','{}'))
+  }
+}
 function post(url:string,data:unknown,signal?:AbortSignal) {
   return new Request(url,{method:'POST',redirect:'error',headers:{'content-type':'application/json'},body:JSON.stringify(data),signal})
 }
@@ -157,7 +182,8 @@ async function answer(request:Request,env:Env) {
         core:Boolean(env.CORE),credential,language:headers.get('accept-language')??''})
       if(isReply(plan)) return send(plan)
       const packet={session,method,path:url.pathname.slice(4),
-        intake:route==='intake'?{query:Boolean(url.search),length:raw.length}:undefined,locale:plan.locale,
+        intake:route==='intake'?{query:Boolean(url.search),length:raw.length}:undefined,
+        github:route==='github'?{query:Boolean(url.search),length:raw.length}:undefined,locale:plan.locale,
         body:raw?JSON.parse(raw):route==='trust'&&method==='GET'?Object.fromEntries(url.searchParams):{}}
       const dispatch=post(url.origin+'/dispatch',packet)
       for(const name of plan.headers){
@@ -344,7 +370,7 @@ export class Tenant {
     let active:Plane|undefined
     try {
       ai.assertModel(this.env.ASTRA_MODEL_ID)
-      const {session,method,path,locale,body,intake}=await request.json() as Data
+      const {session,method,path,locale,body,intake,github}=await request.json() as Data
       const refused=decide<Reply|null>('edge.surface',{surface:session?.surface,cc_surface:session?.cc_surface})
       if(refused) return send(refused)
       const {identity,custom,manifest,adapter,surface}=session
@@ -371,6 +397,7 @@ export class Tenant {
       const plane=active=this.plane??this.init({manifest})
       const old=plane.manifest()
       const state=decide<Reply|{dirty:boolean,provision:boolean}>('tenant.state',{method,path,intake:Boolean(intake),
+        github:Boolean(github),
         tenant:identity.tenant_id,manifest:{tenant_id:manifest.tenant_id,revision:manifest.revision},
         stored:{tenant_id:old.tenant_id,revision:old.revision}})
       if(isReply(state)) return send(state)
@@ -381,6 +408,12 @@ export class Tenant {
           ...intake,verified:Boolean(session.credential),surface,adapter:adapter===true,
           stores:principal.store_ids,teams:principal.team_ids,productScoped:principal.product_scopes!==undefined,
           account:principal.account,permissions:principal.permissions
+        })
+      }
+      if(github){
+        return await githubBridge(this.env.CORE,request,method,path,body,{
+          ...github,verified:Boolean(session.credential),surface,adapter:adapter===true,
+          permissions:principal.permissions
         })
       }
       const call=plane.session(identity,{custom,surface,locale,navigation,adapter:adapter===true,

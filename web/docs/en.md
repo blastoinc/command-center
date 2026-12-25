@@ -40,7 +40,7 @@ To preview a correction without making changes, open the standard and select Sim
 
 ## Report a bug or request a feature
 
-Select Report a bug or request a feature on Overview or in the Menu. Choose the type, describe the issue and enter the repository as owner/repository. You can attach one PNG, JPEG or WebP image up to 512 KiB.
+Select Report a bug or request a feature on Overview or in the Menu. Choose the type, describe the issue and pick the target repository from the searchable list. You can create a new private repository from that list. If GitHub is not connected, enter the repository as owner/repository. You can attach one PNG, JPEG or WebP image up to 512 KiB.
 
 ## Review intake
 
