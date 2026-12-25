@@ -24,9 +24,8 @@ export function Billing({url,lang,t:translate=key=>key,check=async()=>true,signO
     location.assign(logout?.logout_url||'/')
   }
   return <>
-    <TopBar t={key=>key==='signOut'?t.signOut:translate(key)} signedIn signOut={leave}
-      switcher={<AppSwitcher session={null} load={async()=>null} t={translate}/>}
-      nav={<strong className="topbar-title">Command Center</strong>}/>
+    <TopBar t={key=>key==='signOut'?t.signOut:translate(key)} signOut={leave}
+      switcher={<AppSwitcher session={null} load={async()=>null} t={translate}/>}/>
     <main>
       <section role="alert" className="card billing">
         <h1 className="page-title">{t.billingTitle}</h1>

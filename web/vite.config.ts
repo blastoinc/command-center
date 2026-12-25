@@ -6,7 +6,7 @@ export default defineConfig({
   plugins:[react()],
   test:{
     alias:{'#blasto-program':fileURLToPath(new URL('./worker/blasto-node.mjs',import.meta.url))},
-    server:{deps:{external:[/\/shared\//]}}
+    server:{deps:{external:[/\/shared\/.*\.js$/]}}
   },
   server:{fs:{allow:['..']}}
 })

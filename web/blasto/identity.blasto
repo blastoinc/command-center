@@ -10,7 +10,8 @@ export function loginPath(): string { return "/api/auth/sso/login"; }
 export function callbackPath(): string { return "/api/auth/sso/callback"; }
 export function identityCatalog(): string {
     return object([pair("native_clients", wordList(nativeClientIds())), textPair("session_cookie", "cc_session"),
-        textPair("state_cookie", "blasto_sso_state"), textPair("callback", callbackPath()), textPair("scope", "openid profile email"),
+        textPair("state_cookie", "blasto_sso_state"), textPair("cooldown_cookie", "blasto_sso_cooldown"),
+        textPair("callback", callbackPath()), textPair("scope", "openid profile email"),
         textPair("app", "command_center"), textPair("turnstile", "https://challenges.cloudflare.com/turnstile/v0/siteverify"),
         pair("body_limit", "65536"), pair("check_ms", "15000"), pair("ended_ms", "600000"), pair("timeout_ms", "10000")]);
 }
@@ -142,10 +143,13 @@ export function accountJson(f: Facts): string {
         pair("email", email === "" ? "null" : email), copyPair(f, "role", c + "/role"),
         pair("permissions", names === "" || names === "null" ? "[]" : names)]);
 }
+// The page may ask Core silently unless Core just said that nobody is signed in.
 export function sessionReply(f: Facts): string {
     const known = isObject(f, "/claims");
-    return reply(200, object([pair("authenticated", flag(known)), pair("sso_enabled", flag(isTrue(f, "/enabled"))),
-        textPair("sso_login_url", loginPath()), pair("user", known ? accountJson(f) : "null")]));
+    const enabled = isTrue(f, "/enabled");
+    return reply(200, object([pair("authenticated", flag(known)), pair("sso_enabled", flag(enabled)),
+        textPair("sso_login_url", loginPath()), pair("sso_silent_check", flag(enabled && !known && !isTrue(f, "/cooldown"))),
+        pair("user", known ? accountJson(f) : "null")]));
 }
 
 // The status of each sign-in outcome. The names are part of the API.
@@ -194,6 +198,7 @@ export function browserFailure(f: Facts): string {
 // Cookie attributes. The host adds the value and the Worker adds Secure outside local HTTP.
 export function cookieRule(f: Facts): string {
     const session = text(f, "/name") === "session";
+    const cooldown = text(f, "/name") === "cooldown";
     let age: i64 = 0;
     if (!isTrue(f, "/clear")) {
         if (session) {
@@ -201,11 +206,11 @@ export function cookieRule(f: Facts): string {
             age = whole(f, "/exp", 0) - whole(f, "/now", 0);
             if (age < 0) age = 0;
         } else {
-            age = 600;
+            age = cooldown ? 90 : 600;
         }
     }
-    return done(object([textPair("name", session ? "cc_session" : "blasto_sso_state"),
-        textPair("attributes", "; Path=" + (session ? "/" : "/api/auth/sso") + "; HttpOnly; SameSite=Lax; Max-Age=" + age.toString())]));
+    return done(object([textPair("name", session ? "cc_session" : cooldown ? "blasto_sso_cooldown" : "blasto_sso_state"),
+        textPair("attributes", "; Path=" + (session || cooldown ? "/" : "/api/auth/sso") + "; HttpOnly; SameSite=Lax; Max-Age=" + age.toString())]));
 }
 export function authorizeUrl(f: Facts): string {
     let query = "response_type=code";
@@ -217,11 +222,12 @@ export function authorizeUrl(f: Facts): string {
     if (text(f, "/prompt") === "none") query += "&prompt=none";
     return done(object([textPair("location", issuerFor(f).stripSuffix("/") + "/authorize?" + query + "&code_challenge_method=S256")]));
 }
-// A silent Core check that cannot finish returns here so the sign-in card can appear once.
+// A silent Core check that cannot finish returns here so the sign-in card can appear.
+// Only this answer starts the cooldown, so a check that never finished can run again.
 export function silentReturn(f: Facts): string {
     const error = text(f, "/error");
     if (!among("login_required interaction_required consent_required", error) || !isTrue(f, "/state")) return done("null");
-    return done(object([textPair("location", "/?sso=checked")]));
+    return done(object([textPair("location", "/?sso=checked"), pair("cooldown", "true")]));
 }
 export function callbackPlan(f: Facts): string {
     if (!isTrue(f, "/state")) return refuseSignIn("invalid_state", 400);

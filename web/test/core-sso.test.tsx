@@ -107,9 +107,10 @@ describe('browser sign-in through Core',()=>{
     expect(response.status).toBe(302)
     expect(response.headers.get('location')).toBe('/')
     const cookies=response.headers.getSetCookie()
-    expect(cookies).toHaveLength(2)
+    expect(cookies).toHaveLength(3)
     expect(cookies[0]).toMatch(/^blasto_sso_state=; .*Max-Age=0/)
     expect(cookies[1]).toMatch(/^cc_session=[^;]+; Path=\/; HttpOnly; SameSite=Lax; Max-Age=\d+; Secure$/)
+    expect(cookies[2]).toMatch(/^blasto_sso_cooldown=; Path=\/; .*Max-Age=0/)
     expect(calls.map(x=>x.path)).toEqual(['/token','/introspect'])
     expect(calls[1].data).toEqual({token:sid,app:'command_center',client_id:client,client_secret:secret})
     const cookie=cookieOf(response)
@@ -117,7 +118,7 @@ describe('browser sign-in through Core',()=>{
     expect(home.status).toBe(200)
     expect(await home.json()).toMatchObject({me:{tenant_id:'a',user_id:'x',role:'owner'}})
     expect(await (await send('/api/auth/session',undefined,{cookie})).json()).toEqual(
-      {authenticated:true,sso_enabled:true,sso_login_url:'/api/auth/sso/login',user:account})
+      {authenticated:true,sso_enabled:true,sso_login_url:'/api/auth/sso/login',sso_silent_check:false,user:account})
   })
   it('passes only the verified browser credential and bound surface to Core intake',async()=>{
     const {env,signIn,user,send}=sso
@@ -450,7 +451,7 @@ it('reports that sign-in is off without a client secret and keeps a custom IDENT
   const {env,send,user}=sso
   delete env.CORE_SSO_CLIENT_SECRET
   expect(await (await send('/api/auth/session')).json()).toEqual(
-    {authenticated:false,sso_enabled:false,sso_login_url:'/api/auth/sso/login',user:null})
+    {authenticated:false,sso_enabled:false,sso_login_url:'/api/auth/sso/login',sso_silent_check:false,user:null})
   expect((await send('/api/auth/sso/login')).status).toBe(503)
   const {manifest}=user
   env.IDENTITY={fetch:async()=>Response.json({identity:{tenant_id:'a',user_id:'u',role:'owner'},manifest,surface:'web'})}
@@ -499,7 +500,7 @@ it('refuses an ID token for a native client in the browser sign-in',async()=>{
 it('renders a localized Core sign-in link',()=>{
   for(const lang of ['en','es']){
     const catalog=JSON.parse(readFileSync(new URL('../../shared/locales/'+lang+'.json',import.meta.url),'utf8')) as Record<string,string>
-    const html=renderToStaticMarkup(<SignIn auth={{authenticated:false,sso_enabled:true,sso_login_url:'/api/auth/sso/login'}}
+    const html=renderToStaticMarkup(<SignIn auth={{authenticated:false,sso_enabled:true,sso_login_url:'/api/auth/sso/login',sso_silent_check:false}}
       t={key=>catalog[key]}/>)
     expect(html).toContain('href="/api/auth/sso/login"')
     expect(html).toContain(catalog.signInCore)
@@ -516,7 +517,7 @@ it('renders a prominent red alert for every failed sign-in',()=>{
     const catalog=JSON.parse(readFileSync(new URL('../../shared/locales/'+lang+'.json',import.meta.url),'utf8')) as Record<string,string>
     const t=(key:string)=>catalog[key]
     for(const code of codes){
-      const html=renderToStaticMarkup(<SignIn auth={{authenticated:false,sso_enabled:true,sso_login_url:'/api/auth/sso/login'}}
+      const html=renderToStaticMarkup(<SignIn auth={{authenticated:false,sso_enabled:true,sso_login_url:'/api/auth/sso/login',sso_silent_check:false}}
         t={t} error={code}/>)
       expect(html).toContain('role="alert"')
       expect(html).toContain('aria-live="assertive"')
@@ -536,15 +537,13 @@ it('reads a public sign-in error from the query and ignores unknown details',()=
   expect(takeSignInError('',url=>seen.push(url))).toBe('')
   expect(seen[0]).not.toContain('signin_error')
 })
-it('loads the app when a session is already present and starts silent Core sign-in only once',()=>{
-  const open={authenticated:false,sso_enabled:true,signInError:'',silentChecked:false,signedOut:false,attempted:false}
-  expect(shouldAutoSignIn({...open,authenticated:true})).toBe(false)
+it('starts a silent Core sign-in only when the Worker allows it and this page has no reason to wait',()=>{
+  const open={sso_silent_check:true,signInError:'',silentChecked:false,signedOut:false}
   expect(shouldAutoSignIn(open)).toBe(true)
   expect(shouldAutoSignIn({...open,signInError:'access_denied'})).toBe(false)
   expect(shouldAutoSignIn({...open,silentChecked:true})).toBe(false)
   expect(shouldAutoSignIn({...open,signedOut:true})).toBe(false)
-  expect(shouldAutoSignIn({...open,attempted:true})).toBe(false)
-  expect(shouldAutoSignIn({...open,sso_enabled:false})).toBe(false)
+  expect(shouldAutoSignIn({...open,sso_silent_check:false})).toBe(false)
   expect(silentLoginUrl('/api/auth/sso/login')).toBe('/api/auth/sso/login?prompt=none')
   const seen:string[]=[]
   expect(takeSilentCheck('?sso=checked&keep=1',url=>seen.push(url))).toBe(true)
@@ -573,6 +572,36 @@ it('starts a silent Core check and returns to the sign-in card when Core has no 
   expect(await again.json()).toEqual({error:'invalid_state'})
   const interactive=await sso.send('/api/auth/sso/login?prompt=login')
   expect(new URL(interactive.headers.get('location')!).searchParams.get('prompt')).toBeNull()
+})
+it('starts the 90-second cooldown only after a silent check returns signed out and ends it at sign-in',async()=>{
+  const cooldown=(response:Response)=>response.headers.getSetCookie().filter(x=>x.startsWith('blasto_sso_cooldown='))
+  const mayCheck=async(cookie='')=>
+    (await (await sso.send('/api/auth/session',undefined,cookie?{cookie}:{})).json() as {sso_silent_check:boolean}).sso_silent_check
+  const answer=async(query:Record<string,string>,state?:string)=>{
+    const started=await sso.send('/api/auth/sso/login?prompt=none')
+    // Neither starting the check nor reading the session may start the cooldown.
+    expect(cooldown(started)).toEqual([])
+    const target=new URL(started.headers.get('location')!)
+    return sso.send('/api/auth/sso/callback?'+new URLSearchParams({state:state??target.searchParams.get('state')!,...query}),
+      undefined,{cookie:started.headers.get('set-cookie')!.split(';')[0]})
+  }
+  expect(cooldown(await sso.send('/api/auth/session'))).toEqual([])
+  expect(await mayCheck()).toBe(true)
+  const missed=await answer({error:'login_required'})
+  expect(missed.headers.get('location')).toBe('/?sso=checked')
+  expect(cooldown(missed)).toEqual(['blasto_sso_cooldown=1; Path=/; HttpOnly; SameSite=Lax; Max-Age=90; Secure'])
+  expect(await mayCheck('blasto_sso_cooldown=1')).toBe(false)
+  // The browser drops the cookie after 90 seconds or when a sign-in clears it.
+  expect(await mayCheck('blasto_sso_cooldown=')).toBe(true)
+  // A forged state, a refusal or an outage says nothing about the Core session.
+  expect(cooldown(await answer({error:'login_required'},'other'))).toEqual([])
+  expect(cooldown(await answer({error:'access_denied'}))).toEqual([])
+  sso.state.down=true
+  expect(cooldown(await answer({code:sso.state.code}))).toEqual([])
+  sso.state.down=false
+  const cleared=['blasto_sso_cooldown=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Secure']
+  expect(cooldown(await sso.finish(await sso.start()))).toEqual(cleared)
+  expect(cooldown(await sso.send('/api/auth/login',{username:'pat',password:sso.password}))).toEqual(cleared)
 })
 it('returns browser sign-in failures to the login card',async()=>{
   const html={'accept':'text/html'}

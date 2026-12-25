@@ -1,6 +1,6 @@
 import {useEffect,useRef} from 'react'
 
-export type Auth={authenticated:boolean,sso_enabled:boolean,sso_login_url:string}
+export type Auth={authenticated:boolean,sso_enabled:boolean,sso_login_url:string,sso_silent_check:boolean}
 
 export const SIGN_IN_ERRORS=[
   'invalid_request','invalid_credentials','invalid_state','sign_in_failed','access_denied',
@@ -41,7 +41,6 @@ export function takeSignInError(search:string,replace?:(url:string)=>void){
 }
 
 const SIGNED_OUT='cc.signed_out'
-const SSO_ATTEMPTED='cc.sso_attempted'
 const storeGet=(key:string)=>{try{return sessionStorage.getItem(key)==='1'}catch{return false}}
 const storeSet=(key:string,on:boolean)=>{try{on?sessionStorage.setItem(key,'1'):sessionStorage.removeItem(key)}catch{}}
 
@@ -59,14 +58,11 @@ export function silentLoginUrl(url:string){
 
 export function markSignedOut(){storeSet(SIGNED_OUT,true)}
 export function wasSignedOut(){return storeGet(SIGNED_OUT)}
-export function markSsoAttempted(){storeSet(SSO_ATTEMPTED,true)}
-export function wasSsoAttempted(){return storeGet(SSO_ATTEMPTED)}
-export function clearSignInGuards(){storeSet(SIGNED_OUT,false);storeSet(SSO_ATTEMPTED,false)}
+export function clearSignedOut(){storeSet(SIGNED_OUT,false)}
 
-export function shouldAutoSignIn(facts:{authenticated:boolean,sso_enabled:boolean,signInError:string,
-  silentChecked:boolean,signedOut:boolean,attempted:boolean}){
-  return !facts.authenticated&&facts.sso_enabled&&!facts.signInError&&!facts.silentChecked&&
-    !facts.signedOut&&!facts.attempted
+/** The Worker allows the check. This page adds what only it knows. */
+export function shouldAutoSignIn(facts:{sso_silent_check:boolean,signInError:string,silentChecked:boolean,signedOut:boolean}){
+  return facts.sso_silent_check&&!facts.signInError&&!facts.silentChecked&&!facts.signedOut
 }
 
 export function SignInErrorBanner({error,t}:{error:string,t:(key:string)=>string}){
@@ -91,6 +87,6 @@ export function SignIn({auth,t,error}:{auth:Auth,t:(key:string)=>string,error?:s
   return <section className="signin card">
     <SignInErrorBanner error={error||''} t={t}/>
     <h2>{t('signIn')}</h2>
-    <a className="btn btn-primary" href={auth.sso_login_url} onClick={()=>clearSignInGuards()}>{t('signInCore')}</a>
+    <a className="btn btn-primary" href={auth.sso_login_url} onClick={()=>clearSignedOut()}>{t('signInCore')}</a>
   </section>
 }

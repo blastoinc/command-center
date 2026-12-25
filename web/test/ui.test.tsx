@@ -97,9 +97,8 @@ it('tracks unsaved, failed and saved forms and asks before leaving',async()=>{
 })
 
 it('opens the navigation sheet, locks scrolling and returns focus',()=>{
-  act(()=>root.render(<><MenuButton t={t}/><NavSheet t={t} apps={['command-center','core'].map(id=>({id,name:id,icon_key:id,
-    web_url:'https://'+id+'.test',uri_scheme:null,sso_handoff:true}))}><button className="nav-item">Page</button></NavSheet></>))
-  const menu=find('.app-menu-button'),sheet=find('.blasto-nav-sheet'),page=document.documentElement
+  act(()=>root.render(<><MenuButton t={t}/><NavSheet t={t}><button className="nav-item">Page</button></NavSheet></>))
+  const menu=find('.blasto-topbar-menu'),sheet=find('.blasto-nav-sheet'),page=document.documentElement
   const open=()=>act(()=>{menu.focus();menu.click()})
   const closed=()=>{
     expect([sheet.hidden,page.classList.contains('blasto-scroll-locked'),menu.getAttribute('aria-expanded')]).toEqual([true,false,'false'])
@@ -109,7 +108,6 @@ it('opens the navigation sheet, locks scrolling and returns focus',()=>{
     ()=>find('.blasto-nav-backdrop').click(),()=>find('[data-blasto-nav-close]').click(),()=>named('Page').click()]){
     open()
     expect([sheet.hidden,page.classList.contains('blasto-scroll-locked'),menu.getAttribute('aria-expanded')]).toEqual([false,true,'true'])
-    expect(sheet.querySelector('[aria-current=page]')!.textContent).toContain('command-center')
     act(()=>{close()})
     closed()
   }

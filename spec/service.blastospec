@@ -33,16 +33,18 @@
     "env":["COMMAND_CENTER_URL","CORE_URL","CORE_SSO_URL","VIBE_URL","PULSE_URL","BOTS_URL","ADMIN_PUBLIC_URL","BLASTO_LOCAL_MODE"],
     "backend":["web/blasto/navigation.blasto","shared/app-switcher.js","shared/control-plane.js","web/worker/index.ts","web/worker/license.ts","web/worker/sso.ts"],
     "web":["web/index.html","web/src/main.tsx","web/src/styles.css","web/src/switcher.tsx","web/src/switcher.css","web/src/shell.tsx","web/src/billing.tsx","web/public/repo-icons/*.svg"],
-    "behavior":"Sticky 56px unified top bar plus the safe-area inset on every Command Center web page. A compact top-left 9-dot switcher with aria-label Switch Blasto app stays visible on desktop and on phone widths from 375px to 430px, with a 44px tap target. It opens a menu of Bots, Vibe, Pulse, Command Center and Admin with short descriptions. Prefer entitled instance_urls and configured origins, then sibling origins on *.dev.blasto.dev or *.blasto.dev. Localhost and other hosts use the matching configured origin or the production *.blasto.dev URLs. Mark Command Center with aria-current=page. Close on Escape or outside click. Keep aria-expanded and aria-haspopup=menu. Place Command Center controls in .blasto-topbar-nav. Pin Sign out to the far right while signed in. Provide a keyboard menu and Cmd/Ctrl+K dialog with local substring search. On phones the navigation sheet lists the same destinations. Refresh with authenticated home, sync events and throttled foreground resume. Keep only principal-scoped in-memory state.",
-    "tests":["shared/test/app-switcher.test.js","web/test/switcher.test.tsx","web/test/billing.test.tsx","web/test/sso.test.ts","web/test/native.test.ts"]
+    "header":"The shared 56px .blasto-topbar plus the safe-area inset on every Command Center web page. From 768px: 9-dot app switcher, Command Center logo and name, page title, spacer, page actions, then account and Sign out on the far right. Below 768px the menu button replaces the switcher on the far left. The billing page has no menu, so its switcher stays.",
+    "behavior":"BlastoUI.initAppSwitcher fills one 280px menu and the phone navigation sheet from the same list: icon, name, a short description in the page language and a checkmark with aria-current=page on Command Center. Every tap target is at least 44px. Close on Escape or outside click and return focus. Cmd/Ctrl+K opens a dialog with local substring search. A tapped link opens explicitly after the sheet closes, because iPhone Safari drops a navigation whose link is hidden during the tap. Refresh with authenticated home, sync events and throttled foreground resume. Keep only principal-scoped in-memory state.",
+    "web_list":"Always show all six apps in the order above, signed in or out. Use a web_url from GET /api/entitlements when there is one. Fill every other app from BlastoUI.getDefaultApps: *.dev.blasto.dev on development hosts and *.blasto.dev everywhere else. On localhost Command Center keeps its own origin. A missing session, 401, network error or empty list shows the full public list. The list grants no access, because each app checks its own session.",
+    "tests":["shared/test/app-switcher.test.js","web/test/switcher.test.tsx","web/test/app.test.tsx","web/test/billing.test.tsx","web/test/sso.test.ts","web/test/native.test.ts"]
   },
   "ui":{
     "kit":{
-      "source":"blastoinc/branding/ui","version":"2.0.0","path":"web/src/blasto-ui",
+      "source":"blastoinc/branding/ui","version":"2.1.0","path":"web/src/blasto-ui",
       "rule":"Vendored byte for byte. Do not edit the copies. Update the files, version and sha256 together. scripts/validate-repo.mjs fails when a copy drifts.",
       "sha256":{
-        "blasto-ui.css":"91c934370e66fbf722e00a4540ca35537fe8bfbca4358af23e3a1b0cabfa8d00",
-        "blasto-ui.js":"2eede7f2bbd2ac05bb9cfcc9e230bf381239d16db9a6478338df41b0a24dee16",
+        "blasto-ui.css":"5197fa12824c5e737d53b1ede1795a5f45d1425d4d6916fb468974813cbb4e1e",
+        "blasto-ui.js":"5869dde415d893b622290c476608b72e79b72e8419dba4a2c48ebf0769a179e1",
         "theme-head-snippet.html":"e54421472c564506c2eb04c2bb6c5d06719e98ed1bb0647e5c5d6fa51d27fdf6"
       }
     },
@@ -67,12 +69,12 @@
       "commit":"Retry always needs a click. Never retry a write automatically."
     },
     "mobile":{
-      "topbar":"Sticky, 56px plus the safe-area inset: app switcher, product slot, menu, account and far-right Sign out.",
-      "nav":"Bottom sheet below 480px and left drawer above. Locks scrolling, closes with Escape, the backdrop, Close or a selection, and returns focus to the menu button.",
+      "topbar":"Sticky, 56px plus the safe-area inset: menu button on the far left, app logo, page title, then account and Sign out on the far right.",
+      "nav":"Bottom sheet below 480px and left drawer above. Lists all six apps first, signed in or out. Locks scrolling, closes with Escape, the backdrop, Close or a selection, and returns focus to the menu button.",
       "overflow":"No page overflow from 320px. Long previews scroll or wrap inside their card.",
       "controls":"44px touch targets and 16px inputs."
     },
-    "tests":["web/test/ui.test.tsx","web/test/core-sso.test.tsx"]
+    "tests":["web/test/ui.test.tsx","web/test/app.test.tsx","web/test/core-sso.test.tsx"]
   },
   "distribution": {"compiled_only":true,"minified":true,"source_maps":false,"verify":"scripts/verify-compiled.mjs"},
   "storage": {
@@ -113,7 +115,8 @@
     "aliases":{"url":"SSO_ISSUER_URL","client_id":"SSO_CLIENT_ID"},"default_client_id":"command-center",
     "native_client_ids":["command-center-desktop","command-center-mobile"],
     "browser_errors":"Failed browser GET /api/auth/sso/login and GET /api/auth/sso/callback requests redirect to /?signin_error= with a public error code. The sign-in card shows that failure in a high-contrast alert.",
-    "browser_resume":"GET /api/auth/session runs before the sign-in card. A valid cc_session loads the app. Without a local session, Command Center Web starts one GET /api/auth/sso/login?prompt=none check. Core login_required, interaction_required or consent_required returns to /?sso=checked. Explicit sign-out, a sign-in error, or a silent check that already ran shows the Sign in with Blasto Core card and does not redirect again.",
+    "browser_resume":"GET /api/auth/session runs before the sign-in card. A valid cc_session loads the app. Without a local session, Command Center Web starts a GET /api/auth/sso/login?prompt=none check when sso_silent_check is true. Core login_required, interaction_required or consent_required returns to /?sso=checked. Explicit sign-out, a sign-in error, a check that just returned or an active cooldown shows the Sign in with Blasto Core card without a redirect.",
+    "silent_cooldown":{"cookie":"blasto_sso_cooldown","seconds":90,"set":"Only when the callback returns from a silent check without a Core session. Never before or during the check, and never in browser storage.","effect":"sso_silent_check is false in GET /api/auth/session.","clear":"Every sign-in that sets cc_session."},
     "binding":"CORE","cookie":"cc_session","introspection_cache_seconds":15,
     "turnstile":{
       "optional":true,
