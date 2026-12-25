@@ -28,7 +28,8 @@ export function NavSheet({apps,t,children}:{apps:Destination[],t:Translate,child
         {apps.map(app=><a key={app.id} className="nav-item" href={app.web_url||'#'}
           aria-current={app.id==='command-center'?'page':undefined}
           onClick={e=>{if(app.id==='command-center'||!app.web_url)e.preventDefault()}}>
-          <img src={'/repo-icons/'+app.icon_key+'.svg'} width="20" height="20" alt=""/>{app.name}</a>)}
+          <img src={'/repo-icons/'+app.icon_key+'.svg'} width="20" height="20" alt=""/>
+          <span className="app-copy"><strong>{app.name}</strong><small>{t('switcher_desc_'+app.id)}</small></span></a>)}
       </nav>}
       {children}
     </div>

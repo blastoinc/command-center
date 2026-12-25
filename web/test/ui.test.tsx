@@ -109,7 +109,7 @@ it('opens the navigation sheet, locks scrolling and returns focus',()=>{
     ()=>find('.blasto-nav-backdrop').click(),()=>find('[data-blasto-nav-close]').click(),()=>named('Page').click()]){
     open()
     expect([sheet.hidden,page.classList.contains('blasto-scroll-locked'),menu.getAttribute('aria-expanded')]).toEqual([false,true,'true'])
-    expect(sheet.querySelector('[aria-current=page]')!.textContent).toBe('command-center')
+    expect(sheet.querySelector('[aria-current=page]')!.textContent).toContain('command-center')
     act(()=>{close()})
     closed()
   }
