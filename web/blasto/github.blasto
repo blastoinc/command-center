@@ -1,0 +1,218 @@
+// GitHub repository listing and creation are Core services. The host supplies
+// only verified principal facts, never a user-selected tenant, role or surface.
+import { Blocked, identifier, refusal, repository, segment } from "./intake.blasto";
+
+export interface GithubRequest {
+    method: string; path: string; query: boolean; verified: boolean;
+    surface: string; permissions: string[]; adapter: boolean;
+    body: string; length: u32;
+}
+
+export interface Listed {
+    full_name: string; private: boolean; html_url: string;
+}
+export interface CreatedRepo {
+    full_name: string; name: string; owner: string; private: boolean;
+    html_url: string; default_branch: string;
+}
+export interface Created {
+    repo: CreatedRepo; full_name: string; private: boolean; html_url: string;
+}
+export interface GithubReply {
+    method: string; path: string; status: u32; body: string;
+    code: string; error: string; reason: string; safe_response: string;
+}
+
+export function repoName(value: string): boolean {
+    const alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.";
+    return segment(value, alphabet, 100) && value !== "." && value !== "..";
+}
+
+export function orgName(value: string): boolean {
+    return value === "" || (identifier(value) && value !== "." && value !== "..");
+}
+
+export function listed(repo: Listed): boolean {
+    return repository(repo.full_name) && repo.html_url === "https://github.com/" + repo.full_name;
+}
+
+export function createdRepo(repo: CreatedRepo): boolean {
+    return repository(repo.full_name) && repoName(repo.name) && repoName(repo.owner) &&
+        repo.full_name === repo.owner + "/" + repo.name && listed({
+            full_name: repo.full_name, private: repo.private, html_url: repo.html_url
+        }) && repo.default_branch.trim() !== "" && repo.default_branch.length <= 255;
+}
+
+export function createName(name: string, org: string, description: string): boolean {
+    return repoName(name) && orgName(org) && description.length <= 4000;
+}
+
+export function skip(text: string): string {
+    let rest = text;
+    while (rest !== "" && " \n\t\r".includes(rest.slice(0, 1))) {
+        rest = rest.slice(1, rest.chars());
+    }
+    return rest;
+}
+
+// Return JSON [value, rest] or an empty string when the text is not a JSON string.
+export function readString(text: string): string {
+    if (!text.startsWith("\"")) return "";
+    let rest = text.slice(1, text.chars());
+    let value = "";
+    while (rest !== "") {
+        const letter = rest.slice(0, 1);
+        rest = rest.slice(1, rest.chars());
+        if (letter === "\"") return JSON.stringify([value, rest]);
+        if (letter === "\\") {
+            if (rest === "") return "";
+            const escaped = rest.slice(0, 1);
+            rest = rest.slice(1, rest.chars());
+            if (escaped === "\"" || escaped === "\\" || escaped === "/") {
+                value = value + escaped;
+            } else if (escaped === "n") {
+                value = value + "\n";
+            } else if (escaped === "t") {
+                value = value + "\t";
+            } else if (escaped === "r") {
+                value = value + "\r";
+            } else {
+                return "";
+            }
+        } else {
+            value = value + letter;
+        }
+    }
+    return "";
+}
+
+export function readBool(text: string): string {
+    if (text.startsWith("true")) return JSON.stringify(["true", text.slice(4, text.chars())]);
+    if (text.startsWith("false")) return JSON.stringify(["false", text.slice(5, text.chars())]);
+    return "";
+}
+
+// Flat object with optional org, description, private and auto_init. Extra keys fail.
+export function createBody(body: string): boolean {
+    let rest = skip(body);
+    if (!rest.startsWith("{")) return false;
+    rest = skip(rest.slice(1, rest.chars()));
+    let name = "";
+    let org = "";
+    let description = "";
+    let seenName = false;
+    let seenOrg = false;
+    let seenDescription = false;
+    let seenPrivate = false;
+    let seenInit = false;
+    let closed = rest.startsWith("}");
+    if (closed) rest = skip(rest.slice(1, rest.chars()));
+    while (!closed) {
+        if (const keyParts: string[] = JSON.parse(readString(rest))) {
+            const key = keyParts[0];
+            rest = skip(keyParts[1]);
+            if (!rest.startsWith(":")) return false;
+            rest = skip(rest.slice(1, rest.chars()));
+            if (key === "name" || key === "org" || key === "description") {
+                if (const valueParts: string[] = JSON.parse(readString(rest))) {
+                    if (key === "name") {
+                        if (seenName) return false;
+                        name = valueParts[0];
+                        seenName = true;
+                    } else if (key === "org") {
+                        if (seenOrg) return false;
+                        org = valueParts[0];
+                        seenOrg = true;
+                    } else {
+                        if (seenDescription) return false;
+                        description = valueParts[0];
+                        seenDescription = true;
+                    }
+                    rest = skip(valueParts[1]);
+                } else {
+                    return false;
+                }
+            } else if (key === "private" || key === "auto_init") {
+                if (const flagParts: string[] = JSON.parse(readBool(rest))) {
+                    if (key === "private") {
+                        if (seenPrivate) return false;
+                        seenPrivate = true;
+                    } else {
+                        if (seenInit) return false;
+                        seenInit = true;
+                    }
+                    rest = skip(flagParts[1]);
+                } else {
+                    return false;
+                }
+            } else {
+                return false;
+            }
+            if (rest.startsWith(",")) {
+                rest = skip(rest.slice(1, rest.chars()));
+                if (rest.startsWith("}")) return false;
+            } else if (rest.startsWith("}")) {
+                rest = skip(rest.slice(1, rest.chars()));
+                closed = true;
+            } else {
+                return false;
+            }
+        } else {
+            return false;
+        }
+    }
+    return rest === "" && seenName && createName(name, org, description);
+}
+
+export function githubRequest(input: string): string {
+    if (const req: GithubRequest = JSON.parse(input)) {
+        if (req.path !== "/github/repos" || (req.method !== "GET" && req.method !== "POST")) return refusal(404);
+        if (!req.verified || req.adapter || req.surface === "carplay" ||
+            (!req.permissions.includes("intake:submit") && !req.permissions.includes("intake:manage"))) return refusal(403);
+        if (req.query) return refusal(400);
+        if (req.length > 65536) return refusal(413);
+        if (req.method === "GET") return req.body === "{}" ? "forward" : refusal(400);
+        return createBody(req.body) ? "forward" : refusal(400);
+    } else {
+        return refusal(400);
+    }
+}
+
+export function readRepos(body: string): boolean {
+    if (const repos: Listed[] = JSON.parse(body)) {
+        for (const repo of repos) {
+            if (!listed(repo)) return false;
+        }
+        return true;
+    } else {
+        return false;
+    }
+}
+
+export function created(body: string): boolean {
+    if (const data: Created = JSON.parse(body)) {
+        return createdRepo(data.repo) && data.full_name === data.repo.full_name &&
+            data.private === data.repo.private && data.html_url === data.repo.html_url;
+    } else {
+        return false;
+    }
+}
+
+export function githubResponse(input: string): string {
+    if (const res: GithubReply = JSON.parse(input)) {
+        if (res.code === "safety_blocked" || res.error === "safety_blocked") {
+            const reason = res.reason !== "" ? res.reason : res.error;
+            const block: Blocked = {code: "safety_blocked", error: reason, safe_response: res.safe_response};
+            return '{"status":403,"body":' + JSON.stringify(block) + '}';
+        }
+        if (res.status >= 400 && res.status < 500) return refusal(res.status);
+        if (res.method === "GET") {
+            if (res.status === 200 && readRepos(res.body)) return "pass";
+        } else if (res.method === "POST") {
+            if (res.status === 201 && created(res.body)) return "pass";
+        }
+        return refusal(503);
+    } else {
+        return refusal(503);
+    }
+}

@@ -3,7 +3,7 @@
   "runtimes": ["cloudflare", "node", "docker"],
   "api_prefix":"/api/",
   "worker_router":{
-    "source":["web/blasto/main.blasto","web/blasto/access.blasto","web/blasto/adapters.blasto","web/blasto/auth.blasto","web/blasto/billing.blasto","web/blasto/bots.blasto","web/blasto/chief.blasto","web/blasto/edge.blasto","web/blasto/entitlements.blasto","web/blasto/facts.blasto","web/blasto/gateway.blasto","web/blasto/identity.blasto","web/blasto/intake.blasto","web/blasto/navigation.blasto","web/blasto/plane.blasto","web/blasto/rules.blasto","web/blasto/standards.blasto","web/blasto/trust.blasto"],
+    "source":["web/blasto/main.blasto","web/blasto/access.blasto","web/blasto/adapters.blasto","web/blasto/auth.blasto","web/blasto/billing.blasto","web/blasto/bots.blasto","web/blasto/chief.blasto","web/blasto/edge.blasto","web/blasto/entitlements.blasto","web/blasto/facts.blasto","web/blasto/gateway.blasto","web/blasto/github.blasto","web/blasto/identity.blasto","web/blasto/intake.blasto","web/blasto/navigation.blasto","web/blasto/plane.blasto","web/blasto/rules.blasto","web/blasto/standards.blasto","web/blasto/trust.blasto"],
     "build":"web/scripts/build-blasto.mjs",
     "target":"wasm32-wasip1",
     "artifact":"web/generated/blasto/program.wasm",
@@ -13,11 +13,11 @@
       "routing":"After the primary router checks write headers, refine only tenant candidates using the method and pathname. Validate theme_preference and compute synced in Blasto using only JSON-encoded preference fields."
     },
     "runtime":["shared/blasto.js","shared/answers.js","web/worker/blasto-runtime.ts","web/worker/blasto-program.ts","web/worker/blasto-node.mjs","web/worker/blasto-embedded.mjs"],
-    "invocation":"Use fresh memory, argv and stdout for each request. Pass the method category, header presence and write checks plus the URL pathname. Keep the initial route independent of credentials, body and query values. Separate intake commands process verified scope, query presence and JSON in fresh memory. Decision commands take a JSON fact map and return one ok or fail envelope. The host checks each answer against the shape listed for its operation in shared/answers.js and refuses with 503 on a trap, invalid JSON or any other shape. Mask API keys and issued secrets before intake checks. Never pass session credentials or print key material.",
-    "routing":"Classify public and authenticated health, Core authentication routes, trust, intake, confirmation and tenant dispatch. Require same-origin JSON for writes subject to local CORS and the signed backchannel logout exception. Reject unknown route results.",
+    "invocation":"Use fresh memory, argv and stdout for each request. Pass the method category, header presence and write checks plus the URL pathname. Keep the initial route independent of credentials, body and query values. Separate intake and GitHub commands process verified scope, query presence and JSON in fresh memory. Decision commands take a JSON fact map and return one ok or fail envelope. The host checks each answer against the shape listed for its operation in shared/answers.js and refuses with 503 on a trap, invalid JSON or any other shape. Mask API keys and issued secrets before intake checks. Never pass session credentials or print key material.",
+    "routing":"Classify public and authenticated health, Core authentication routes, trust, intake, GitHub repositories, confirmation and tenant dispatch. Require same-origin JSON for writes subject to local CORS and the signed backchannel logout exception. Reject unknown route results.",
     "decisions":"Decide model pinning, token claims, sessions, cookies, licensing, entitlements, authorization, standards, trust, remediation gates, replies and headers in web/blasto. Pass a password, token, session ID or secret only as a presence or kind fact. Refuse unknown decisions.",
     "host":"Keep only I/O in TypeScript and JavaScript: WebCrypto, fetch, bindings, storage, mail, streams, timers, URL and date parsing and checked regular expressions. Files under shared pass facts in and apply the answers. Never add a rule there.",
-    "tests":["shared/test/bridge.test.js","web/test/blasto.test.ts","web/test/fail-closed.test.ts","web/test/intake-worker.test.ts","web/test/runtime.test.ts","web/test/core-sso.test.tsx","web/test/worker.test.ts"]
+    "tests":["shared/test/bridge.test.js","web/test/blasto.test.ts","web/test/fail-closed.test.ts","web/test/intake-worker.test.ts","web/test/github-worker.test.ts","web/test/runtime.test.ts","web/test/core-sso.test.tsx","web/test/worker.test.ts"]
   },
   "app_switcher":{
     "endpoint":"GET /api/entitlements",
@@ -136,6 +136,8 @@
     "GET /api/attention","POST /api/attention/:id/resolve","POST /api/chief-of-staff/turn",
     "GET /api/sync/stream","POST /api/handoff/desk","POST /api/handoff/dismiss","GET /api/audit","GET /api/rbac/me",
     "POST /api/confirm","POST /api/undo",
+    "GET /api/github/repos",
+    "POST /api/github/repos",
     "GET /api/intake/bugs",
     "POST /api/intake/bugs",
     "POST /api/intake/bugs/:id/auto-fix",
@@ -189,9 +191,15 @@
     "limits":["daily_token_cap","requests_per_minute","max_open_prs","queue_backpressure_threshold","storm_breaker_window_seconds","storm_breaker_error_threshold"],
     "secrets":"Core encrypts per-tenant BYOK credentials. Keys are write-only. Reveal a new intake secret only on issue or rotation. Keep all intake data out of local snapshots, conversation, audit and outbox. Never automatically retry writes.",
     "attachments":"One optional PNG, JPEG or WebP data URL up to 512 KiB decoded. Core owns R2 storage. Preview HTTPS R2 images without referrers.",
-    "ui":["web/src/main.tsx","web/src/intake.tsx","web/src/intake.css"],
-    "feedback":"Offer submission from Overview and the navigation sheet with intake:submit. Use shared theme tokens and action feedback. Validate the current form on manual retry. Remove build retry while edits are unsaved.",
-    "tests":["web/test/intake.test.tsx","web/test/intake-worker.test.ts","shared/test/intake.test.js"]
+    "ui":["web/src/main.tsx","web/src/intake.tsx","web/src/intake.css","web/src/repo-picker.tsx","web/src/repo-picker.css"],
+    "feedback":"Offer submission from Overview and the navigation sheet with intake:submit. Use shared theme tokens and action feedback. Validate the current form on manual retry. Remove build retry while edits are unsaved. Pick the target repository from the searchable GitHub list, or create a private repository inline. If GitHub is not connected, accept owner/repository by hand.",
+    "tests":["web/test/intake.test.tsx","web/test/intake-worker.test.ts","web/test/repo-picker.test.tsx","web/test/github-worker.test.ts","shared/test/intake.test.js","shared/test/github.test.js"]
+  },
+  "github": {
+    "binding":"CORE","base":"/api/github/repos","contract":"contracts/api-v1.json",
+    "authorization":"After session, manifest and license verification use only the verified Core bearer or cc_session and the bound surface. Require intake:submit or intake:manage. Deny adapters, custom IDENTITY and CarPlay. Reject query parameters. Fail closed without Core.",
+    "list":"GET returns the Core repository array. Each item has full_name, private and an https://github.com html_url.",
+    "create":"POST {name, org?, description?, private?: true, auto_init?: true} returns HTTP 201 with repo, full_name, private and html_url."
   },
   "trust_guardrails": {
     "provider":"blastoinc/core/spec/trust-guardrails.blasto.blastospec",
