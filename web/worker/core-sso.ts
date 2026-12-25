@@ -121,14 +121,18 @@ async function start(url:URL,env:SsoConfig,cookies:string[]) {
   const state=random(),nonce=random(),verifier=random()
   const code_challenge=encode(new Uint8Array(await crypto.subtle.digest('SHA-256',utf8.encode(verifier))))
   cookies.push(setCookie('state',[state,nonce,verifier].join('.'),{}))
-  return redirect(decide('identity.authorize',{env:envFacts(env),origin:url.origin,state,nonce,code_challenge}).location)
+  return redirect(decide('identity.authorize',{env:envFacts(env),origin:url.origin,state,nonce,code_challenge,
+    prompt:url.searchParams.get('prompt')??''}).location)
 }
 async function callback(request:Request,url:URL,env:SsoConfig,cookies:string[]) {
   const [state,nonce,verifier]=readCookie(request,names().identity.state_cookie).split('.')
   cookies.push(setCookie('state','',{clear:true}))
   const code=url.searchParams.get('code')
-  const refused=decide<Step>('identity.callback',{state:Boolean(verifier)&&url.searchParams.get('state')===state,
-    error:url.searchParams.get('error'),code:Boolean(code)})
+  const matched=Boolean(verifier)&&url.searchParams.get('state')===state
+  const silent=decide<Reply|{location:string}|null>('identity.silent',{state:matched,error:url.searchParams.get('error')})
+  if(isReply(silent)) return send(silent)
+  if(silent) return redirect(silent.location)
+  const refused=decide<Step>('identity.callback',{state:matched,error:url.searchParams.get('error'),code:Boolean(code)})
   if(refused) return send(refused)
   const response=await post(env,'/token',{grant_type:'authorization_code',code:code!,code_verifier:verifier,
     redirect_uri:url.origin+names().identity.callback})

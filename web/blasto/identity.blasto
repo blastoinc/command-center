@@ -214,7 +214,14 @@ export function authorizeUrl(f: Facts): string {
             name === "scope" ? "openid profile email" : text(f, "/" + name);
         query += "&" + name + "=" + encodeForm(value);
     }
+    if (text(f, "/prompt") === "none") query += "&prompt=none";
     return done(object([textPair("location", issuerFor(f).stripSuffix("/") + "/authorize?" + query + "&code_challenge_method=S256")]));
+}
+// A silent Core check that cannot finish returns here so the sign-in card can appear once.
+export function silentReturn(f: Facts): string {
+    const error = text(f, "/error");
+    if (!among("login_required interaction_required consent_required", error) || !isTrue(f, "/state")) return done("null");
+    return done(object([textPair("location", "/?sso=checked")]));
 }
 export function callbackPlan(f: Facts): string {
     if (!isTrue(f, "/state")) return refuseSignIn("invalid_state", 400);

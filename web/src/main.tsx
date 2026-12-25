@@ -11,7 +11,8 @@ import helpEn from '../docs/en.md?raw'
 import helpEs from '../docs/es.md?raw'
 import {preferredLanguage} from './locale'
 import {Guardrails,discoverTrust,type Flags,type Screen} from './trust'
-import {SignIn,SignInErrorBanner,takeSignInError,type Auth} from './signin'
+import {SignIn,SignInErrorBanner,clearSignInGuards,markSignedOut,markSsoAttempted,shouldAutoSignIn,silentLoginUrl,
+  takeSignInError,takeSilentCheck,wasSignedOut,wasSsoAttempted,type Auth} from './signin'
 import {ActionButton,StatusStrip,SubmitButton,ThemeControl,explain,kit,mayLeave,submitForm} from './ui'
 import {AccountMenu,MenuButton,NavSheet,TopBar} from './shell'
 import {themeSync} from './theme'
@@ -69,6 +70,7 @@ function App(){
   const [failed,setFailed]=useState<boolean|'license_unavailable'>(false)
   const [auth,setAuth]=useState<Auth|null>(null)
   const [signInError,setSignInError]=useState(()=>takeSignInError(location.search,url=>history.replaceState(null,'',url)))
+  const [silentChecked]=useState(()=>takeSilentCheck(location.search,url=>history.replaceState(null,'',url)))
   const [report,setReport]=useState<Kind|null>(null)
   const [prompt,setPrompt]=useState('')
   const [screen,setScreen]=useState<Screen|null>(null)
@@ -82,6 +84,7 @@ function App(){
   const panels=useRef<Panels|null>(null)
   const sequence=useRef(0)
   const latest=useRef<Promise<boolean>>(Promise.resolve(false))
+  const ready=useRef(false)
   function open(screen:Screen|null){
     if(screen) panels.current?.close()
     setScreen(screen)
@@ -145,8 +148,31 @@ function App(){
     let logout:{logout_url:string}
     try{logout=await request('POST','/auth/logout',{})}
     catch{setLeaving(false);setFailed(true);setSignInError('identity_unavailable');return}
+    markSignedOut()
     // Core ends its own session and every other app's, then returns here.
     location.assign(logout.logout_url)
+  }
+  async function boot(){
+    try{
+      const me=await request('GET','/auth/session') as Auth
+      if(me.authenticated){
+        clearSignInGuards()
+        await refresh()
+        return
+      }
+      if(shouldAutoSignIn({authenticated:me.authenticated,sso_enabled:me.sso_enabled,signInError,
+        silentChecked,signedOut:wasSignedOut(),attempted:wasSsoAttempted()})){
+        markSsoAttempted()
+        location.assign(silentLoginUrl(me.sso_login_url))
+        return
+      }
+      if(me.sso_enabled){
+        setAuth(me)
+        setFailed(false)
+        return
+      }
+    }catch{}
+    await refresh()
   }
   // Leaving a changed form asks first.
   const go=(next:()=>void)=>()=>{if(mayLeave(t))next()}
@@ -154,8 +180,8 @@ function App(){
     kit().initTheme({onChange:theme.save})
     panels.current=factory(drawer.current!,request,refresh,()=>current.current,t,open,
       {explain:error=>explain(error,t),mayLeave:()=>mayLeave(t),onSection:setSection})
-    void refresh()
-    const timer=setInterval(refresh,30000)
+    void boot().finally(()=>{ready.current=true})
+    const timer=setInterval(()=>{if(ready.current)void refresh()},30000)
     return ()=>clearInterval(timer)
   },[])
   const signedIn=home!==null

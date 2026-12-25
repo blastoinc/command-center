@@ -113,6 +113,7 @@
     "aliases":{"url":"SSO_ISSUER_URL","client_id":"SSO_CLIENT_ID"},"default_client_id":"command-center",
     "native_client_ids":["command-center-desktop","command-center-mobile"],
     "browser_errors":"Failed browser GET /api/auth/sso/login and GET /api/auth/sso/callback requests redirect to /?signin_error= with a public error code. The sign-in card shows that failure in a high-contrast alert.",
+    "browser_resume":"GET /api/auth/session runs before the sign-in card. A valid cc_session loads the app. Without a local session, Command Center Web starts one GET /api/auth/sso/login?prompt=none check. Core login_required, interaction_required or consent_required returns to /?sso=checked. Explicit sign-out, a sign-in error, or a silent check that already ran shows the Sign in with Blasto Core card and does not redirect again.",
     "binding":"CORE","cookie":"cc_session","introspection_cache_seconds":15,
     "turnstile":{
       "optional":true,

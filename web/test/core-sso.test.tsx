@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs'
 import {renderToStaticMarkup} from 'react-dom/server'
 import worker from '../worker'
 import {nativeClients} from '../worker/sso'
-import {SignIn,SignInErrorBanner,takeSignInError} from '../src/signin'
+import {SignIn,SignInErrorBanner,shouldAutoSignIn,silentLoginUrl,takeSignInError,takeSilentCheck} from '../src/signin'
 import {admin,coreFixture} from './core-fixture'
 
 const core='https://core.example.test'
@@ -95,6 +95,7 @@ describe('browser sign-in through Core',()=>{
     expect(Object.fromEntries(target.searchParams)).toMatchObject({response_type:'code',client_id:client,
       redirect_uri:origin+'/api/auth/sso/callback',scope:'openid profile email',code_challenge_method:'S256'})
     expect(target.searchParams.get('code_challenge')).toMatch(/^[\w-]{43}$/)
+    expect(target.searchParams.get('prompt')).toBeNull()
     const cookie=response.headers.get('set-cookie')!
     expect(cookie).toMatch(/^blasto_sso_state=.+; Path=\/api\/auth\/sso; HttpOnly; SameSite=Lax; Max-Age=600; Secure$/)
     // The verifier must never leave the cookie.
@@ -534,6 +535,44 @@ it('reads a public sign-in error from the query and ignores unknown details',()=
   expect(takeSignInError('signin_error=not-a-real-error&keep=1',url=>seen.push(url))).toBe('sign_in_failed')
   expect(takeSignInError('',url=>seen.push(url))).toBe('')
   expect(seen[0]).not.toContain('signin_error')
+})
+it('loads the app when a session is already present and starts silent Core sign-in only once',()=>{
+  const open={authenticated:false,sso_enabled:true,signInError:'',silentChecked:false,signedOut:false,attempted:false}
+  expect(shouldAutoSignIn({...open,authenticated:true})).toBe(false)
+  expect(shouldAutoSignIn(open)).toBe(true)
+  expect(shouldAutoSignIn({...open,signInError:'access_denied'})).toBe(false)
+  expect(shouldAutoSignIn({...open,silentChecked:true})).toBe(false)
+  expect(shouldAutoSignIn({...open,signedOut:true})).toBe(false)
+  expect(shouldAutoSignIn({...open,attempted:true})).toBe(false)
+  expect(shouldAutoSignIn({...open,sso_enabled:false})).toBe(false)
+  expect(silentLoginUrl('/api/auth/sso/login')).toBe('/api/auth/sso/login?prompt=none')
+  const seen:string[]=[]
+  expect(takeSilentCheck('?sso=checked&keep=1',url=>seen.push(url))).toBe(true)
+  expect(takeSilentCheck('?sso=other',url=>seen.push(url))).toBe(false)
+  expect(seen).toEqual(['/?keep=1'])
+})
+it('opens home from a valid session cookie without a second sign-in',async()=>{
+  const cookie=await sso.signIn()
+  expect(await (await sso.send('/api/auth/session',undefined,{cookie})).json()).toMatchObject({authenticated:true,user:account})
+  expect((await sso.send('/api/home',undefined,{cookie})).status).toBe(200)
+  expect(await (await sso.send('/api/auth/session')).json()).toMatchObject({authenticated:false,sso_enabled:true})
+})
+it('starts a silent Core check and returns to the sign-in card when Core has no session',async()=>{
+  const started=await sso.send('/api/auth/sso/login?prompt=none')
+  expect(started.status).toBe(302)
+  const target=new URL(started.headers.get('location')!)
+  expect(target.searchParams.get('prompt')).toBe('none')
+  const cookie=started.headers.get('set-cookie')!.split(';')[0]
+  const missed=await worker.fetch(new Request(origin+'/api/auth/sso/callback?'+new URLSearchParams({
+    error:'login_required',state:target.searchParams.get('state')!}),{headers:{cookie}}),sso.env)
+  expect(missed.status).toBe(302)
+  expect(missed.headers.get('location')).toBe('/?sso=checked')
+  const again=await worker.fetch(new Request(origin+'/api/auth/sso/callback?'+new URLSearchParams({
+    error:'interaction_required',state:'other'}),{headers:{cookie}}),sso.env)
+  expect(again.status).toBe(400)
+  expect(await again.json()).toEqual({error:'invalid_state'})
+  const interactive=await sso.send('/api/auth/sso/login?prompt=login')
+  expect(new URL(interactive.headers.get('location')!).searchParams.get('prompt')).toBeNull()
 })
 it('returns browser sign-in failures to the login card',async()=>{
   const html={'accept':'text/html'}

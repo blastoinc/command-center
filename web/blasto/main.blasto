@@ -11,7 +11,7 @@ import { openTurn, planReply, turnBriefs, turnContext } from "./chief.blasto";
 import { admitAttempt, admits, laneAnswer, ledger, modelId, pinModel, planTurn, settle } from "./gateway.blasto";
 import { approvalNeeded, discovered, gateCommitted, gateDecision, gatePlan, isCsv, openTrust, previewCurrent, sendTrust, trustCatalog, trustRefusal, trustReply } from "./trust.blasto";
 import { adminOperator, switcher } from "./navigation.blasto";
-import { admitted, authorizeUrl, backchannel, browserFailure, callbackPlan, challengeResult, cookieRule, coreRefusal, identityCatalog, identitySettings, issuerReady, landed, loginFields, loginPlan, loginReply, logoutReply, projectSession, sessionLives, sessionReply, signInOutcome, signingKey, tokenClaims, tokenHeader, trustedKeys } from "./identity.blasto";
+import { admitted, authorizeUrl, backchannel, browserFailure, callbackPlan, challengeResult, cookieRule, coreRefusal, identityCatalog, identitySettings, issuerReady, landed, loginFields, loginPlan, loginReply, logoutReply, projectSession, sessionLives, sessionReply, signInOutcome, signingKey, silentReturn, tokenClaims, tokenHeader, trustedKeys } from "./identity.blasto";
 import { licenseAnswer, licenseFresh, licenseOutage, licensePlan, licenseState, licenseTerms, suspended } from "./billing.blasto";
 import { bucketReady, databaseUrl, hyperdriveBinding, identityEndpoint, mailServer, nativeRoute, objectBackend, objectKey, openNative, tenantKey } from "./adapters.blasto";
 import { alarmDelay, coreHeaders, exportHeaders, failureReply, forwardPlan, localAnswer, mailMessage, nativeStorage, openRequest, routeStep, serviceUrl, sessionStep, surfaceStep, tenantOpen, tenantState, tenantStep, workerStorage } from "./edge.blasto";
@@ -169,6 +169,7 @@ function identityDecision(op: string, f: Facts): string {
     if (op === "identity.browser") return browserFailure(f);
     if (op === "identity.cookie") return cookieRule(f);
     if (op === "identity.authorize") return authorizeUrl(f);
+    if (op === "identity.silent") return silentReturn(f);
     if (op === "identity.callback") return callbackPlan(f);
     if (op === "identity.landed") return landed(f);
     if (op === "identity.admitted") return admitted(f);
@@ -281,6 +282,12 @@ test(refused("identity.header", '{"/header/alg":"snone","/header/kid":"sk"}') ==
 test(refused("identity.header", '{"/header/alg":"sRS256","/header/kid":"sk","/header/crit":"a0"}') === true);
 test(refused("identity.header", '{"/header/alg":"sRS256","/header/kid":"sk","/header/typ":"sJWT","/type":"slogout+jwt"}') === true);
 test(refused("identity.issuer", '{"/env/CORE_SSO_URL":"shttp://core.test","/url/protocol":"shttp:","/url/plain":"b1"}') === true);
+test(ask("identity.authorize", '{"/env/CORE_SSO_URL":"shttps://core.test","/origin":"shttps://command.test","/state":"sstate","/nonce":"snonce","/code_challenge":"schallenge","/prompt":"snone"}').includes("prompt=none") === true);
+test(ask("identity.authorize", '{"/env/CORE_SSO_URL":"shttps://core.test","/origin":"shttps://command.test","/state":"sstate","/nonce":"snonce","/code_challenge":"schallenge","/prompt":"slogin"}').includes("prompt=login") === false);
+test(ask("identity.silent", '{"/state":"b1","/error":"slogin_required"}') === '{"ok":{"location":"/?sso=checked"}}');
+test(ask("identity.silent", '{"/state":"b1","/error":"sinteraction_required"}') === '{"ok":{"location":"/?sso=checked"}}');
+test(ask("identity.silent", '{"/state":"b1","/error":"saccess_denied"}') === '{"ok":null}');
+test(ask("identity.silent", '{"/state":"b0","/error":"slogin_required"}') === '{"ok":null}');
 test(refused("identity.discovery", '{"/env/CORE_SSO_URL":"shttps://core.test","/discovery/issuer":"shttps://core.test","/discovery/jwks_uri":"shttps://evil.test/keys"}') === true);
 
 // Licenses. Suspend at the deadline and trust a signature only for its own tenant.
