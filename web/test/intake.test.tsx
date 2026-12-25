@@ -3,6 +3,7 @@ import {act,type ReactNode} from 'react'
 import {createRoot,type Root} from 'react-dom/client'
 import {afterEach,beforeEach,expect,it,vi} from 'vitest'
 import {BugQueue,FeatureRequestQueue,Intake,IntakeSettings,SubmissionModal} from '../src/intake'
+import {resetRepoCache} from '../src/repo-picker'
 import {readFileSync} from 'node:fs'
 
 const catalog=(lang:string)=>JSON.parse(readFileSync('../shared/locales/'+lang+'.json','utf8')) as Record<string,string>
@@ -46,6 +47,7 @@ beforeEach(async()=>{
   document.body.innerHTML='<div id="root"></div>'
   root=createRoot(find('#root'))
   request.mockReset()
+  resetRepoCache()
 })
 afterEach(()=>{
   act(()=>root.unmount())
@@ -85,6 +87,7 @@ it('sorts severity, filters by source, repository and status and issues explicit
 it('shows all nine feature states, score breakdown and safe R2 previews, keeping edits separate from builds',async()=>{
   request.mockResolvedValue({feature_requests:[{...feature,title:'Charts',id:'f2',state:'needs_info',score:40},feature]})
   await render(<FeatureRequestQueue {...props}/>)
+  expect(request.mock.calls.filter(([,path])=>path==='/github/repos')).toHaveLength(1)
   expect(find('h3').textContent).toBe('Export')
   expect(all('article:first-of-type dd').map(x=>x.textContent)).toEqual(['32','30','25'])
   expect(find('article').textContent).toContain('105')

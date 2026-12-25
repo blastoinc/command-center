@@ -376,7 +376,12 @@ export function SubmissionModal({t,request,initial,close,submitted}:Props&{
     })
   }
   return <dialog ref={dialog} aria-labelledby="intake-submit-title" className="intake intake-dialog"
-    onCancel={e=>{e.preventDefault();if(!busy)close()}}>
+    onCancel={e=>{
+      e.preventDefault()
+      if(busy)return
+      if(dialog.current?.querySelector('.repo-picker [aria-expanded="true"], .repo-picker-new'))return
+      close()
+    }}>
     <h2 id="intake-submit-title">{t('intake_submit')}</h2>
     <form onSubmit={e=>submitIntake(e,t,submit)}>
       <fieldset className="intake-list" disabled={busy}>
