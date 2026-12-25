@@ -9,4 +9,5 @@ it('renders the Spanish billing lock with a renewal link',()=>{
   expect(html).toContain('blasto-topbar-nav')
   expect(html).toContain('Cerrar sesión')
   expect(html).toContain('aria-haspopup="menu"')
+  expect(html).toContain('app-grid')
 })
