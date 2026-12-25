@@ -122,6 +122,7 @@ const answers={
   'identity.browser':either(none,shape({location:filled})),
   'identity.cookie':shape({name:filled,attributes:x=>text(x)&&x.includes('; HttpOnly')&&x.includes('; SameSite=')}),
   'identity.authorize':shape({location:filled}),
+  'identity.silent':either(none,shape({location:filled})),
   'identity.callback':passed,
   'identity.landed':passed,
   'identity.admitted':passed,

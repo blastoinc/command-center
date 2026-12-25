@@ -53,12 +53,12 @@
     },
     {
       "method": "GET", "path": "/api/auth/sso/login", "public": true,
-      "description": "Open in a browser. Returns 302 to Core /authorize with state, nonce and an S256 challenge. Browser navigations that fail redirect to /?signin_error= with a public error code. Other clients receive AuthFailed.",
+      "description": "Open in a browser. Returns 302 to Core /authorize with state, nonce and an S256 challenge. Optional prompt=none asks Core for a silent check. Browser navigations that fail redirect to /?signin_error= with a public error code. Other clients receive AuthFailed.",
       "request": null, "response": {"$ref": "#/$defs/Empty"}
     },
     {
       "method": "GET", "path": "/api/auth/sso/callback", "public": true,
-      "description": "Redirect URI to register in Core. Sets the cc_session cookie and returns 302 to /. Returns 403 access_denied without access to Command Center. Browser navigations that fail redirect to /?signin_error= with a public error code. Other clients receive AuthFailed.",
+      "description": "Redirect URI to register in Core. Sets the cc_session cookie and returns 302 to /. A silent check that Core cannot complete returns 302 to /?sso=checked. Returns 403 access_denied without access to Command Center. Browser navigations that fail redirect to /?signin_error= with a public error code. Other clients receive AuthFailed.",
       "request": null, "response": {"$ref": "#/$defs/Empty"}
     },
     {

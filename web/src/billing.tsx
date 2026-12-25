@@ -1,4 +1,5 @@
 import {ActionButton,ThemeControl,explain,type Translate} from './ui'
+import {markSignedOut} from './signin'
 import {AppSwitcher} from './switcher'
 import {TopBar} from './shell'
 
@@ -19,6 +20,7 @@ export function Billing({url,lang,t:translate=key=>key,check=async()=>true,signO
     if(signOut){signOut();return}
     const logout=await fetch('/api/auth/logout',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})
       .then(result=>result.json()).catch(()=>null) as {logout_url?:string}|null
+    markSignedOut()
     location.assign(logout?.logout_url||'/')
   }
   return <>

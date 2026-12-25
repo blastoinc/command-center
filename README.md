@@ -117,6 +117,8 @@ At sign-in or session exchange, Blasto Core signs the top-level `surface` or `cc
 
 Blasto Core is the only account store. `GET /api/auth/sso/login` starts an authorization code flow with PKCE and the callback sets the HttpOnly `cc_session` cookie. It holds the Core session ID, its expiry and an HMAC. The Worker checks the session and the current `command_center` role with Core `/introspect` and keeps the answer in memory for up to 15 seconds. If Core is unavailable, browser sessions are refused.
 
+When the browser opens Command Center Web, it first reads `GET /api/auth/session`. A valid `cc_session` loads the app and never shows the sign-in card. If there is no local session, the page starts one silent Core check with `GET /api/auth/sso/login?prompt=none`. Core completes that check when its own session is still active. After an explicit sign-out, a failed sign-in, or a silent check that did not create a session, Command Center Web shows the Sign in with Blasto Core card and does not start another automatic redirect.
+
 Sign-out revokes the Core session and then opens Core `/logout`, which signs the user out of every app. Core also reports ended sessions to `/api/auth/sso/backchannel-logout`. Existing clients can still post a username or email and password to `/api/auth/login`, which passes them to Core. When Turnstile is configured, that password route also requires a valid `cf-turnstile-response`. Browser PKCE sign-in and bearer tokens are unchanged. See [Self-hosting](docs/self-hosting.md#browser-sign-in) for setup.
 
 Core can allow or deny individual `command_center` permissions. The Worker reports these in `/api/auth/session` but authorizes resources by role and scope. To restrict someone, change their role in Core.
