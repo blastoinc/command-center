@@ -159,9 +159,13 @@ function parseBlocks(lines,depth=0){
         }
         const nested=[];
         while(i<lines.length){
-          const child=bullet(lines[i])||numbered(lines[i]);
-          if(!child||child.indent<=next.indent) break;
-          nested.push(lines[i]);
+          const line=lines[i];
+          if(!line.trim()) break;
+          const child=bullet(line)||numbered(line);
+          if(child){
+            if(child.indent<=next.indent) break;
+          }else if(indentOf(line)<=next.indent) break;
+          nested.push(line);
           i++;
         }
         items.push({text:text.join(' '),blocks:nested.length?parseBlocks(nested,depth):[]});
@@ -194,9 +198,30 @@ function parseBlocks(lines,depth=0){
   return blocks;
 }
 
+function indentOf(line){
+  const match=/^\s*/.exec(line);
+  return match?match[0].length:0;
+}
+
+function skipCode(source,i){
+  if(source[i]!=='`') return -1;
+  let size=1;
+  while(source[i+size]==='`') size++;
+  const close=source.indexOf('`'.repeat(size),i+size);
+  if(close>i+size-1&&source.slice(close,close+size)==='`'.repeat(size)&&source[close+size]!=='`')
+    return close+size;
+  return -1;
+}
+
 function takeUntil(source,start,mark){
-  const end=source.indexOf(mark,start);
-  return end<0?null:end;
+  let i=start;
+  while(i<source.length){
+    const after=skipCode(source,i);
+    if(after>i){i=after;continue;}
+    if(source.startsWith(mark,i)) return i;
+    i++;
+  }
+  return null;
 }
 
 function closeParen(source,start){
@@ -214,9 +239,11 @@ function closeParen(source,start){
 
 function linkDestination(raw){
   const text=String(raw??'').trim();
-  if(text.startsWith('<')){
-    const end=text.indexOf('>');
-    return end>1?text.slice(1,end):'';
+  const angled=text.startsWith('&lt;')?'&lt;':text.startsWith('<')?'<':null;
+  if(angled){
+    const close=angled==='&lt;'?'&gt;':'>';
+    const end=text.indexOf(close,angled.length);
+    return end>angled.length?text.slice(angled.length,end):'';
   }
   let i=0;
   while(i<text.length&&!/\s/.test(text[i])) i++;
@@ -233,15 +260,13 @@ function parseInline(source){
     else nodes.push({type:'text',text});
   };
   while(i<source.length){
-    if(source[i]==='`' ){
+    const codeEnd=skipCode(source,i);
+    if(codeEnd>i){
       let size=1;
       while(source[i+size]==='`') size++;
-      const close=source.indexOf('`'.repeat(size),i+size);
-      if(close>i+size-1&&source.slice(close,close+size)==='`'.repeat(size)&&source[close+size]!=='`'){
-        nodes.push({type:'code',text:source.slice(i+size,close)});
-        i=close+size;
-        continue;
-      }
+      nodes.push({type:'code',text:source.slice(i+size,codeEnd-size)});
+      i=codeEnd;
+      continue;
     }
     if(source.startsWith('~~',i)){
       const end=takeUntil(source,i+2,'~~');
@@ -353,7 +378,9 @@ export function renderMarkdown(source){
 export function hasMarkdown(source){
   const text=String(source??'');
   return /(^|\n) {0,3}(#{1,6}\s|[-*+]\s|\d{1,9}\.\s|>\s|```|~~~|\|.+\|)/.test(text)||
-    /(\*\*|__|~~|`|\[[^\]]+\]\([^)]+\)|https?:\/\/|mailto:)/i.test(text);
+    /(\*\*|__|~~|`|\[[^\]]+\]\([^)]+\)|https?:\/\/|mailto:)/i.test(text)||
+    /(^|[^*])\*[^*\s][^*]*\*(?!\*)/.test(text)||
+    /(^|[^A-Za-z0-9])_[^_\s][^_]*_(?![A-Za-z0-9])/.test(text);
 }
 
 function appendInline(parent,nodes){
