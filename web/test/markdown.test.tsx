@@ -1,0 +1,176 @@
+// @vitest-environment jsdom
+import {readFileSync} from 'node:fs'
+import {resolve} from 'node:path'
+import {act} from 'react'
+import {createRoot,type Root} from 'react-dom/client'
+import {afterEach,beforeEach,expect,it,vi} from 'vitest'
+import {escapeHtml,hasMarkdown,markdownElement,renderMarkdown} from '../src/markdown-render.js'
+import {Markdown,MarkdownBody} from '../src/markdown'
+import {BugQueue,FeatureRequestQueue} from '../src/intake'
+
+const en=JSON.parse(readFileSync(resolve(process.cwd(),'../shared/locales/en.json'),'utf8')) as Record<string,string>
+const t=(key:string)=>en[key]??key
+const sample=[
+  '# Title',
+  '',
+  'A **bold** and *italic* and ~~struck~~ word with `code`.',
+  '',
+  '- one',
+  '- two',
+  '',
+  '1. first',
+  '2. second',
+  '',
+  '> quoted',
+  '',
+  '```',
+  'const x = 1',
+  '```',
+  '',
+  'See [docs](https://example.com/docs) and [mail](mailto:help@example.com).',
+  '',
+  '| Name | Role |',
+  '| --- | --- |',
+  '| Ada | Owner |'
+].join('\n')
+
+let root:Root
+const find=<T extends HTMLElement=HTMLElement>(selector:string)=>document.querySelector<T>(selector)!
+
+beforeEach(async()=>{
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true)
+  vi.stubGlobal('CSS',{escape:(value:string)=>value})
+  vi.stubGlobal('matchMedia',()=>({matches:true,addEventListener(){}}))
+  document.body.innerHTML='<div id="root"></div><aside hidden></aside>'
+  // @ts-ignore The vendored kit is a classic script without exports.
+  await import('../src/blasto-ui/blasto-ui.js')
+  // @ts-ignore
+  await import('../src/panels.js')
+  root=createRoot(find('#root'))
+})
+afterEach(()=>{
+  act(()=>root.unmount())
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+it('escapes raw HTML before any Markdown markup is applied',()=>{
+  expect(escapeHtml('<script>alert(1)</script>')).toBe('&lt;script&gt;alert(1)&lt;/script&gt;')
+  const html=renderMarkdown('Hello <img src=x onerror=alert(1)> **world**')
+  expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;')
+  expect(html).toContain('<strong>world</strong>')
+  expect(html).not.toContain('<img')
+  expect(html).not.toContain('<script')
+})
+
+it('renders headings, emphasis, lists, quotes, code, links and tables',()=>{
+  const html=renderMarkdown(sample)
+  expect(html).toContain('<h1>Title</h1>')
+  expect(html).toContain('<strong>bold</strong>')
+  expect(html).toContain('<em>italic</em>')
+  expect(html).toContain('<del>struck</del>')
+  expect(html).toContain('<code>code</code>')
+  expect(html).toContain('<ul><li>one</li><li>two</li></ul>')
+  expect(html).toContain('<ol><li>first</li><li>second</li></ol>')
+  expect(html).toContain('<blockquote><p>quoted</p></blockquote>')
+  expect(html).toContain('<pre><code>const x = 1</code></pre>')
+  expect(html).toContain('<a href="https://example.com/docs" target="_blank" rel="noopener noreferrer">docs</a>')
+  expect(html).toContain('<a href="mailto:help@example.com" target="_blank" rel="noopener noreferrer">mail</a>')
+  expect(html).toContain('<table>')
+  expect(html).toContain('<th>Name</th>')
+  expect(html).toContain('<td>Ada</td>')
+})
+
+it('keeps only http, https and mailto links clickable',()=>{
+  const html=renderMarkdown([
+    '[ok](http://example.com)',
+    '[js](javascript:alert(1))',
+    '[data](data:text/html,hi)',
+    '[vb](vbscript:msgbox)',
+    '[rel](/local)',
+    '[proto](//evil.test)',
+    '[mail](mailto:ok@example.com)'
+  ].join('\n\n'))
+  expect(html).toContain('href="http://example.com/"')
+  expect(html).toContain('href="mailto:ok@example.com"')
+  expect(html).not.toContain('href="javascript:')
+  expect(html).not.toContain('href="data:')
+  expect(html).not.toContain('href="vbscript:')
+  expect(html).not.toContain('href="/local"')
+  expect(html).not.toContain('href="//evil.test"')
+  expect(html).toContain('[js](javascript:alert(1))')
+})
+
+it('does not treat Markdown markers inside code as markup',()=>{
+  const html=renderMarkdown('Use `**not bold**` and\n\n```\n# not a heading\n```')
+  expect(html).toContain('<code>**not bold**</code>')
+  expect(html).toContain('<pre><code># not a heading</code></pre>')
+  expect(html).not.toContain('<strong>not bold</strong>')
+  expect(html).not.toContain('<h1>')
+})
+
+it('detects Markdown and leaves plain descriptions unchanged',()=>{
+  expect(hasMarkdown('Export CSV')).toBe(false)
+  expect(hasMarkdown('**Export** CSV')).toBe(true)
+  act(()=>root.render(<MarkdownBody text="Export CSV"/>))
+  expect(find('#root p').textContent).toBe('Export CSV')
+  expect(find('#root .markdown')).toBeNull()
+  act(()=>root.render(<Markdown text={'**Safe** <b>no</b>'}/>))
+  expect(find('#root strong').textContent).toBe('Safe')
+  expect(find('#root').innerHTML).toContain('&lt;b&gt;no&lt;/b&gt;')
+  expect(find('#root b')).toBeNull()
+})
+
+it('builds a DOM tree without interpreting HTML',()=>{
+  const node=markdownElement('<script>alert(1)</script>\n\n**Hi**')
+  document.body.append(node)
+  expect(node.querySelector('script')).toBeNull()
+  expect(node.textContent).toContain('<script>alert(1)</script>')
+  expect(node.querySelector('strong')!.textContent).toBe('Hi')
+})
+
+it('renders Help, Chief of Staff replies and history as Markdown',async()=>{
+  const home={
+    me:{permissions:[]},
+    history:[{prompt:'Status?',text:'**Ready** <i>now</i>'}]
+  }
+  const drawer=find('aside')
+  const panels=(globalThis as any).createPanels(drawer,async()=>({text:'# Done\n\nSee [site](https://blasto.dev)'}),
+    async()=>true,()=>home,t,null,{explain:(error:unknown)=>error as Error})
+  panels.help('## Start\n\nRead **this**.\n\n<script>alert(1)</script>')
+  expect(drawer.querySelector('.markdown h2')!.textContent).toBe('Start')
+  expect(drawer.querySelector('.markdown strong')!.textContent).toBe('this')
+  expect(drawer.querySelector('script')).toBeNull()
+  expect(drawer.textContent).toContain('<script>alert(1)</script>')
+  panels.history()
+  expect(drawer.querySelector('.markdown strong')!.textContent).toBe('Ready')
+  expect(drawer.querySelector('i')).toBeNull()
+  expect(drawer.textContent).toContain('<i>now</i>')
+  await panels.run('/chief-of-staff/turn',{prompt:'Go'})
+  expect(drawer.querySelector('.reply h1')!.textContent).toBe('Done')
+  expect(drawer.querySelector<HTMLAnchorElement>('.reply a')!.href).toBe('https://blasto.dev/')
+})
+
+it('renders Markdown in bug and feature descriptions and keeps unsafe HTML inert',async()=>{
+  const request=vi.fn(async(_method:string,path:string)=>{
+    if(path==='/intake/bugs') return {bugs:[{
+      id:'x',title:'Inbox',description:'**Broken** <img src=x onerror=alert(1)>',severity:85,source:'cloudflare',
+      status:'open',repo:'a/b',occurrences:1,blast_radius:'1 store',blastospec_violation:false,stack_trace:'',repro:'',pr_url:''
+    }]}
+    if(path==='/intake/feature-requests') return {feature_requests:[{
+      id:'f1',title:'Export',description:'Need [CSV](javascript:alert(1)) and `code`',scope:'CSV',target_repo:'a/b',
+      state:'ready',scores:{completeness:32,product_fit:30,blastospec_alignment:25},score:87,demand_count:1,
+      duplicate_count:0,missing:'',screenshots:[],pr_url:''
+    }]}
+    return {}
+  })
+  const props={request,t,lang:'en',manage:false}
+  await act(async()=>root.render(<BugQueue {...props}/>))
+  expect(find('#root .markdown strong').textContent).toBe('Broken')
+  expect(find('#root img')).toBeNull()
+  expect(find('#root').innerHTML).toContain('&lt;img src=x onerror=alert(1)&gt;')
+  await act(async()=>root.render(<FeatureRequestQueue {...props}/>))
+  expect(find('#root .markdown code').textContent).toBe('code')
+  expect(find('#root a')).toBeNull()
+  expect(find('#root').textContent).toContain('[CSV](javascript:alert(1))')
+})

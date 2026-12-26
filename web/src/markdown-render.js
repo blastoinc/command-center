@@ -1,0 +1,397 @@
+'use strict';
+// XSS-safe Markdown. Escape raw HTML first, then emit only a fixed set of tags.
+
+const ESCAPE={
+  '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
+};
+const UNESCAPE={
+  amp:'&',lt:'<',gt:'>',quot:'"','#39':"'"
+};
+
+export function escapeHtml(value){
+  return String(value??'').replace(/[&<>"']/g,ch=>ESCAPE[ch]);
+}
+
+function unescapeHtml(value){
+  return String(value??'').replace(/&(?:amp|lt|gt|quot|#39);/g,entity=>UNESCAPE[entity.slice(1,-1)]);
+}
+
+function safeHref(raw){
+  const href=unescapeHtml(String(raw??'')).trim();
+  if(!href||/[\u0000-\u001F\u007F\s<>"'`]/.test(href)) return null;
+  try{
+    const url=new URL(href);
+    if(url.protocol==='http:'||url.protocol==='https:'){
+      if(url.username||url.password) return null;
+      return url.href;
+    }
+    if(url.protocol==='mailto:'){
+      if(!url.pathname||url.pathname.includes('..')) return null;
+      return href;
+    }
+  }catch{}
+  return null;
+}
+
+function fence(line){
+  const match=/^ {0,3}(`{3,}|~{3,})([^`]*)$/.exec(line);
+  return match?{mark:match[1][0],size:match[1].length,info:match[2].trim()}:null;
+}
+
+function heading(line){
+  const match=/^ {0,3}(#{1,6})(?:\s+|$)(.*)$/.exec(line);
+  if(!match) return null;
+  return {level:match[1].length,text:match[2].replace(/\s+#+\s*$/,'').trim()};
+}
+
+function quote(line){
+  const match=/^ {0,3}&gt;(?: (.*)|$)/.exec(line);
+  return match?match[1]??'':null;
+}
+
+function bullet(line){
+  const match=/^(\s*)([-*+])\s+(.*)$/.exec(line);
+  return match?{indent:match[1].length,ordered:false,text:match[3]}:null;
+}
+
+function numbered(line){
+  const match=/^(\s*)(\d{1,9})\.\s+(.*)$/.exec(line);
+  return match?{indent:match[1].length,ordered:true,start:Number(match[2]),text:match[3]}:null;
+}
+
+function tableRow(line){
+  const trimmed=line.trim();
+  if(!trimmed.includes('|')) return null;
+  const body=trimmed.replace(/^\|/,'').replace(/\|$/,'');
+  return body.split('|').map(cell=>cell.trim());
+}
+
+function tableAlign(line){
+  const cells=tableRow(line);
+  if(!cells||!cells.length) return null;
+  const align=[];
+  for(const cell of cells){
+    if(!/^:?-{3,}:?$/.test(cell)) return null;
+    align.push(cell.startsWith(':')&&cell.endsWith(':')?'center':cell.endsWith(':')?'right':cell.startsWith(':')?'left':'');
+  }
+  return align;
+}
+
+function isBlockStart(line,next){
+  return !line.trim()||!!fence(line)||!!heading(line)||quote(line)!=null||!!bullet(line)||!!numbered(line)||
+    (tableRow(line)&&tableAlign(next||''));
+}
+
+function parseBlocks(lines){
+  const blocks=[];
+  let i=0;
+  while(i<lines.length){
+    const line=lines[i];
+    if(!line.trim()){i++;continue;}
+    const open=fence(line);
+    if(open){
+      const body=[];
+      i++;
+      while(i<lines.length){
+        const close=fence(lines[i]);
+        if(close&&close.mark===open.mark&&close.size>=open.size&&!close.info){i++;break;}
+        body.push(lines[i]);
+        i++;
+      }
+      blocks.push({type:'code',text:body.join('\n')});
+      continue;
+    }
+    const head=heading(line);
+    if(head){
+      blocks.push({type:'heading',level:head.level,text:head.text});
+      i++;
+      continue;
+    }
+    if(quote(line)!=null){
+      const quoted=[];
+      while(i<lines.length&&quote(lines[i])!=null){
+        quoted.push(quote(lines[i]));
+        i++;
+      }
+      blocks.push({type:'quote',blocks:parseBlocks(quoted)});
+      continue;
+    }
+    const item=bullet(line)||numbered(line);
+    if(item){
+      const ordered=item.ordered;
+      const start=item.start||1;
+      const items=[];
+      while(i<lines.length){
+        const next=bullet(lines[i])||numbered(lines[i]);
+        if(!next||next.ordered!==ordered||next.indent>item.indent+1) break;
+        if(next.indent<item.indent) break;
+        const text=[next.text];
+        i++;
+        while(i<lines.length&&lines[i].trim()&&!isBlockStart(lines[i],lines[i+1])&&
+          !(bullet(lines[i])||numbered(lines[i]))){
+          text.push(lines[i].trim());
+          i++;
+        }
+        const nested=[];
+        while(i<lines.length){
+          const child=bullet(lines[i])||numbered(lines[i]);
+          if(!child||child.indent<=next.indent) break;
+          nested.push(lines[i]);
+          i++;
+        }
+        items.push({text:text.join(' '),blocks:nested.length?parseBlocks(nested):[]});
+      }
+      blocks.push({type:'list',ordered,start,items});
+      continue;
+    }
+    const align=tableAlign(lines[i+1]||'');
+    const header=tableRow(line);
+    if(header&&align&&header.length===align.length){
+      const rows=[];
+      i+=2;
+      while(i<lines.length){
+        const row=tableRow(lines[i]);
+        if(!row) break;
+        rows.push(align.map((_,index)=>row[index]??''));
+        i++;
+      }
+      blocks.push({type:'table',align,header,rows});
+      continue;
+    }
+    const para=[line.trim()];
+    i++;
+    while(i<lines.length&&lines[i].trim()&&!isBlockStart(lines[i],lines[i+1])){
+      para.push(lines[i].trim());
+      i++;
+    }
+    blocks.push({type:'paragraph',text:para.join(' ')});
+  }
+  return blocks;
+}
+
+function takeUntil(source,start,mark){
+  const end=source.indexOf(mark,start);
+  return end<0?null:end;
+}
+
+function parseInline(source){
+  const nodes=[];
+  let i=0;
+  const pushText=text=>{
+    if(!text) return;
+    const last=nodes[nodes.length-1];
+    if(last?.type==='text') last.text+=text;
+    else nodes.push({type:'text',text});
+  };
+  while(i<source.length){
+    if(source[i]==='`' ){
+      let size=1;
+      while(source[i+size]==='`') size++;
+      const close=source.indexOf('`'.repeat(size),i+size);
+      if(close>i+size-1&&source.slice(close,close+size)==='`'.repeat(size)&&source[close+size]!=='`'){
+        nodes.push({type:'code',text:source.slice(i+size,close)});
+        i=close+size;
+        continue;
+      }
+    }
+    if(source.startsWith('~~',i)){
+      const end=takeUntil(source,i+2,'~~');
+      if(end!=null&&end>i+2){
+        nodes.push({type:'del',children:parseInline(source.slice(i+2,end))});
+        i=end+2;
+        continue;
+      }
+    }
+    const strong=source.startsWith('**',i)?'**':source.startsWith('__',i)?'__':null;
+    if(strong){
+      const end=takeUntil(source,i+2,strong);
+      if(end!=null&&end>i+2){
+        nodes.push({type:'strong',children:parseInline(source.slice(i+2,end))});
+        i=end+2;
+        continue;
+      }
+    }
+    if((source[i]==='*'||source[i]==='_')&&source[i+1]!==source[i]){
+      const mark=source[i];
+      const end=takeUntil(source,i+1,mark);
+      if(end!=null&&end>i+1&&source[end+1]!==mark){
+        const before=source[i-1]||'';
+        const after=source[end+1]||'';
+        const word=/[A-Za-z0-9]/;
+        if(!(mark==='_'&&word.test(before)&&word.test(after))){
+          nodes.push({type:'em',children:parseInline(source.slice(i+1,end))});
+          i=end+1;
+          continue;
+        }
+      }
+    }
+    if(source[i]==='['){
+      const labelEnd=source.indexOf(']',i+1);
+      if(labelEnd>i+1&&source[labelEnd+1]==='('){
+        const hrefEnd=source.indexOf(')',labelEnd+2);
+        if(hrefEnd>labelEnd+2){
+          const href=safeHref(source.slice(labelEnd+2,hrefEnd).trim());
+          const label=source.slice(i+1,labelEnd);
+          if(href){
+            nodes.push({type:'link',href,children:parseInline(label)});
+            i=hrefEnd+1;
+            continue;
+          }
+          pushText(source.slice(i,hrefEnd+1));
+          i=hrefEnd+1;
+          continue;
+        }
+      }
+    }
+    const auto=/^(https?:\/\/[^\s<]+|mailto:[^\s<]+)/i.exec(source.slice(i));
+    if(auto&&(i===0||/[\s(]/.test(source[i-1]))){
+      const shown=auto[1].replace(/[),.;:!?]+$/,'');
+      const href=safeHref(shown);
+      if(href){
+        nodes.push({type:'link',href,children:[{type:'text',text:shown}]});
+        i+=shown.length;
+        continue;
+      }
+    }
+    pushText(source[i]);
+    i++;
+  }
+  return nodes;
+}
+
+function renderInline(nodes){
+  return nodes.map(node=>{
+    if(node.type==='text') return node.text;
+    if(node.type==='code') return '<code>'+node.text+'</code>';
+    if(node.type==='strong') return '<strong>'+renderInline(node.children)+'</strong>';
+    if(node.type==='em') return '<em>'+renderInline(node.children)+'</em>';
+    if(node.type==='del') return '<del>'+renderInline(node.children)+'</del>';
+    if(node.type==='link')
+      return '<a href="'+escapeHtml(node.href)+'" target="_blank" rel="noopener noreferrer">'+renderInline(node.children)+'</a>';
+    return '';
+  }).join('');
+}
+
+function renderBlocks(blocks){
+  return blocks.map(block=>{
+    if(block.type==='heading') return '<h'+block.level+'>'+renderInline(parseInline(block.text))+'</h'+block.level+'>';
+    if(block.type==='paragraph') return '<p>'+renderInline(parseInline(block.text))+'</p>';
+    if(block.type==='code') return '<pre><code>'+block.text+'</code></pre>';
+    if(block.type==='quote') return '<blockquote>'+renderBlocks(block.blocks)+'</blockquote>';
+    if(block.type==='list'){
+      const tag=block.ordered?'ol':'ul';
+      const start=block.ordered&&block.start!==1?' start="'+block.start+'"':'';
+      return '<'+tag+start+'>'+block.items.map(item=>{
+        const nested=item.blocks.length?renderBlocks(item.blocks):'';
+        return '<li>'+renderInline(parseInline(item.text))+nested+'</li>';
+      }).join('')+'</'+tag+'>';
+    }
+    if(block.type==='table'){
+      const cell=(tag,text,align)=>'<'+tag+(align?' align="'+align+'"':'')+'>'+renderInline(parseInline(text))+'</'+tag+'>';
+      return '<table><thead><tr>'+block.header.map((text,i)=>cell('th',text,block.align[i])).join('')+
+        '</tr></thead><tbody>'+block.rows.map(row=>'<tr>'+row.map((text,i)=>cell('td',text,block.align[i])).join('')+'</tr>').join('')+
+        '</tbody></table>';
+    }
+    return '';
+  }).join('');
+}
+
+export function renderMarkdown(source){
+  const escaped=escapeHtml(source);
+  return renderBlocks(parseBlocks(escaped.replace(/\r\n?/g,'\n').split('\n')));
+}
+
+export function hasMarkdown(source){
+  const text=String(source??'');
+  return /(^|\n) {0,3}(#{1,6}\s|[-*+]\s|\d{1,9}\.\s|>\s|```|~~~|\|.+\|)/.test(text)||
+    /(\*\*|__|~~|`|\[[^\]]+\]\([^)]+\)|https?:\/\/|mailto:)/i.test(text);
+}
+
+function appendInline(parent,nodes){
+  for(const node of nodes){
+    if(node.type==='text') parent.append(document.createTextNode(unescapeHtml(node.text)));
+    else if(node.type==='code'){
+      const code=document.createElement('code');
+      code.textContent=unescapeHtml(node.text);
+      parent.append(code);
+    }else if(node.type==='link'){
+      const link=document.createElement('a');
+      link.href=node.href;
+      link.target='_blank';
+      link.rel='noopener noreferrer';
+      appendInline(link,node.children);
+      parent.append(link);
+    }else{
+      const tag=node.type==='strong'?'strong':node.type==='em'?'em':'del';
+      const el=document.createElement(tag);
+      appendInline(el,node.children);
+      parent.append(el);
+    }
+  }
+}
+
+function appendBlocks(parent,blocks){
+  for(const block of blocks){
+    if(block.type==='heading'){
+      const el=document.createElement('h'+block.level);
+      appendInline(el,parseInline(block.text));
+      parent.append(el);
+    }else if(block.type==='paragraph'){
+      const el=document.createElement('p');
+      appendInline(el,parseInline(block.text));
+      parent.append(el);
+    }else if(block.type==='code'){
+      const pre=document.createElement('pre');
+      const code=document.createElement('code');
+      code.textContent=unescapeHtml(block.text);
+      pre.append(code);
+      parent.append(pre);
+    }else if(block.type==='quote'){
+      const el=document.createElement('blockquote');
+      appendBlocks(el,block.blocks);
+      parent.append(el);
+    }else if(block.type==='list'){
+      const el=document.createElement(block.ordered?'ol':'ul');
+      if(block.ordered&&block.start!==1) el.start=block.start;
+      for(const item of block.items){
+        const li=document.createElement('li');
+        appendInline(li,parseInline(item.text));
+        if(item.blocks.length) appendBlocks(li,item.blocks);
+        el.append(li);
+      }
+      parent.append(el);
+    }else if(block.type==='table'){
+      const table=document.createElement('table');
+      const thead=document.createElement('thead');
+      const head=document.createElement('tr');
+      block.header.forEach((text,i)=>{
+        const th=document.createElement('th');
+        if(block.align[i]) th.align=block.align[i];
+        appendInline(th,parseInline(text));
+        head.append(th);
+      });
+      thead.append(head);
+      const tbody=document.createElement('tbody');
+      for(const row of block.rows){
+        const tr=document.createElement('tr');
+        row.forEach((text,i)=>{
+          const td=document.createElement('td');
+          if(block.align[i]) td.align=block.align[i];
+          appendInline(td,parseInline(text));
+          tr.append(td);
+        });
+        tbody.append(tr);
+      }
+      table.append(thead,tbody);
+      parent.append(table);
+    }
+  }
+}
+
+export function markdownElement(source,className){
+  const box=document.createElement('div');
+  box.className=className?('markdown '+className):'markdown';
+  const escaped=escapeHtml(source);
+  appendBlocks(box,parseBlocks(escaped.replace(/\r\n?/g,'\n').split('\n')));
+  return box;
+}

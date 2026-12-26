@@ -48,7 +48,8 @@
         "theme-head-snippet.html":"e54421472c564506c2eb04c2bb6c5d06719e98ed1bb0647e5c5d6fa51d27fdf6"
       }
     },
-    "files":["web/index.html","web/src/ui.tsx","web/src/theme.ts","web/src/main.tsx","web/src/panels.js","web/src/trust.tsx","web/src/billing.tsx","web/src/signin.tsx","web/src/styles.css"],
+    "files":["web/index.html","web/src/ui.tsx","web/src/theme.ts","web/src/main.tsx","web/src/panels.js","web/src/markdown-render.js","web/src/markdown-render.d.ts","web/src/markdown.tsx","web/src/trust.tsx","web/src/billing.tsx","web/src/signin.tsx","web/src/styles.css"],
+    "markdown":"Escape raw HTML first, then render headings, emphasis, strikethrough, lists, blockquotes, inline code, fenced code, tables and links. Make a link clickable only for http, https or mailto. Use this renderer for Chief of Staff replies and history, the Help guide, and bug or feature descriptions that contain Markdown.",
     "module":{"id":"command-center","attributes":["data-module","data-blasto-module"],"rule":"Set both on <html>. Take every color from the shared tokens. Do not add a separate palette."},
     "theme":{
       "setting":"theme_preference","values":["system","light","dark"],"default":"system",
@@ -74,7 +75,7 @@
       "overflow":"No page overflow from 320px. Long previews scroll or wrap inside their card.",
       "controls":"44px touch targets and 16px inputs."
     },
-    "tests":["web/test/ui.test.tsx","web/test/app.test.tsx","web/test/core-sso.test.tsx"]
+    "tests":["web/test/ui.test.tsx","web/test/app.test.tsx","web/test/core-sso.test.tsx","web/test/markdown.test.tsx"]
   },
   "distribution": {"compiled_only":true,"minified":true,"source_maps":false,"verify":"scripts/verify-compiled.mjs"},
   "storage": {
@@ -202,7 +203,7 @@
     "limits":["daily_token_cap","requests_per_minute","max_open_prs","queue_backpressure_threshold","storm_breaker_window_seconds","storm_breaker_error_threshold"],
     "secrets":"Core encrypts per-tenant BYOK credentials. Keys are write-only. Reveal a new intake secret only on issue or rotation. Keep all intake data out of local snapshots, conversation, audit and outbox. Never automatically retry writes.",
     "attachments":"One optional PNG, JPEG or WebP data URL up to 512 KiB decoded. Core owns R2 storage. Preview HTTPS R2 images without referrers.",
-    "ui":["web/src/main.tsx","web/src/intake.tsx","web/src/intake.css","web/src/repo-picker.tsx","web/src/repo-picker.css"],
+    "ui":["web/src/main.tsx","web/src/intake.tsx","web/src/intake.css","web/src/repo-picker.tsx","web/src/repo-picker.css","web/src/markdown-render.js","web/src/markdown-render.d.ts","web/src/markdown.tsx"],
     "feedback":"Offer submission from the navigation sheet with intake:submit. Use shared theme tokens and action feedback. Validate the current form on manual retry. Open the pull request automatically after approval. If Core blocks that request, show the returned reason and any supportive response. Do not start the same automatic build twice after a refresh. Pick the target repository from the searchable GitHub list, or create a private repository inline. If GitHub is not connected, accept owner/repository by hand.",
     "tests":["web/test/intake.test.tsx","web/test/intake-worker.test.ts","web/test/repo-picker.test.tsx","web/test/github-worker.test.ts","shared/test/intake.test.js","shared/test/github.test.js"]
   },

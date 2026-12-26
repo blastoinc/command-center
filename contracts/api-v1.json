@@ -9,7 +9,7 @@
     "surface": "Every session must be bound to exactly one surface. There is no default surface. The Worker rejects unbound sessions with HTTP 403 (surface_required) on every API route, including reads, writes and GET /api/sync/stream. Unknown or conflicting values are rejected. X-Surface is ignored. CarPlay requires spoken consent for tier 1, parks tier 2 and denies undo.",
     "exchange": "At sign-in or session exchange, Blasto Core signs surface or cc_surface and returns surface from introspection. A custom IDENTITY service returns a top-level surface. The Worker does not mint sessions. The browser uses web. The desktop app uses desktop. Command Center Mobile uses mobile and must obtain a dedicated carplay session when CarPlay connects and a new mobile session when it disconnects. The issuer must prevent reuse of less restrictive sessions while driving."
   },
-  "help-assistant": "Command Center Web bundles English and Spanish help in a local panel. There is no help API call.",
+  "help-assistant": "Command Center Web bundles English and Spanish help in a local panel and renders that guide as Markdown. There is no help API call.",
   "intake": {
     "binding": "Authenticated CORE binding only. Same method and path. No query parameters. Use the verified session tenant and surface. Require the listed permission, and unrestricted owner or administrator access except for submissions. No CarPlay, adapter or custom IDENTITY sessions.",
     "responses": "Require exact success records for the verified tenant. Collections are complete and filtered locally. Use empty strings for missing previews or links and an empty list for no images. Responses are never cached.",
