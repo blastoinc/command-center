@@ -59,11 +59,33 @@ function numbered(line){
   return match?{indent:match[1].length,ordered:true,start:Number(match[2]),text:match[3]}:null;
 }
 
+function splitCells(line){
+  const cells=[];
+  let current='';
+  for(let i=0;i<line.length;i++){
+    if(line[i]==='\\'&&line[i+1]==='|'){
+      current+='|';
+      i++;
+      continue;
+    }
+    if(line[i]==='|'){
+      cells.push(current);
+      current='';
+      continue;
+    }
+    current+=line[i];
+  }
+  cells.push(current);
+  return cells;
+}
+
 function tableRow(line){
   const trimmed=line.trim();
   if(!trimmed.includes('|')) return null;
-  const body=trimmed.replace(/^\|/,'').replace(/\|$/,'');
-  return body.split('|').map(cell=>cell.trim());
+  const cells=splitCells(trimmed);
+  if(trimmed.startsWith('|')) cells.shift();
+  if(trimmed.endsWith('|')&&!trimmed.endsWith('\\|')) cells.pop();
+  return cells.map(cell=>cell.trim());
 }
 
 function tableAlign(line){
@@ -174,6 +196,30 @@ function takeUntil(source,start,mark){
   return end<0?null:end;
 }
 
+function closeParen(source,start){
+  let depth=0;
+  for(let i=start;i<source.length;i++){
+    if(source[i]==='\\'){i++;continue;}
+    if(source[i]==='(') depth++;
+    else if(source[i]===')'){
+      if(depth===0) return i;
+      depth--;
+    }
+  }
+  return -1;
+}
+
+function linkDestination(raw){
+  const text=String(raw??'').trim();
+  if(text.startsWith('<')){
+    const end=text.indexOf('>');
+    return end>1?text.slice(1,end):'';
+  }
+  let i=0;
+  while(i<text.length&&!/\s/.test(text[i])) i++;
+  return text.slice(0,i).replace(/\\([()])/g,'$1');
+}
+
 function parseInline(source){
   const nodes=[];
   let i=0;
@@ -228,9 +274,9 @@ function parseInline(source){
     if(source[i]==='['){
       const labelEnd=source.indexOf(']',i+1);
       if(labelEnd>i+1&&source[labelEnd+1]==='('){
-        const hrefEnd=source.indexOf(')',labelEnd+2);
+        const hrefEnd=closeParen(source,labelEnd+2);
         if(hrefEnd>labelEnd+2){
-          const href=safeHref(source.slice(labelEnd+2,hrefEnd).trim());
+          const href=safeHref(linkDestination(source.slice(labelEnd+2,hrefEnd)));
           const label=source.slice(i+1,labelEnd);
           if(href){
             nodes.push({type:'link',href,children:parseInline(label)});

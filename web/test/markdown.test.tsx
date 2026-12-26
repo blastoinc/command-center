@@ -101,6 +101,21 @@ it('keeps only http, https and mailto links clickable',()=>{
   expect(html).toContain('[js](javascript:alert(1))')
 })
 
+it('keeps balanced parentheses in link destinations and escaped pipes in tables',()=>{
+  const html=renderMarkdown([
+    '[entry](https://en.wikipedia.org/wiki/Function_(mathematics))',
+    '',
+    '| Name | Value |',
+    '| --- | --- |',
+    '| a \\| b | Either value |'
+  ].join('\n'))
+  expect(html).toContain('href="https://en.wikipedia.org/wiki/Function_(mathematics)"')
+  expect(html).toContain('>entry</a>')
+  expect(html).not.toContain('Function_(mathematics</a>')
+  expect(html).toContain('<td>a | b</td>')
+  expect(html).toContain('<td>Either value</td>')
+})
+
 it('does not treat Markdown markers inside code as markup',()=>{
   const html=renderMarkdown('Use `**not bold**` and\n\n```\n# not a heading\n```')
   expect(html).toContain('<code>**not bold**</code>')
