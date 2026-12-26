@@ -21,7 +21,9 @@ BLASTO_MOUNTS = {
     "web/blasto/edge.blasto": "/api",
     "web/blasto/github.blasto": "/api",
     "web/blasto/intake.blasto": "/api",
+    "web/blasto/memory.blasto": "/api",
     "web/blasto/plane.blasto": "/api",
+    "web/blasto/system-context.blasto": "/api",
     "web/blasto/trust.blasto": "/api/trust",
 }
 METHODS = "GET|POST|PUT|PATCH|DELETE|WS|HEAD|OPTIONS"

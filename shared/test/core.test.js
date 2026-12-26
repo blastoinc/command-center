@@ -411,3 +411,13 @@ test('only fresh compliance for the queued target clears remediation',async()=>{
   assert.equal(await observe('4',2),undefined);
   assert.equal((await call('GET','/standards'))[0].remediation,undefined);
 });
+
+test('company audit entries require the same tenant, an account role and audit access',async()=>{
+  const c=plane();
+  const audit={action:'memory.learn',actor:'editor',tenant_id:'a',id:'current',before:null,after:null,details:{entry_id:'schedule'}};
+  c.appendAudit([audit,{...audit,tenant_id:'b',id:'foreign'}]);
+  const read=identity=>c.session(identity,{surface:'web'})('GET','/audit');
+  assert.deepEqual(await read(owner),[audit]);
+  assert.deepEqual(await read(manager),[]);
+  await assert.rejects(read({...owner,permissions:['bots:read']}),forbidden);
+});

@@ -3,6 +3,7 @@ import './blasto-ui/blasto-ui.js'
 import {AppSwitcher,type SwitcherState} from './switcher'
 import {Intake,type Kind} from './intake'
 import {Billing} from './billing'
+import {Memory} from './memory'
 import {useEffect,useRef,useState} from 'react'
 import {createRoot} from 'react-dom/client'
 import en from '../../shared/locales/en.json'
@@ -42,8 +43,11 @@ const lang=language()
 const catalog:Record<string,string>=lang==='es'?es:en
 const t=(k:string)=>Object.hasOwn(catalog,k)?catalog[k]:k
 async function request(method:string,path:string,body?:unknown){
-  const result=await fetch('/api'+path,{method,headers:{'Content-Type':'application/json','Accept-Language':language()},
-    body:method==='GET'?undefined:JSON.stringify(body)})
+  const headers:Record<string,string>={'Accept-Language':language()}
+  // The browser sets the multipart boundary for file uploads.
+  if(!(body instanceof FormData))headers['Content-Type']='application/json'
+  const result=await fetch('/api'+path,{method,headers,
+    body:method==='GET'?undefined:body instanceof FormData?body:JSON.stringify(body)})
   if(result.status===402){
     const lock=await result.json().catch(()=>({}))
     if(lock.code==="LICENSE_SUSPENDED"&&new URL(lock.renewUrl).protocol==="https:")
@@ -51,7 +55,7 @@ async function request(method:string,path:string,body?:unknown){
     throw lock
   }
   if(!result.ok) throw Object.assign(await result.json().catch(()=>({})),{status:result.status})
-  if(result.headers.get('content-type')?.startsWith('text/csv')) return result.blob()
+  if(/^text\/(csv|markdown)\b/.test(result.headers.get('content-type')??''))return result.blob()
   return result.json()
 }
 const fieldText=(form:HTMLFormElement)=>String(new FormData(form).get('prompt')??'')
@@ -74,7 +78,7 @@ function App(){
   const [silentChecked]=useState(()=>takeSilentCheck(location.search,url=>history.replaceState(null,'',url)))
   const [report,setReport]=useState<Kind|null>(null)
   const [prompt,setPrompt]=useState('')
-  const [screen,setScreen]=useState<Screen|null>(null)
+  const [screen,setScreen]=useState<Screen|'memory'|null>(null)
   const [section,setSection]=useState<string|null>(null)
   const [updated,setUpdated]=useState(0)
   const [live,setLive]=useState(true)
@@ -88,7 +92,7 @@ function App(){
   const ready=useRef(false)
   const streaming=useRef(true)
   const [updates]=useState(()=>freshness(early=>latest.current=load(early)))
-  function open(screen:Screen|null){
+  function open(screen:Screen|'memory'|null){
     if(screen) panels.current?.close()
     setScreen(screen)
   }
@@ -117,7 +121,7 @@ function App(){
       setHome(h);setFailed(false);setAuth(null);setSignInError('');setUpdated(Date.now())
       void capabilities.then(trust=>{
         if(id!==sequence.current||JSON.stringify(trust)===JSON.stringify(h.trust))return
-        setScreen(null)
+        setScreen(value=>value==='memory'?value:null)
         current.current={...h,trust}
         setHome(current.current)
       })
@@ -219,9 +223,10 @@ function App(){
     stream.onerror=()=>{clearTimeout(lost);lost=window.setTimeout(()=>report(false),8000)}
     return ()=>{clearTimeout(lost);stream.close()}
   },[signedIn,visible])
-  const page=screen?'trust':section??(home?'home':auth?'signIn':'')
+  const page=screen==='memory'?'memory':screen?'trust':section??(home?'home':auth?'signIn':'')
   const pageLink=(name:string,action:()=>void)=><button type="button" key={name} className="nav-item"
     aria-current={page===name?'page':undefined} onClick={go(action)}>{t(name)}</button>
+  const memoryLink=home&&pageLink('memory',()=>open('memory'))
   const utilities=<>
     <ThemeControl t={t}/>
     <button type="button" className="nav-item" onClick={()=>{localStorage.setItem('language',lang==='es'?'en':'es');location.reload()}}>
@@ -235,6 +240,7 @@ function App(){
       switcher={<AppSwitcher key={JSON.stringify(home?.me)} session={home?.modules??null} load={loadSwitcher} t={t}/>}
       account={<AccountMenu t={t}>
         {home&&<p className="scopes">{[t(home.me.role),...home.me.store_ids,...home.me.team_ids].join(' · ')}</p>}
+        {memoryLink}
         <button type="button" className="nav-item" onClick={go(()=>panels.current?.help(guide))}>{t('help')}</button>
         {utilities}
       </AccountMenu>}/>
@@ -243,6 +249,7 @@ function App(){
         <p className="eyebrow">{t('pages')}</p>
         {home&&<>
           {pageLink('home',()=>{panels.current?.close();setScreen(null)})}
+          {memoryLink}
           {home.modules.bots&&pageLink('bots',()=>panels.current?.roster())}
           {home.modules.standards.map(x=>pageLink(x,()=>panels.current?.standards(x)))}
           {home.modules.chief&&pageLink('history',()=>panels.current?.history())}
@@ -297,8 +304,9 @@ function App(){
       </section>}
     </>}
   </main><aside ref={drawer} hidden/>
+    {home&&screen==='memory'&&<Memory key={JSON.stringify(home.me)} t={t} lang={lang} request={request} close={go(()=>open(null))}/>}
     {home?.trust&&<Guardrails key={JSON.stringify(home.me)} flags={home.trust} owner={home.me.role==='owner'}
-      lang={lang} t={t} request={request} screen={screen} open={open} />}
+      lang={lang} t={t} request={request} screen={screen==='memory'?null:screen} open={open} />}
   </>
 }
 document.documentElement.lang=lang

@@ -61,6 +61,22 @@ npx wrangler dev --local
 - Each identity carries tenant_id, user_id, role and optional store_ids, team_ids and product_scopes. Owner and admin are account roles. Other roles require at least one store or team. A restricted principal must cover every target on every applicable dimension. A global or multi-location standard is visible only to a principal covering its full scope. Use separate store or team rules to delegate independently. The [role matrix](web/blasto/access.blasto) accepts additional scoped roles from the trusted identity service. When Core sends `permissions`, they replace those of the role. See [Browser sign-in](docs/self-hosting.md#browser-sign-in).
 - Standards use immutable scope and product per history. Create another standard to target a different group. Editing appends a draft. Publication and rollback append new heads. Archive retires a standard while preserving audit history. The editor writes each new rule as a sentence and can start from an example. Saving a draft keeps an existing nested rule tree and unchanged operand values. Regex patterns have bounded length and complexity. The default telemetry freshness window is five minutes. Exceptions expire on the server clock. Remediation remains queued until the adapter reports fresh compliance.
 
+### Memory
+
+Open **Memory** to turn automatic learning on or off, add a note, edit it in place or confirm that Blasto should forget it. Personal memory is private. The Company tab appears for teams and workspaces with company entries. Everyone can read and export approved company memories. Owners and admins can also manage them, unless Core removed their administration permission. **Clear all** applies only to the current scope.
+
+Open **Advanced** for filters, pins, forgotten memories, JSON or Markdown exports, and sync status for Core, Vibe, Bots and Pulse. Admins can configure peers here and manage required rules, automatic company learning and suggestions in Company memory.
+
+The [System Context API](contracts/api-v1.json) uses `api_version` `2026-12-22`. `GET /api/context/system` defaults to personal entries. Use `?scope=global` for company entries or `?scope=all` for both. To connect Core as the hub, an owner or admin sets `peers.core_url` and `peer_tokens.core_token` with `PUT /api/context/system/settings`. Vibe, Bots and Pulse use the same key pattern. `GET /api/context/system/settings` returns token presence in `peer_auth`. Send an empty token to remove it.
+
+Use separate peer credentials for each tenant. Outbound sync requires HTTPS and a token. Set `CORE_URL`, `VIBE_URL`, `BOTS_URL` and `PULSE_URL` in the deployment to restrict each destination to a trusted origin. A signed-in user's `POST /api/context/system/sync` with `{"peer":"all"}` sends both scopes. An incoming peer token can push updates for a Core subject but cannot retrieve that person's entries. Send `org_id` to address the receiving tenant, including for personal pushes to tenants other than `default`.
+
+Choose **Import** to paste memories or upload text, Markdown, JSON, Cursor rules or a ChatGPT or Claude export. Review the categories and check the entries to keep. The preview expires after 30 minutes. Blasto screens each entry again after editing. The importer skips credentials, leaves duplicate and forgotten entries unchecked and flags contact details in Company imports.
+
+Clients call `POST /api/context/system/import/preview` with JSON text (up to 1 MiB) or a multipart file (up to 20 MiB). A ZIP may contain up to 2,000 entries and 50 MiB unpacked. Send the returned `preview_id`, matching `scope` and checked `items` to `POST /api/context/system/import/commit`. Each item identifies its zero-based `index` or `candidate_id` and may include revised `content` and `category`. Successful commits consume the preview and sync that scope unless `sync` is false. Previews can contain up to 512 candidates within the program budget.
+
+Command Center reserves enough space in the Wasm bridge to compare the two local stores with an incoming snapshot. A write that would exceed the store budget returns HTTP 413 before it saves any entries. Writes leave some room, so a full store can still be cleared.
+
 ## Worker configuration
 
 Set the following variables in the deployment environment. Keep bearer secrets in the Worker secret store. The service bindings in [wrangler.toml](web/wrangler.toml) are optional. Remove each unused `[[services]]` block when deploying without that service.

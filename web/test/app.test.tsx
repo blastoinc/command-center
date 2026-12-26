@@ -88,3 +88,34 @@ describe('silent sign-in',()=>{
     expect(sessionStorage.length).toBe(0)
   })
 })
+
+it('opens Memory from the account menu and phone menu',async()=>{
+  await start({...signedIn,'/context/system?scope=user':{entries:[],auto_learn:true},'/context/system/sync-status':{peers:[]}})
+  for(const list of ['#account-menu','#app-nav nav']){
+    const memory=[...document.querySelectorAll<HTMLButtonElement>(list+' button')].find(b=>b.textContent==='Memory')!
+    await act(async()=>memory.click())
+    expect(find('aside.memory')?.textContent).toContain('What Blasto remembers about you.')
+    expect(memory.getAttribute('aria-current')).toBe('page')
+    await act(async()=>find('aside.memory button')!.click())
+    expect(find('aside.memory')).toBeNull()
+  }
+})
+
+it('sends a selected memory file through the page request helper with a browser-generated multipart boundary',async()=>{
+  HTMLDialogElement.prototype.showModal=function(){this.open=true}
+  HTMLDialogElement.prototype.close=function(){this.open=false}
+  await start({...signedIn,'/context/system?scope=user':{entries:[],auto_learn:true},'/context/system/sync-status':{peers:[]},
+    '/context/system/import/preview':{preview_id:'imp_test',format_detected:'text',counts:{},items:[]}})
+  const memory=[...document.querySelectorAll<HTMLButtonElement>('#account-menu button')].find(b=>b.textContent==='Memory')!
+  await act(async()=>memory.click())
+  await act(async()=>find('aside.memory footer button')!.click())
+  const file=new File(['I prefer tea'],'memories.txt',{type:'text/plain'})
+  const input=find('dialog input[type=file]')!
+  Object.defineProperty(input,'files',{value:[file]})
+  await act(async()=>{input.dispatchEvent(new Event('change',{bubbles:true}))})
+  await act(async()=>find('dialog button[type=submit]')!.click())
+  const [,init]=vi.mocked(fetch).mock.calls.find(([url])=>url==='/api/context/system/import/preview')!
+  expect(init!.method).toBe('POST')
+  expect(new Headers(init!.headers).has('content-type')).toBe(false)
+  expect((init!.body as FormData).get('file')).toBe(file)
+})

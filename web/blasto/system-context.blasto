@@ -1,0 +1,664 @@
+// Command Center is one organization per Tenant. Only a service credential may
+// select a different personal store, and only for an inbound sync.
+import { Facts, among, copyPair, count, defined, done, fact, flag, isBoolean, isCount, isList, isNumber, isObject, isText, isTrue, item, listHas, number, object, onlyKeys, pair, present, quote, raw, reply, text, textPair, whole, wordList } from "./facts.blasto";
+import { validIdentifier } from "./access.blasto";
+import { contextCategory, contextEntry, contextId, contextNewer, contextNormalize, contextSource, contextStamp, contextUtc, globalContextAdmin, systemContextRoute } from "./memory.blasto";
+
+export function memoryCapabilities(): string {
+    return wordList("system_context context_global memory_clear memory_export memory_import clear_epoch");
+}
+export function apps(): string { return "core vibe bots pulse"; }
+export function problem(status: u32, code: string): string {
+    return reply(status, object([pair("ok", "false"), textPair("api_version", "2026-12-22"), textPair("error", code)]));
+}
+export function bad(): string { return problem(400, "invalid_request"); }
+export function denied(): string { return problem(403, "forbidden"); }
+export function option(f: Facts, path: string, fallback: string): string {
+    return defined(f, path) ? text(f, path) : fallback;
+}
+export function toggle(f: Facts, path: string): boolean { return !defined(f, path) || isBoolean(f, path); }
+export function personal(scope: string): boolean { return scope !== "global"; }
+export function company(scope: string): boolean { return scope !== "user"; }
+export function enabled(f: Facts, scope: string): boolean {
+    const key = "/" + scope + "/auto_learn";
+    return defined(f, key) ? isTrue(f, key) : scope === "user";
+}
+
+// The hint is only a lookup address. The addressed Tenant must independently
+// match both the credential and the stored organization before serving it.
+export function memoryHint(f: Facts): string {
+    if (!isTrue(f, "/bearer") || isTrue(f, "/cookie") ||
+        systemContextRoute(text(f, "/method"), text(f, "/path")) !== "sync") return done("null");
+    const org = option(f, "/org", "default");
+    return done(validIdentifier(org) ? quote(org) : "null");
+}
+export function memoryOpen(f: Facts): string {
+    const path = text(f, "/path").replaceAll("%3A", ":").replaceAll("%3a", ":");
+    let action = systemContextRoute(text(f, "/method"), path);
+    const service = isTrue(f, "/service");
+    const source = text(f, "/body/source_service");
+    const tenant = text(f, "/tenant");
+    if (service && (action !== "sync" || !among(apps(), source) || !listHas(f, "/matched", source) ||
+        tenant !== text(f, "/stored"))) return problem(401, "unauthorized");
+    if (action === "missing") return problem(404, "not_found");
+    if (!isObject(f, "/body")) return bad();
+    for (const key of ["include_inactive", "include_forgotten", "include_suggested"]) {
+        if (!among("true false", option(f, "/query/" + key, "false"))) return bad();
+    }
+    const admin = !service && globalContextAdmin(f);
+    let scope = option(f, "/query/scope", option(f, "/body/scope", "user"));
+    if (defined(f, "/query/scope") && defined(f, "/body/scope") && scope !== text(f, "/body/scope")) return bad();
+    if (action === "learn" && !defined(f, "/body/scope") && !defined(f, "/query/scope")) {
+        scope = option(f, "/body/entry/scope", option(f, "/body/entries/0/scope", "user"));
+    }
+    if (!among("user global all", scope)) return bad();
+    if (action === "approve") scope = "global";
+    if (action === "sync") {
+        const shared = defined(f, "/body/global_entries") || defined(f, "/body/global_clear_epoch") || defined(f, "/body/global_cleared_at");
+        const own = defined(f, "/body/entries") || defined(f, "/body/clear_epoch") || defined(f, "/body/cleared_at");
+        if (!service && !shared && !own && !defined(f, "/body/revision") && !defined(f, "/body/source_service")) {
+            action = "push";
+            scope = option(f, "/body/scope", option(f, "/query/scope", "all"));
+            if (!among("all " + apps(), option(f, "/body/peer", "all"))) return bad();
+        } else {
+            if ((shared || company(scope)) && !service && !admin) return denied();
+            if (defined(f, "/body/org_id") && tenant !== text(f, "/body/org_id")) return denied();
+            if ((shared || company(scope)) && service && !defined(f, "/body/org_id")) return denied();
+            if (shared) scope = own ? "all" : "global";
+            if (!shared && own && scope === "global") return bad();
+            if (service && personal(scope) && !validIdentifier(text(f, "/body/user_ref"))) return problem(400, "user_required");
+        }
+    }
+    const read = among("list export read-settings sync-status push", action);
+    if (!admin && !service && !read && (company(scope) || defined(f, "/body/global_auto_learn") ||
+        defined(f, "/body/peers") || defined(f, "/body/peer_tokens") || text(f, "/body/entry/scope") === "global")) return denied();
+    if (scope === "all" && !among("list export push sync", action)) return bad();
+    if (action === "sync" && defined(f, "/body/revision") && !isCount(f, "/body/revision")) return bad();
+    if (action === "clear" && text(f, "/body/confirm") !== "CLEAR") return problem(400, "confirmation_required");
+    if (defined(f, "/body/source_service") && !contextSource(source)) return bad();
+    if (!service && !validIdentifier(text(f, "/user_id"))) return denied();
+    const id = path.stripPrefix("/context/system/").stripSuffix("/pin");
+    const user = service ? (personal(scope) ? text(f, "/body/user_ref") : "") : text(f, "/user_id");
+    const preview = action === "preview" ? "imp_" + text(f, "/nonce") : text(f, "/body/preview_id");
+    const importing = action === "preview" || action === "commit";
+    if (action === "commit" && !toggle(f, "/body/sync")) return bad();
+    const send = action === "push" || action === "clear" || (action === "commit" && fact(f, "/body/sync") !== "b0");
+    return done(object([textPair("action", action), textPair("scope", scope), textPair("id", id),
+        textPair("user", user), textPair("actor", service ? "peer:" + source : user), pair("admin", flag(admin)),
+        pair("service", flag(service)), textPair("tenant", tenant), pair("apply", flag(!among("preview list export read-settings sync-status", action))),
+        pair("send", flag(send)), importing ? textPair("preview_id", preview) : "",
+        importing ? textPair("key", tenant + ":" + user + ":" + scope + ":" + preview) : "",
+        action === "preview" ? pair("ttl", "1800000") : ""]));
+}
+
+export function settingsChange(f: Facts): string {
+    if (!toggle(f, "/body/auto_learn") || !toggle(f, "/body/global_auto_learn")) return bad();
+    const urls = "/body/peers";
+    const tokens = "/body/peer_tokens";
+    if ((defined(f, urls) && !onlyKeys(f, urls, "core_url vibe_url bots_url pulse_url command_center_url")) ||
+        (defined(f, tokens) && !onlyKeys(f, tokens, "core_token vibe_token bots_token pulse_token command_center_token"))) return bad();
+    let peers: string[] = [];
+    let save: string[] = [];
+    let remove: string[] = [];
+    for (const app of ["core", "vibe", "bots", "pulse", "command_center"]) {
+        const url = urls + "/" + app + "_url";
+        const token = tokens + "/" + app + "_token";
+        const value = text(f, url);
+        if (defined(f, url)) {
+            const parsed = "/urls/" + app + "_url";
+            if (!isText(f, url) || (value !== "" && (text(f, parsed + "/protocol") !== "https:" ||
+                !isTrue(f, parsed + "/plain") || !trustedPeer(f, app, parsed)))) return bad();
+            if (value.bytes() > 2048) return bad();
+            peers.push(textPair(app + "_url", value.stripSuffix("/")));
+        }
+        if (defined(f, token)) {
+            if (!isBoolean(f, token)) return bad();
+            if (isTrue(f, token)) save.push(quote(app));
+            else remove.push(quote(app));
+        } else if (defined(f, url) && value.stripSuffix("/") !== text(f, "/peers/" + app + "_url")) {
+            // A replacement host must never inherit the previous host's credential.
+            remove.push(quote(app));
+        }
+    }
+    return done(object([pair("entries", "[]"), pair("grows", "{}"), pair("peers", object(peers)), pair("save", "[" + save.join(",") + "]"),
+        pair("remove", "[" + remove.join(",") + "]"), copyPair(f, "auto_learn", "/body/auto_learn"),
+        copyPair(f, "global_auto_learn", "/body/global_auto_learn")]));
+}
+
+// Each mutation produces a list of replacements. The host applies none until
+// both tiers, including the last entry of a batch, have passed validation.
+export function entryAt(f: Facts, scope: string, id: string): string {
+    return text(f, "/" + scope + "/byId/" + id);
+}
+export function normalizedContent(content: string): string {
+    return content.toLowerCase().replaceAll("\n", " ").replaceAll("\r", " ").replaceAll("\t", " ").split(" ").filter(word => word !== "").join(" ");
+}
+export function matching(f: Facts, scope: string, category: string, content: string): string {
+    const list = "/" + scope + "/entries";
+    const needle = normalizedContent(content);
+    // An exact active match takes precedence over an older tombstone from
+    // another category. Keep the latter as a fallback to prevent relearning.
+    let forgotten = "";
+    for (let i = 0; i < count(f, list); i++) {
+        const p = item(list, i);
+        const same = text(f, p + "/category") === category;
+        const active = isTrue(f, p + "/active");
+        if (active && !same) continue;
+        if (normalizedContent(text(f, p + "/content")) !== needle) continue;
+        if (active) return p;
+        if (same || forgotten === "") forgotten = p;
+    }
+    return forgotten;
+}
+export function entryJson(f: Facts, scope: string, id: string, category: string, content: string, source: string, ref: string,
+    confidence: string, pinned: boolean, active: boolean, version: i64, at: string, epoch: i64, required: boolean, status: string): string {
+    const global = scope === "global";
+    return object([textPair("id", id), textPair("scope", scope), textPair("category", category), textPair("content", content),
+        textPair("source_service", source), textPair("source_ref", ref), pair("confidence", confidence),
+        pair("active", flag(active)), pair("pinned", flag(active && pinned)), pair("version", version.toString()),
+        textPair("updated_at", at), pair("clear_epoch", epoch.toString()), textPair("status", status),
+        global ? copyPair(f, "org_id", "/plan/tenant") : "", global ? copyPair(f, "updated_by", "/plan/actor") : "",
+        global ? pair("required", flag(required)) : ""]);
+}
+// A replacement and the length of its text. Everything else in an entry is metadata.
+export interface Draft { json: string; size: i64; }
+export function textSize(id: string, category: string, content: string, source: string, ref: string, confidence: string): i64 {
+    return i64(id.length + category.length + content.length + source.length + ref.length + confidence.length);
+}
+// Whether a replacement adds text to what is stored. A clear or a forgotten entry never does.
+export function addsText(f: Facts, size: i64, old: string): boolean {
+    return old === "" || size > textSize(text(f, old + "/id"), text(f, old + "/category"), text(f, old + "/content"),
+        text(f, old + "/source_service"), text(f, old + "/source_ref"), raw(f, old + "/confidence"));
+}
+export function choose(f: Facts, input: string, old: string, key: string): string {
+    return defined(f, input + key) ? input + key : old + key;
+}
+export function localEntry(f: Facts, scope: string, input: string, old: string, id: string, content: string, action: string): Draft {
+    const learn = among("learn commit", action);
+    const auto = learn && (fact(f, "/body/explicit") === "b0" || isTrue(f, "/body/auto"));
+    const category = option(f, choose(f, input, old, "/category"), "project_learning");
+    const source = option(f, choose(f, input, old, "/source_service"), option(f, "/body/source_service", "command-center"));
+    const ref = choose(f, input, old, "/source_ref");
+    const confidence = choose(f, input, old, "/confidence");
+    const required = learn && defined(f, "/body/required") && !defined(f, input + "/required") ?
+        isTrue(f, "/body/required") : isTrue(f, choose(f, input, old, "/required"));
+    let status = option(f, old + "/status", "approved");
+    if (action === "approve") status = "approved";
+    if (learn) status = auto && scope === "global" ? "suggested" : option(f, input + "/status", "approved");
+    const active = action !== "delete" && (learn || isTrue(f, choose(f, input, old, "/active")));
+    const pinned = action === "pin" && !defined(f, input + "/pinned") ? true : isTrue(f, choose(f, input, old, "/pinned"));
+    if (!contextId(id) || !contextCategory(category) || content === "" || content.chars() > 4096 || !contextSource(source) ||
+        (defined(f, ref) && !isText(f, ref)) || text(f, ref).chars() > 512 ||
+        (defined(f, confidence) && (!isNumber(f, confidence) || number(f, confidence) < 0.0 || number(f, confidence) > 1.0)) ||
+        !toggle(f, input + "/required") || !toggle(f, input + "/pinned") || !toggle(f, input + "/active") ||
+        !among("approved suggested", status) || (scope === "user" && (required || status === "suggested")) ||
+        (defined(f, input + "/scope") && text(f, input + "/scope") !== scope) ||
+        (defined(f, input + "/clear_epoch") && !isCount(f, input + "/clear_epoch"))) return {json: "", size: 0};
+    const sure = defined(f, confidence) ? raw(f, confidence) : "1";
+    return {json: entryJson(f, scope, id, category, content, source, text(f, ref), sure,
+        pinned, active, whole(f, old + "/version", 0) + 1, text(f, "/now"), whole(f, "/" + scope + "/clear_epoch", 0), required, status),
+        size: textSize(id, category, content, source, text(f, ref), sure)};
+}
+
+export function localChange(f: Facts, action: string, scope: string): string {
+    const input = "/body";
+    const learn = among("learn commit", action);
+    const auto = fact(f, "/body/explicit") === "b0" || isTrue(f, "/body/auto");
+    const many = defined(f, "/body/entries");
+    let entries: string[] = [];
+    let seen: string[] = [];
+    let grows = false;
+    if (!toggle(f, "/body/required") || !toggle(f, "/body/explicit") || !toggle(f, "/body/auto")) return bad();
+    if (scope === "global" && isTrue(f, "/sensitive")) return problem(400, "secret_detected");
+    if (learn) {
+        if (many && !isList(f, "/body/entries")) return bad();
+        const size = many ? count(f, "/body/entries") : 1;
+        if (action === "learn" && (size === 0 || size > 128)) return bad();
+        let merged = 0;
+        // What the batch has already learned, so that a repeat in it counts once as it does across requests.
+        let learned: string[] = [];
+        for (let i = 0; i < size; i++) {
+            const p = many ? item("/body/entries", i) : defined(f, "/body/entry") ? "/body/entry" : input;
+            if (!isObject(f, p)) return bad();
+            if (text(f, p + "/scope") === "global" && !isTrue(f, "/plan/admin")) return denied();
+            const content = text(f, p + "/content").trim();
+            const category = option(f, p + "/category", "project_learning");
+            let id = option(f, p + "/id", "");
+            if (defined(f, p + "/id") && !contextId(id)) return bad();
+            let old = entryAt(f, scope, id);
+            const known = old !== "";
+            const same = matching(f, scope, category, content);
+            if (old === "") old = same;
+            if (old !== "") id = text(f, old + "/id");
+            if (id === "") id = text(f, "/uuid") + "-" + i.toString();
+            if (seen.includes(id)) continue;
+            if (action === "commit" && old !== "" && isTrue(f, old + "/active")) merged++;
+            seen.push(id);
+            const entry = localEntry(f, scope, p, old, id, content, action);
+            if (entry.json === "") return bad();
+            const key = category + ":" + normalizedContent(content);
+            if (!known && learned.includes(key)) continue;
+            learned.push(key);
+            if (auto && (!enabled(f, scope) || old !== "" || same !== "")) continue;
+            entries.push(entry.json);
+            grows = grows || addsText(f, entry.size, old);
+        }
+        return done(object([pair("entries", "[" + entries.join(",") + "]"), pair("grows", object([pair(scope, flag(grows))])),
+            action === "commit" ? pair("merged_count", merged.toString()) : ""]));
+    }
+    if (action === "approve" && !isList(f, "/body/ids")) return bad();
+    if (action === "patch" && defined(f, "/body/status")) return bad();
+    const approve = action === "approve";
+    for (let i = 0; i < (approve ? count(f, "/body/ids") : 1); i++) {
+        const id = approve ? text(f, item("/body/ids", i)) : text(f, "/plan/id");
+        if (!contextId(id)) return bad();
+        const old = entryAt(f, scope, id);
+        if (old === "") return problem(404, "not_found");
+        if (seen.includes(id) || (approve && (!isTrue(f, old + "/active") || text(f, old + "/status") !== "suggested"))) continue;
+        seen.push(id);
+        const p = action === "patch" || action === "pin" ? input : "/none";
+        if (action === "pin" && !onlyKeys(f, input, "pinned scope")) return bad();
+        const entry = localEntry(f, scope, p, old, id, text(f, choose(f, p, old, "/content")).trim(), action);
+        if (entry.json === "") return bad();
+        entries.push(entry.json);
+        grows = grows || addsText(f, entry.size, old);
+    }
+    return done(object([pair("entries", "[" + entries.join(",") + "]"), pair("grows", object([pair(scope, flag(grows))]))]));
+}
+
+export interface Clock { epoch: i64; at: string; changed: boolean; }
+export function clockFor(f: Facts, scope: string, clearing: boolean): Clock {
+    const store = "/" + scope;
+    const before = whole(f, store + "/clear_epoch", 0);
+    const previous = text(f, store + "/cleared_at");
+    if (clearing) return {epoch: before + 1, at: text(f, "/now"), changed: true};
+    const key = scope === "user" ? "/body/" : "/body/global_";
+    const epoch = whole(f, key + "clear_epoch", 0);
+    const at = text(f, key + "cleared_at");
+    if (epoch > before || (epoch === before && contextStamp(at) > contextStamp(previous))) {
+        return {epoch: epoch, at: at, changed: true};
+    }
+    return {epoch: before, at: previous, changed: false};
+}
+export function copyEntry(f: Facts, scope: string, p: string, id: string, clock: Clock, clearing: boolean): string {
+    const normalized = contextNormalize(f, p, clock.epoch, clock.at);
+    return entryJson(f, scope, id, text(f, p + "/category"), text(f, p + "/content"),
+        text(f, p + "/source_service"), text(f, p + "/source_ref"), raw(f, p + "/confidence"),
+        normalized.pinned, !clearing && normalized.active, whole(f, p + "/version", 0) + (clearing ? 1 : 0),
+        clearing ? clock.at : text(f, p + "/updated_at"), clearing ? clock.epoch : normalized.clear_epoch,
+        normalized.required, normalized.status);
+}
+export function mergeChange(f: Facts, scope: string, clearing: boolean): string {
+    let entries: string[] = [];
+    let changes: string[] = [];
+    let growth: string[] = [];
+    if (!toggle(f, "/body/disable_auto_learn")) return bad();
+    if (!clearing && isTrue(f, "/globalSensitive")) return problem(400, "secret_detected");
+    for (const tier of ["user", "global"]) {
+        if (scope !== tier && scope !== "all") continue;
+        const prefix = tier === "global" ? "/body/global_" : "/body/";
+        const incoming = prefix + "entries";
+        const stamp = prefix + "cleared_at";
+        const epoch = prefix + "clear_epoch";
+        if (!clearing && ((defined(f, incoming) && !isList(f, incoming)) ||
+            (defined(f, prefix + "revision") && !isCount(f, prefix + "revision")) ||
+            (defined(f, epoch) && !isCount(f, epoch)) ||
+            (whole(f, epoch, 0) > 0 && !contextUtc(text(f, stamp))) ||
+            (present(f, stamp) && (whole(f, epoch, 0) === 0 || !contextUtc(text(f, stamp)))))) return bad();
+        const clock = clockFor(f, tier, clearing);
+        let replaced: string[] = [];
+        let grows = false;
+        if (!clearing) {
+            for (let i = 0; i < count(f, incoming); i++) {
+                const p = item(incoming, i);
+                const id = text(f, p + "/id");
+                if (text(f, p + "/scope") === "global" && !isTrue(f, "/plan/service") && !isTrue(f, "/plan/admin")) return denied();
+                if (!contextEntry(f, p) || option(f, p + "/scope", tier) !== tier ||
+                    text(f, p + "/content").chars() > 4096 || text(f, p + "/source_ref").chars() > 512 ||
+                    (tier === "global" && defined(f, p + "/org_id") && fact(f, p + "/org_id") !== fact(f, "/plan/tenant"))) return bad();
+                let old = entryAt(f, tier, id);
+                if (old === "") old = matching(f, tier, text(f, p + "/category"), text(f, p + "/content"));
+                const key = old === "" ? id : text(f, old + "/id");
+                if (replaced.includes(key)) return bad();
+                if (contextNewer(f, p, old, clock.epoch, clock.at)) {
+                    entries.push(copyEntry(f, tier, p, key, clock, false));
+                    replaced.push(key);
+                    grows = grows || addsText(f, textSize(key, text(f, p + "/category"), text(f, p + "/content"),
+                        text(f, p + "/source_service"), text(f, p + "/source_ref"), raw(f, p + "/confidence")), old);
+                }
+            }
+        }
+        if (clock.changed) {
+            changes.push(pair(tier, object([pair("clear_epoch", clock.epoch.toString()), textPair("cleared_at", clock.at)])));
+            const list = "/" + tier + "/entries";
+            for (let i = 0; i < count(f, list); i++) {
+                const p = item(list, i);
+                const id = text(f, p + "/id");
+                if (!isTrue(f, p + "/active") || replaced.includes(id)) continue;
+                const state = contextNormalize(f, p, clock.epoch, clock.at);
+                if (clearing || !state.active) entries.push(copyEntry(f, tier, p, id, clock, true));
+            }
+        }
+        growth.push(pair(tier, flag(grows)));
+    }
+    if (isTrue(f, "/plan/service") && defined(f, "/body/source_service")) {
+        const app = text(f, "/body/source_service");
+        changes.push(pair("received", object([textPair("app", app),
+            personal(scope) ? inboundTrack(f, app, "user", "/body/") : "",
+            company(scope) ? inboundTrack(f, app, "global", "/body/global_") : ""])));
+    }
+    if (clearing && isTrue(f, "/body/disable_auto_learn")) changes.push(pair(scope === "user" ? "auto_learn" : "global_auto_learn", "false"));
+    changes.push(pair("entries", "[" + entries.join(",") + "]"));
+    changes.push(pair("grows", object(growth)));
+    return done(object(changes));
+}
+// Keep enough room in one WASI invocation for both local tiers, a peer
+// snapshot of both tiers and the per-request facts. Never persist a store
+// which can no longer be read, cleared or merged within the bridge limits.
+// Clearing, forgetting and sync marks add no text, but longer versions, epochs,
+// times and actors. New text must leave room for those, so a store that was
+// accepted can always be cleared.
+export function memoryReserve(tier: string, entries: i64): i64 {
+    // Per entry: 15 more digits each for version and epoch, 15 for a longer time, and a company actor of up to 100.
+    return 1500 + entries * (tier === "global" ? 160 : 60);
+}
+export function memoryCapacity(f: Facts): string {
+    for (const tier of ["user", "global"]) {
+        const prefix = "/" + tier;
+        // Only a change that memoryChange found to add no text may use the room kept for a clear.
+        const grows = fact(f, prefix + "/grows") !== "b0";
+        const facts = grows ? 3860 : 3900;
+        const reserve = grows ? memoryReserve(tier, whole(f, prefix + "/entries", 0)) : 0;
+        // Four tiers fit in the 900000 units the host allows and in the 1 MiB of UTF-8 this program reads.
+        if (whole(f, prefix + "/facts", 0) > facts || whole(f, prefix + "/size", 0) > 210000 - reserve ||
+            whole(f, prefix + "/bytes", 0) > 245000 - reserve) return reply(413, "{}");
+    }
+    return done("null");
+}
+
+export function memoryChange(f: Facts): string {
+    const action = text(f, "/plan/action");
+    const scope = text(f, "/plan/scope");
+    if (action === "settings") return settingsChange(f);
+    if (action === "sync" || action === "clear") return mergeChange(f, scope, action === "clear");
+    if (among("learn commit approve patch delete pin", action)) return localChange(f, action, scope);
+    return done('{"entries":[],"grows":{}}');
+}
+
+// Keep the audit payload independent of entry content and of personal activity.
+export function memoryAudit(f: Facts): string {
+    const action = text(f, "/plan/action");
+    const service = isTrue(f, "/plan/service");
+    const actor = text(f, "/plan/actor");
+    let records: string[] = [];
+    if (action !== "preview") {
+        for (let i = 0; i < count(f, "/changed"); i++) {
+            const p = item("/changed", i);
+            if (text(f, p + "/scope") !== "global") continue;
+            records.push(object([textPair("id", text(f, "/uuid") + "-" + i.toString()), copyPair(f, "tenant_id", "/plan/tenant"),
+                textPair("actor", service ? actor.replace(":", "_") : actor), textPair("action", "memory." + action),
+                textPair("role", service ? "service" : text(f, "/role")), textPair("surface", service ? "web" : text(f, "/surface")),
+                copyPair(f, "timestamp", "/now"), pair("tier", "1"), pair("before", "null"), pair("after", "null"),
+                pair("details", object([copyPair(f, "entry_id", p + "/id")]))]));
+        }
+    }
+    return done("[" + records.join(",") + "]");
+}
+
+export function trustedPeer(f: Facts, app: string, parsed: string): boolean {
+    const configured = "/origins/" + app + "_url";
+    return !defined(f, configured) || fact(f, configured) === fact(f, parsed + "/origin");
+}
+export function connected(f: Facts, app: string): boolean {
+    return text(f, "/peers/" + app + "_url") !== "" && isTrue(f, "/auth/" + app) &&
+        trustedPeer(f, app, "/sites/" + app + "_url");
+}
+export function statusRows(f: Facts): string {
+    let rows: string[] = [];
+    for (const app of ["core", "vibe", "bots", "pulse"]) {
+        const user = "/user/status/" + app;
+        const global = "/global/status/" + app;
+        const last = text(f, user + "/at") > text(f, global + "/at") ? text(f, user + "/at") : text(f, global + "/at");
+        const ownEpoch = whole(f, user + "/epoch", 0);
+        const globalEpoch = whole(f, global + "/epoch", 0);
+        rows.push(object([textPair("app", app), pair("connected", flag(connected(f, app))),
+            pair("last_sync_at", last === "" ? "null" : quote(last)),
+            pair("personal_count", whole(f, user + "/count", 0).toString()),
+            pair("global_count", whole(f, global + "/count", 0).toString()),
+            pair("personal_clear_epoch", ownEpoch.toString()), pair("global_clear_epoch", globalEpoch.toString()),
+            pair("pending_clears", object([pair("personal", flag(whole(f, "/user/pending/" + app, 0) > ownEpoch)),
+                pair("global", flag(whole(f, "/global/pending/" + app, 0) > globalEpoch))]))]));
+    }
+    return "[" + rows.join(",") + "]";
+}
+export function wireEntries(f: Facts, scope: string, admin: boolean, includeSuggested: boolean, filter: boolean): string {
+    let out: string[] = [];
+    const list = "/" + scope + "/entries";
+    const q = text(f, "/query/q").trim().toLowerCase();
+    for (let i = 0; i < count(f, list); i++) {
+        const p = item(list, i);
+        if (text(f, p + "/status") === "suggested" && !includeSuggested) continue;
+        if (filter) {
+            if (!isTrue(f, p + "/active") && text(f, "/query/include_inactive") !== "true" && text(f, "/query/include_forgotten") !== "true") continue;
+            if (defined(f, "/query/category") && fact(f, "/query/category") !== fact(f, p + "/category")) continue;
+            if (defined(f, "/query/source_service") && fact(f, "/query/source_service") !== fact(f, p + "/source_service")) continue;
+            if (defined(f, "/query/pinned") && text(f, "/query/pinned") !== raw(f, p + "/pinned")) continue;
+            if (!text(f, p + "/content").toLowerCase().includes(q)) continue;
+        }
+        if (scope === "user" || admin) {
+            out.push(raw(f, p));
+        } else {
+            let fields: string[] = [];
+            for (const name of ["id", "scope", "category", "content", "source_service", "source_ref", "confidence", "active",
+                "pinned", "version", "updated_at", "status", "required", "org_id", "clear_epoch"]) {
+                fields.push(copyPair(f, name, p + "/" + name));
+            }
+            out.push(object(fields));
+        }
+    }
+    return out.join(",");
+}
+export function snapshot(f: Facts, scope: string, admin: boolean): string {
+    const user = personal(scope);
+    const global = company(scope);
+    return object([textPair("source_service", "command-center"), textPair("api_version", "2026-12-22"), textPair("scope", scope),
+        copyPair(f, "org_id", "/plan/tenant"), pair("revision", whole(f, user ? "/user/revision" : "/global/revision", 0).toString()),
+        user ? copyPair(f, "user_ref", "/plan/user") : "",
+        user ? pair("entries", "[" + wireEntries(f, "user", false, false, false) + "]") : "",
+        user ? pair("clear_epoch", whole(f, "/user/clear_epoch", 0).toString()) : "",
+        user ? pair("cleared_at", raw(f, "/user/cleared_at") === "" ? "null" : raw(f, "/user/cleared_at")) : "",
+        global ? pair("global_revision", whole(f, "/global/revision", 0).toString()) : "",
+        global ? pair("global_entries", "[" + wireEntries(f, "global", false, admin, false) + "]") : "",
+        global ? pair("global_clear_epoch", whole(f, "/global/clear_epoch", 0).toString()) : "",
+        global ? pair("global_cleared_at", raw(f, "/global/cleared_at") === "" ? "null" : raw(f, "/global/cleared_at")) : ""]);
+}
+
+export function memoryOutbound(f: Facts): string {
+    const action = text(f, "/plan/action");
+    const clear = action === "clear";
+    const scope = text(f, "/plan/scope");
+    let requests: string[] = [];
+    if (clear || action === "push" || (action === "commit" && whole(f, "/changed", 0) > 0)) {
+        const peer = action === "push" ? option(f, "/body/peer", "all") : "all";
+        for (const app of ["core", "vibe", "bots", "pulse"]) {
+            if ((peer !== "all" && peer !== app) || !connected(f, app)) continue;
+            requests.push(object([textPair("app", app), textPair("url", text(f, "/peers/" + app + "_url") + "/api/context/system/sync"),
+                clear ? textPair("pending", scope) : ""]));
+        }
+    }
+    return done(object([pair("requests", "[" + requests.join(",") + "]"),
+        pair("payload", requests.length === 0 ? "{}" : snapshot(f, scope, true))]));
+}
+
+export function liveCount(f: Facts, path: string): i64 {
+    let total = 0;
+    for (let i = 0; i < count(f, path); i++) {
+        if (isTrue(f, item(path, i) + "/active") && text(f, item(path, i) + "/status") !== "suggested") total++;
+    }
+    return total;
+}
+export function inboundTrack(f: Facts, app: string, tier: string, prefix: string): string {
+    const epoch = whole(f, prefix + "clear_epoch", 0);
+    if (epoch < whole(f, "/" + tier + "/status/" + app + "/epoch", 0)) return "";
+    return pair(tier, object([copyPair(f, "at", "/now"), pair("count", liveCount(f, prefix + "entries").toString()),
+        pair("epoch", epoch.toString())]));
+}
+export function ackTrack(f: Facts, tier: string): string {
+    const prefix = tier === "global" ? "global_" : "";
+    const entries = prefix + "entries";
+    const key = prefix + "clear_epoch";
+    const epoch = whole(f, "/response/" + key, 0);
+    const prior = "/" + tier + "/status/" + text(f, "/app");
+    if (epoch < whole(f, prior + "/epoch", 0)) return "";
+    const received = "/response/" + entries;
+    // A private acknowledgement never returns entries. The peer has accepted what was sent unless it was cleared since.
+    const cleared = epoch > whole(f, "/sent/" + key, 0);
+    const withheld = tier === "user" && count(f, received) === 0 && !cleared;
+    const list = isList(f, received) && !withheld ? received : "/sent/" + entries;
+    const live = tier === "user" && isCount(f, "/response/acknowledged_count") ?
+        whole(f, "/response/acknowledged_count", 0) : liveCount(f, list);
+    return pair(tier, object([copyPair(f, "at", "/now"), pair("count", live.toString()), pair("epoch", epoch.toString())]));
+}
+export function memoryAck(f: Facts): string {
+    const scope = text(f, "/plan/scope");
+    const user = personal(scope);
+    const global = company(scope);
+    const supported = !listHas(f, "/response/unsupported_scopes", "global") &&
+        (isList(f, "/response/global_entries") || isCount(f, "/response/global_clear_epoch") || listHas(f, "/response/capabilities", "context_global"));
+    const ok = isTrue(f, "/ok") && isTrue(f, "/current") && isObject(f, "/response") &&
+        (!defined(f, "/response/entries") || isList(f, "/response/entries")) &&
+        (!defined(f, "/response/global_entries") || isList(f, "/response/global_entries")) &&
+        (!defined(f, "/response/clear_epoch") || isCount(f, "/response/clear_epoch")) &&
+        (!defined(f, "/response/global_clear_epoch") || isCount(f, "/response/global_clear_epoch")) &&
+        (!defined(f, "/response/ok") || isTrue(f, "/response/ok")) && !defined(f, "/response/error") &&
+        (!defined(f, "/response/source_service") || contextSource(text(f, "/response/source_service"))) &&
+        (!defined(f, "/response/user_ref") || fact(f, "/response/user_ref") === fact(f, "/plan/user")) &&
+        (!defined(f, "/response/org_id") || fact(f, "/response/org_id") === fact(f, "/plan/tenant")) &&
+        (!user || isList(f, "/response/entries") || isCount(f, "/response/clear_epoch") || isTrue(f, "/response/ok")) &&
+        (!user || !listHas(f, "/response/unsupported_scopes", "user")) &&
+        (user || supported || isTrue(f, "/response/ok"));
+    const pull = ok && text(f, "/plan/action") === "push";
+    const own = pull && user && (isList(f, "/response/entries") || present(f, "/response/cleared_at")) && fact(f, "/response/user_ref") === fact(f, "/plan/user");
+    const shared = pull && global && supported && (isList(f, "/response/global_entries") || present(f, "/response/global_cleared_at")) && fact(f, "/response/org_id") === fact(f, "/plan/tenant");
+    const merge = own || shared ? object([
+        own ? copyPair(f, "entries", "/response/entries") : "", own ? copyPair(f, "clear_epoch", "/response/clear_epoch") : "",
+        own ? copyPair(f, "cleared_at", "/response/cleared_at") : "", shared ? copyPair(f, "global_entries", "/response/global_entries") : "",
+        shared ? copyPair(f, "global_clear_epoch", "/response/global_clear_epoch") : "", shared ? copyPair(f, "global_cleared_at", "/response/global_cleared_at") : ""]) : "";
+    const received = own && shared ? "all" : own ? "user" : "global";
+    const peer = object([copyPair(f, "user", "/plan/user"), copyPair(f, "tenant", "/plan/tenant"),
+        textPair("action", "sync"), textPair("actor", "peer:" + text(f, "/app")), textPair("scope", received),
+        pair("admin", "false"), pair("service", "true")]);
+    const caughtUp = (!user || whole(f, "/response/clear_epoch", 0) >= whole(f, "/sent/clear_epoch", 0)) &&
+        (!global || whole(f, "/response/global_clear_epoch", 0) >= whole(f, "/sent/global_clear_epoch", 0));
+    return done(object([pair("ok", flag(ok && caughtUp)), pair("unsupported_scopes", ok && global && !supported ? '["global"]' : "[]"),
+        ok && user ? ackTrack(f, "user") : "", ok && global && supported ? ackTrack(f, "global") : "",
+        pair("merge", merge), merge === "" ? "" : pair("plan", peer)]));
+}
+
+export function markdownSection(f: Facts, scope: string): string {
+    const list = "/" + scope + "/entries";
+    let out = scope === "user" ? "## Personal\n" : "## Company\n";
+    for (let i = 0; i < count(f, list); i++) {
+        const p = item(list, i);
+        if ((isTrue(f, p + "/active") || text(f, "/query/include_inactive") === "true" ||
+            text(f, "/query/include_forgotten") === "true") && text(f, p + "/status") !== "suggested") {
+            out += "- [" + text(f, p + "/category") + (isTrue(f, p + "/required") ? ", required" : "") +
+                "] " + text(f, p + "/content").replaceAll("\n", " ") + "\n";
+        }
+    }
+    return out + "\n";
+}
+export function memoryFields(f: Facts): string {
+    const scope = text(f, "/plan/scope");
+    const admin = isTrue(f, "/plan/admin");
+    const inbound = isTrue(f, "/plan/service");
+    let fields: string[] = [pair("ok", "true"), textPair("api_version", "2026-12-22"), textPair("service", "command-center"),
+        textPair("scope", scope), pair("capabilities", memoryCapabilities()), pair("can_edit_global", flag(admin)),
+        pair("clear_epoch", whole(f, "/user/clear_epoch", 0).toString()), pair("cleared_at", present(f, "/user/cleared_at") ? raw(f, "/user/cleared_at") : "null"),
+        pair("global_clear_epoch", whole(f, "/global/clear_epoch", 0).toString()), pair("global_cleared_at", present(f, "/global/cleared_at") ? raw(f, "/global/cleared_at") : "null"),
+        pair("revision", whole(f, scope === "global" ? "/global/revision" : "/user/revision", 0).toString()),
+        pair("global_revision", whole(f, "/global/revision", 0).toString())];
+    if (!inbound) {
+        fields.push(pair("auto_learn", flag(enabled(f, "user"))));
+        fields.push(pair("global_auto_learn", flag(enabled(f, "global"))));
+    }
+    return fields.filter(entry => entry !== "").join(",");
+}
+export function memoryReply(f: Facts): string {
+    const action = text(f, "/plan/action");
+    const scope = text(f, "/plan/scope");
+    const admin = isTrue(f, "/plan/admin");
+    const inbound = isTrue(f, "/plan/service");
+    const exported = action === "export";
+    let fields: string[] = [memoryFields(f)];
+    if (action === "list") {
+        const members = whole(f, "/member_count", whole(f, "/user_count", 0));
+        const multiple = members > 0 ? members > 1 : isTrue(f, "/other_user") || text(f, "/audience") === "*";
+        fields.push(pair("multi_user", flag(multiple)));
+        fields.push(pair("has_global", flag(admin ? count(f, "/global/entries") > 0 : liveCount(f, "/global/entries") > 0)));
+    }
+    if (among("list settings read-settings", action)) {
+        let auth: string[] = [];
+        let peers: string[] = [];
+        for (const app of ["core", "vibe", "bots", "pulse", "command_center"]) {
+            auth.push(pair(app, flag(isTrue(f, "/auth/" + app))));
+            peers.push(textPair(app + "_url", text(f, "/peers/" + app + "_url")));
+        }
+        if (admin) fields.push(pair("peers", object(peers)));
+        fields.push(pair("peer_auth", object(auth)));
+    }
+    if (action === "list" || exported) {
+        if ((defined(f, "/query/source_service") && !contextSource(text(f, "/query/source_service"))) ||
+            (defined(f, "/query/category") && !contextCategory(text(f, "/query/category"))) ||
+            !among("true false", option(f, "/query/pinned", "false")) ||
+            (exported && !among("json markdown", option(f, "/query/format", "json")))) return bad();
+        if (exported && text(f, "/query/format") === "markdown") {
+            const md = (personal(scope) ? markdownSection(f, "user") : "") + (company(scope) ? markdownSection(f, "global") : "");
+            return done(object([textPair("markdown", md), pair("headers", '{"Content-Type":"text/markdown; charset=utf-8","Cache-Control":"no-store","Content-Disposition":"attachment; filename=memory.md"}')]));
+        }
+        const suggested = admin && !exported && scope === "global" && text(f, "/query/include_suggested") !== "false";
+        const a = personal(scope) ? wireEntries(f, "user", false, false, true) : "";
+        const b = company(scope) ? wireEntries(f, "global", admin && !exported, suggested, true) : "";
+        fields.push(pair("entries", "[" + a + (a !== "" && b !== "" ? "," : "") + b + "]"));
+    }
+    if (among("learn patch delete pin approve commit", action)) {
+        fields.push(copyPair(f, "entries", "/changed"));
+        fields.push(copyPair(f, "entry", "/changed/0"));
+        if (action === "commit") {
+            const saved = count(f, "/changed");
+            const merged = whole(f, "/merged_count", 0);
+            fields.push(pair("imported_count", (i64(saved) - merged).toString()));
+            fields.push(pair("merged_count", merged.toString()));
+            fields.push(pair("skipped_count", (whole(f, "/submitted", 0) - i64(saved)).toString()));
+            fields.push(copyPair(f, "dropped_secret", "/dropped_secret"));
+            fields.push(copyPair(f, "peers", "/results"));
+        }
+        if (action === "delete") fields.push(pair("forgotten", "true"));
+    }
+    if (action === "sync" || action === "push") {
+        fields.push(copyPair(f, "org_id", "/plan/tenant"));
+        fields.push(copyPair(f, "merged_count", "/merged"));
+        // An admin can rotate shared credentials. An inbound push must never
+        // turn that authority into a way to download another person's store.
+        if (personal(scope)) {
+            fields.push(copyPair(f, "user_ref", "/plan/user"));
+            fields.push(pair("entries", inbound ? "[]" : "[" + wireEntries(f, "user", false, false, false) + "]"));
+            // Say how many of the sender's own entries were taken, unless they are from before a clear here.
+            if (inbound && whole(f, "/received/user/epoch", -1) === whole(f, "/user/clear_epoch", 0)) {
+                fields.push(copyPair(f, "acknowledged_count", "/received/user/count"));
+            }
+        }
+        if (company(scope)) fields.push(pair("global_entries", "[" + wireEntries(f, "global", admin, admin, false) + "]"));
+    }
+    if (action === "clear") fields.push(pair("cleared_count", count(f, "/changed").toString()));
+    if (among("sync-status push clear", action)) fields.push(pair("peers", statusRows(f)));
+    if (among("push sync clear commit", action)) {
+        fields.push(copyPair(f, "results", "/results"));
+        let unsupported = false;
+        for (let i = 0; i < count(f, "/results"); i++) {
+            if (listHas(f, item("/results", i) + "/unsupported_scopes", "global")) unsupported = true;
+        }
+        fields.push(pair("unsupported_scopes", unsupported ? '["global"]' : "[]"));
+    }
+    return reply(200, object(fields));
+}

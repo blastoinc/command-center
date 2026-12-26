@@ -1,3 +1,7 @@
+import { importRules, importSource, importRows } from "./import-formats.blasto";
+import { importPreview, importCommit, expireImports, credentialOnly } from "./import.blasto";
+import { memoryCapabilities, memoryCapacity, memoryReply, memoryAck, memoryOutbound, memoryAudit, memoryChange, memoryOpen, memoryHint } from "./system-context.blasto";
+import { contextPatterns, contextCard, contextConflict, contextEntry, contextNewer, contextNormalize, contextSource, contextTopic, contextUtc, globalContextAdmin, systemContextRoute } from "./memory.blasto";
 import { authRoute, isBackchannel } from "./auth.blasto";
 import { intakeRequest, intakeResponse } from "./intake.blasto";
 import { createBody, created, githubRequest, githubResponse, readRepos } from "./github.blasto";
@@ -34,6 +38,7 @@ function route(mode: string, path: string): string {
         if (mode.startsWith("POST-")) return authRoute("POST", path);
         return "missing";
     }
+    if (path === "/api/context/system" || path.startsWith("/api/context/system/")) return "memory";
     if (path.startsWith("/api/intake/")) return "intake";
     if (path === "/api/github/repos") {
         if (read || mode === "POST-json-same") return "github";
@@ -90,7 +95,7 @@ test(route("GET", "/api/trust%2Faudit") === "tenant");
 
 // Names and tables the host shows but never defines.
 function catalog(): string {
-    return done(object([pair("access", accessCatalog()), pair("bots", botCatalog()), pair("rules", ruleCatalog()),
+    return done(object([pair("context", memoryCapabilities()), pair("access", accessCatalog()), pair("bots", botCatalog()), pair("rules", ruleCatalog()),
         pair("trust", trustCatalog()), pair("identity", identityCatalog()), pair("surfaces", wordList(surfaceNames())), pair("model", "\"" + modelId() + "\"")]));
 }
 
@@ -229,6 +234,22 @@ function adapterDecision(op: string, f: Facts): string {
 function decide(op: string, input: string): string {
     if (op === "catalog") return catalog();
     if (const f: Facts = JSON.parse(input)) {
+        if (op === "memory.import.rules") return importRules(f);
+        if (op === "memory.import.source") return importSource(f);
+        if (op === "memory.import.rows") return importRows(f);
+        if (op === "memory.preview") return importPreview(f);
+        if (op === "memory.commit") return importCommit(f);
+        if (op === "memory.expire") return expireImports(f);
+        if (op === "memory.patterns") return contextPatterns();
+        if (op === "memory.card") return contextCard(f);
+        if (op === "memory.hint") return memoryHint(f);
+        if (op === "memory.capacity") return memoryCapacity(f);
+        if (op === "memory.change") return memoryChange(f);
+        if (op === "memory.audit") return memoryAudit(f);
+        if (op === "memory.outbound") return memoryOutbound(f);
+        if (op === "memory.ack") return memoryAck(f);
+        if (op === "memory.reply") return memoryReply(f);
+        if (op === "memory.open") return memoryOpen(f);
         if (op.startsWith("plane.")) return planeDecision(op, f);
         if (op.startsWith("gateway.")) return gatewayDecision(op, f);
         if (op.startsWith("trust.")) return trustDecision(op, f);
@@ -326,8 +347,8 @@ test(ask("license.answer", '{"/status":"n403","/state":"sactive"}') === '{"ok":{
 test(refused("license.plan", '{"/configured":"shttp://admin.test","/admin/protocol":"shttp:","/admin/open":"b1"}') === true);
 
 // Requests. Another site cannot send writes, and HTTPS pages always get Secure cookies.
-test(ask("edge.open", '{"/method":"sPOST","/type":"sapplication/json","/source":"shttps://evil.test","/url/origin":"shttps://a.test"}') === '{"ok":{"mode":"POST-json-cross","preflight":false}}');
-test(ask("edge.open", '{"/method":"sGET"}') === '{"ok":{"mode":"GET-public","preflight":false}}');
+test(ask("edge.open", '{"/method":"sPOST","/type":"sapplication/json","/source":"shttps://evil.test","/url/origin":"shttps://a.test"}') === '{"ok":{"mode":"POST-json-cross","preview":false,"preflight":false}}');
+test(ask("edge.open", '{"/method":"sGET"}') === '{"ok":{"mode":"GET-public","preview":false,"preflight":false}}');
 test(ask("edge.local", '{"/url/hostname":"sa.test","/url/protocol":"shttp:","/local":"strue"}') === '{"ok":{"local":false,"secure":true}}');
 test(ask("tenant.alarm", '{"/event":"ssuspended"}') === '{"ok":60000}');
 
@@ -370,3 +391,118 @@ test(refused("gateway.pin", '{"/models":"a1[\\"other\\"]","/models/0":"sother"}'
 test(ask("access.admin", '{"/names":"a1[\\"command_center:admin\\"]","/names/0":"scommand_center:admin"}') === '{"ok":false}');
 test((refused("identity.other", "{}") && refused("other", "{}")) === true);
 test(decide("access.can", "x") === '{"fail":400}');
+
+// System Context. Legacy entries default to personal. An incoming live copy
+// must beat the version of a tombstone even if its timestamp is later.
+function memoryFacts(entries: string): Facts {
+    let f: Facts = JSON.parse('{"a":{' + entries + '},"b":{},"c":{},"d":{},"e":{},"f":{},"g":{},"h":{},"i":{},"j":{},"k":{},"l":{},"m":{},"n":{},"o":{},"p":{}}');
+    return f;
+}
+function validMemory(extra: string): boolean {
+    return contextEntry(memoryFacts('"/id":"sm1","/content":"sUse tabs","/category":"sconvention","/source_service":"scommand-center",' +
+        '"/source_ref":"s","/confidence":"n0.8","/active":"b1","/pinned":"b0","/version":"n1","/updated_at":"s2026-12-22T00:00:00Z"' + extra), "");
+}
+test(validMemory("") === true);
+test(validMemory(',"/scope":"sglobal","/required":"b1","/status":"ssuggested","/clear_epoch":"n1"') === true);
+test(validMemory(',"/scope":"sother"') === false);
+test(validMemory(',"/required":"b1"') === false);
+test(validMemory(',"/status":"ssuggested"') === false);
+test(validMemory(',"/clear_epoch":"n1.1"') === false);
+test(contextSource("pulse") === true);
+test(contextSource("command-center-mobile") === true);
+test(contextSource("bots-app") === true);
+test(contextSource("pulse-desktop") === true);
+test(contextSource("unknown") === false);
+test(contextUtc("2024-02-29T23:59:59.123456+00:00") === true);
+test(contextUtc("2026-02-29T23:59:59Z") === false);
+test(contextUtc("2026-04-01T03:59:59+05:00") === false);
+
+function newerMemory(entries: string): boolean {
+    return contextNewer(memoryFacts(entries), "/new", "/old", 0, "");
+}
+test(newerMemory('"/old/version":"n2","/old/active":"b0","/old/updated_at":"s2026-01-01T00:00:00Z","/new/version":"n2","/new/active":"b1","/new/updated_at":"s2026-02-01T00:00:00Z"') === false);
+test(newerMemory('"/old/version":"n2","/old/active":"b0","/new/version":"n3","/new/active":"b1"') === true);
+test(newerMemory('"/old/version":"n2","/old/active":"b1","/new/version":"n2","/new/active":"b0"') === true);
+test(newerMemory('"/old/version":"n2","/old/active":"b1","/new/version":"n1","/new/active":"b0"') === false);
+test(newerMemory('"/old/version":"n1","/new/version":"n2","/new/scope":"sglobal"') === false);
+test(newerMemory('"/old/version":"n1","/old/active":"b1","/old/updated_at":"s2026-01-01T00:00:00Z","/new/version":"n1","/new/active":"b1","/new/updated_at":"s2026-01-01T00:00:00.001Z"') === true);
+test(newerMemory('"/old/version":"n1","/old/active":"b1","/new/version":"n1","/new/active":"b1","/new/pinned":"b1"') === true);
+test(newerMemory('"/old/version":"n1","/old/active":"b0","/new/version":"n1","/new/active":"b0","/new/pinned":"b1"') === false);
+function clearedMemory(updated: string): string {
+    const f = memoryFacts('"/active":"b1","/pinned":"b1","/updated_at":"s' + updated + '"');
+    const state = contextNormalize(f, "", 1, "2026-01-01T00:00:00.000Z");
+    return flag(state.active) + " " + flag(state.pinned);
+}
+test(clearedMemory("2026-01-01T00:00:00+00:00") === "false false");
+test(clearedMemory("2026-01-01T00:00:00.000001Z") === "true true");
+
+test(systemContextRoute("GET", "/context/system/") === "list");
+test(systemContextRoute("POST", "/context/system/abc/pin") === "pin");
+test(systemContextRoute("POST", "/context/system/global/approve") === "approve");
+test(systemContextRoute("POST", "/context/system/import/preview") === "preview");
+test(systemContextRoute("POST", "/context/system/import/commit") === "commit");
+test(systemContextRoute("GET", "/context/system/import/commit") === "missing");
+test(systemContextRoute("GET", "/context/system/sync-status") === "sync-status");
+test(systemContextRoute("DELETE", "/context/system/sync-status") === "missing");
+test(systemContextRoute("PATCH", "/context/system/global") === "missing");
+test(systemContextRoute("POST", "/context/system/learn/pin") === "missing");
+function memoryAdmin(role: string, permissions: string): boolean {
+    return globalContextAdmin(memoryFacts('"/role":"s' + role + '","/permissions":"a1[\\"' + permissions + '\\"]","/permissions/0":"s' + permissions + '"'));
+}
+test(memoryAdmin("owner", "rbac:manage") === true);
+test(memoryAdmin("admin", "rbac:manage") === true);
+test(memoryAdmin("store_manager", "rbac:manage") === false);
+// Core can take administration from an owner. The role alone grants nothing.
+test(memoryAdmin("owner", "bots:read") === false);
+test(globalContextAdmin(memoryFacts('"/role":"sowner"')) === false);
+
+// An empty list from a peer is a private acknowledgement unless the peer was cleared later.
+function ackCount(entries: string, extra: string): string {
+    const answer = ask("memory.ack", '{"/plan/scope":"suser","/plan/action":"spush","/plan/user":"sa","/app":"score","/ok":"b1","/current":"b1","/now":"s2026-01-01T00:00:00Z",' +
+        '"/response":"o[]","/response/ok":"b1","/response/entries":"' + entries + '","/sent/entries":"a1","/sent/entries/0/active":"b1","/sent/entries/0/status":"sapproved"' + extra + '}');
+    const parts: string[] = answer.split('"count":');
+    return parts.length < 2 ? "" : parts[1].slice(0, 1);
+}
+test(ackCount("a0", "") === "1");
+test(ackCount("a0", ',"/response/acknowledged_count":"n3"') === "3");
+test(ackCount("a0", ',"/response/clear_epoch":"n1"') === "0");
+test(ackCount("a2", ',"/response/entries/0/active":"b1","/response/entries/1/active":"b1"') === "2");
+
+// New text leaves room for the metadata of a clear. A clear itself may use that room.
+function fits(tier: string, size: string, grows: string): boolean {
+    return ask("memory.capacity", '{"/' + tier + '/size":"n' + size + '","/' + tier + '/facts":"n700","/' + tier + '/entries":"n45","/' + tier + '/grows":"' + grows + '"}') === '{"ok":null}';
+}
+test(fits("user", "209990", "b1") === false);
+test(fits("user", "205800", "b1") === true);
+test(fits("user", "205801", "b1") === false);
+test(fits("user", "210000", "b0") === true);
+test(fits("user", "210001", "b0") === false);
+test(fits("user", "209990", "z") === false);
+// Text outside ASCII takes more bytes than units.
+function fitsBytes(bytes: string, grows: string): boolean {
+    return ask("memory.capacity", '{"/user/size":"n90000","/user/bytes":"n' + bytes + '","/user/facts":"n700","/user/entries":"n22","/user/grows":"' + grows + '"}') === '{"ok":null}';
+}
+test(fitsBytes("245000", "b0") === true);
+test(fitsBytes("245001", "b0") === false);
+test(fitsBytes("242180", "b1") === true);
+test(fitsBytes("242181", "b1") === false);
+function learned(second: string): string {
+    return ask("memory.change", '{"/plan/action":"slearn","/plan/scope":"suser","/uuid":"su","/now":"s2026-01-01T00:00:00Z","/body":"o[]",' +
+        '"/body/entries":"a2","/body/entries/0":"o[]","/body/entries/0/content":"sUse tabs","/body/entries/1":"o[]","/body/entries/1/content":"s' + second + '"}');
+}
+test(learned("use  TABS").split('"id":').length === 2);
+test(learned("Use spaces").split('"id":').length === 3);
+test(learned("use  TABS").includes('"grows":{"user":true}') === true);
+test(fits("global", "201300", "b1") === true);
+test(fits("global", "201301", "b1") === false);
+
+test(contextTopic(" I   PREFER   dark-mode! ") === "dark mode");
+test(contextConflict("preference", "Never use linting", "convention", "Always use linting", true) === "global");
+test(contextConflict("convention", "Never use tabs", "convention", "We use tabs in tests", false) === "user");
+test(contextConflict("preference", "I prefer tabs", "preference", "Use tabs", false) === "both");
+test(contextConflict("goal", "Use tabs", "convention", "Use tabs", true) === "both");
+test(contextConflict("preference", "I prefer tabs", "convention", "Use spaces", true) === "both");
+test(contextConflict("preference", "Unclear", "convention", "Unclear", true) === "both");
+
+test(credentialOnly("Card: [REDACTED]") === true);
+test(credentialOnly("Use a shared calendar. [REDACTED]") === false);

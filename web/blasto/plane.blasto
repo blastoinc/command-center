@@ -58,6 +58,14 @@ export function visibleRows(f: Facts): string {
     for (let i = 0; i < count(f, "/rows"); i++) {
         const row = item("/rows", i);
         if (defined(f, row + "/owner") && fact(f, row + "/owner") !== fact(f, "/p/tenant_id")) continue;
+        // Company edits have no bot or standard resource. Only an account
+        // administrator with audit access may read the editor and entry ID.
+        if (text(f, row + "/audit_action").startsWith("memory.")) {
+            if (sameTenant(f) && defined(f, row + "/owner") && isTrue(f, "/p/account") && holds(f, "/p", "audit:read")) {
+                out = joined(out, i.toString());
+            }
+            continue;
+        }
         if (visibleTo(f, "/p", "/m", row)) out = joined(out, i.toString());
     }
     return done("[" + out + "]");

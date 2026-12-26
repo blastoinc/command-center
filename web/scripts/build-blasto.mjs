@@ -41,3 +41,23 @@ for (const source of ["blasto", "blasto/profile"]) {
     writeFileSync(manifest, checksums(source, output));
   }
 }
+
+// The System Context rules are linked into the primary program, including in
+// the embedded server. Verify the compiled router against every contract path.
+if (!process.argv.includes("--test-only")) {
+  const { default: bridge } = await import("../../shared/blasto.js");
+  const program = new WebAssembly.Module(readFileSync("generated/blasto/program.wasm"));
+  bridge.bind(program);
+  const contract = JSON.parse(readFileSync("../contracts/api-v1.json", "utf8"));
+  for (const { method, path } of contract.routes) {
+    if (!path.startsWith("/api/context/system")) continue;
+    const url = path.replace(":id", "entry");
+    const mode = method === "GET" ? "GET" : method === "POST" ? "POST-json-same" : "write-json-same";
+    const plan = bridge.decide("memory.open", {
+      method, path: url.slice(4), body: { confirm: "CLEAR" }, user_id: "editor", role: "admin", permissions: ["rbac:manage"], tenant: "test"
+    });
+    if (bridge.line(program, mode, url) !== "memory" || !plan.action) {
+      throw new Error("Missing System Context route: " + method + " " + path);
+    }
+  }
+}

@@ -2,6 +2,7 @@ import {readFileSync,readdirSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
+import bridge from '../shared/blasto.js';
 import rbac from '../shared/rbac.js';
 import engine from '../shared/standards-engine.js';
 import ai from '../shared/ai-gateway.js';
@@ -60,7 +61,7 @@ for(const option of Object.values(s.storage.cloudflare))read('web/'+option.main)
 const guide=read('docs/self-hosting.md');
 for(const name of [...Object.keys(s.storage.cloudflare),...Object.keys(s.storage.node),...Object.keys(s.storage.existing)])
   assert(guide.includes('STORAGE_BACKEND='+name),name);
-assert(s.routes.every(r=>/^(GET|PATCH|POST|PUT) \/api\/[\w:/-]+$/.test(r)));
+assert(s.routes.every(r=>/^(GET|PATCH|POST|PUT|DELETE) \/api\/[\w:/-]+$/.test(r)));
 assert.equal(new Set(s.routes).size,s.routes.length);
 for(const route of ['home','health','capabilities','rbac/me','bots','standards','audit','sync/stream','attention'])
   assert(s.routes.includes('GET /api/'+route));
@@ -86,6 +87,33 @@ assert(read('web/src/panels.js').includes("panel(t('help')"));
 const api=json('contracts/api-v1.json');
 assert.equal(api.version,'v1');
 assert.deepEqual(api.routes.map(r=>r.method+' '+r.path).sort(),s.routes.toSorted());
+const context=s.provides.find(item=>item.id==='command-center.context.v1');
+assert.equal(context.api_version,'2026-12-22');
+assert.equal(api.system_context.api_version,context.api_version);
+assert.equal(api.$defs.ContextResponse.properties.api_version.const,context.api_version);
+assert.deepEqual(context.endpoints.map(r=>r.method+' '+r.path.replace('{id}',':id')).sort(),
+  s.routes.filter(route=>route.includes(' /api/context/system')).sort());
+assert.deepEqual(context.capabilities,api.$defs.ContextCapabilities.items.enum);
+assert.deepEqual(context.capabilities,bridge.catalog().context);
+assert.deepEqual(context.entry.categories,api.$defs.ContextCategory.enum);
+assert.deepEqual(context.entry.source_services,api.$defs.ContextSource.enum);
+assert.deepEqual(context.sync.apps,api.$defs.ContextPeer.enum);
+assert.deepEqual(context.sync.status_fields,api.$defs.ContextPeerStatus.required);
+assert.deepEqual(context.import.formats,['auto',...api.$defs.ContextImportFormat.enum]);
+assert.deepEqual(context.import.statuses,api.$defs.ContextCandidate.properties.status.enum);
+const limits=bridge.decide('memory.import.rules',{});
+const preview=bridge.decide('memory.open',{method:'POST',path:'/context/system/import/preview',
+  tenant:'test',user_id:'reader',role:'viewer',body:{},nonce:'test'});
+assert.deepEqual(context.import.limits,{paste_bytes:limits.paste,upload_bytes:limits.upload,
+  zip_unpacked_bytes:limits.unpacked,zip_entries:limits.files,candidates:limits.maxItems,
+  candidate_length:api.$defs.ContextCandidate.properties.content.maxLength,ttl_seconds:preview.ttl/1000});
+assert.equal(api.$defs.ContextPreview.properties.items.maxItems,limits.maxItems);
+for(const locale of i.locales){
+  const labels=json('shared/locales/'+locale.slice(0,2)+'.json');
+  for(const format of context.import.formats)for(const key of ['memory_format_','memory_hint_'])
+    assert(labels[key+format],key+format);
+  for(const status of context.import.statuses)assert(labels['memory_'+status],status);
+}
 assert(s.capabilities.includes('trust_guardrails'));
 assert.equal(s.trust_guardrails.base,trust.base);
 assert.equal(s.trust_guardrails.api_version,api.$defs.TrustCapabilities.properties.api_version.const);

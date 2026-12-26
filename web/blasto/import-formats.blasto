@@ -1,0 +1,117 @@
+// The host reads bytes, decodes archives/JSON and runs these patterns. It
+// sends the program document shape and scrubbed candidate text only.
+import { Facts, among, clip, count, defined, done, flag, isTrue, item, object, pair, text, textPair } from "./facts.blasto";
+import { contextCategory, globalContextAdmin } from "./memory.blasto";
+import { bad, denied, normalizedContent, problem } from "./system-context.blasto";
+
+export function importRules(f: Facts): string {
+    if (isTrue(f, "/oversize")) return problem(413, "payload_too_large");
+    if (isTrue(f, "/invalid")) return bad();
+    const scope = text(f, "/scope");
+    if (scope === "global" && defined(f, "/role") && !globalContextAdmin(f)) return denied();
+    if (defined(f, "/scope") && !among("user global", scope)) return bad();
+    if (defined(f, "/query") && text(f, "/query") !== scope) return bad();
+    const patterns = object([
+        textPair("extension", "\\.(zip|json|md|txt|cursorrules|mdc)$"),
+        textPair("archive", "\\.zip$"),
+        textPair("label", "^[a-z_]{1,32}$"),
+        textPair("unsafe", "^(?:[a-z]:|/)|\\.\\.|\\x00"),
+        textPair("nested", "\\.(?:zip|zipx|7z|rar|tar|tgz|gz|bz2|xz)$"),
+        textPair("allowed", "(?:^|/)(?:conversations\\.json|\\.cursorrules|\\.cursor/rules/[^/]+\\.mdc)$"),
+        textPair("json", "^\\s*[\\[{]"),
+        textPair("markdown", "^\\s*(?:#{1,6}\\s|[-*+]\\s|\\d+[.)]\\s)"),
+        textPair("frontMatter", "^\\s*---[ \\t]*\\r?\\n[\\s\\S]*?\\r?\\n---[ \\t]*(?:\\r?\\n|$)"),
+        textPair("heading", "^\\s*(?:#{1,6}(?:\\s|$)|[-=]{3,}\\s*$)"),
+        textPair("trim", "^(?:\\s|[-*+•]\\s|\\d+[.)]\\s|>)+"),
+        textPair("lines", "[^\\r\\n]+"),
+        textPair("sentences", "[^\\r\\n]+?(?:[.!?](?=\\s)|[。！？]|(?=[\\r\\n])|$)"),
+        textPair("user", "^(?:human|user)$"),
+        textPair("learning", "\\b(?:my name is|i work as|my background is|i prefer|my preference is|always use|never use|we use|" +
+            "our convention is|my goal is|our goal is|i aim to|i love|i am interested in|remember that)\\b"),
+        textPair("remember", "^.*?\\bremember that\\b[: ,]*"),
+        textPair("candidate", "^[\\s\\S]{3,500}"),
+        textPair("long", "^[\\s\\S]{501}")
+    ]);
+    // Keep the decoded preview below the WASI bridge budget, even when
+    // another 420k of facts belongs to the existing Personal + Company stores.
+    return done(object([pair("request", "22020096"), pair("upload", "20971520"), pair("paste", "1048576"),
+        pair("unpacked", "52428800"), pair("files", "2000"), pair("maxItems", "512"),
+        pair("maxFacts", "350000"), pair("batch", "128"), pair("patterns", patterns)]));
+}
+
+export function importSource(f: Facts): string {
+    let format = text(f, "/format");
+    const ext = text(f, "/ext");
+    const discussion = isTrue(f, "/mapping");
+    const chats = isTrue(f, "/chats");
+    const claude = isTrue(f, "/claude");
+    const structured = isTrue(f, "/array");
+    const entries = isTrue(f, "/entries");
+    if (!defined(f, "/format") || format === "generic" || (format === "json" && (discussion || chats || claude || entries))) format = "auto";
+    if (format === "chatgpt") format = discussion || chats || ext === "json" ? "chatgpt_export" : "chatgpt_memory";
+    if (format === "auto") {
+        format = among("cursorrules mdc", ext) ? "cursor" : discussion ? "chatgpt_export" : claude ? "claude" :
+            chats ? "chatgpt_export" : entries ? "blasto" : structured || ext === "json" ? "json" :
+            (ext === "md" || isTrue(f, "/markdown") ? "markdown" : "text");
+    }
+    if (!among("chatgpt_export chatgpt_memory claude cursor blasto text markdown json", format)) return bad();
+    const source = format.startsWith("chatgpt_") ? "chatgpt" : among("text markdown json", format) ? "generic" : format;
+    let decoder = "lines";
+    if (ext === "zip") decoder = "archive";
+    else if (format === "cursor") {
+        if (discussion || chats || claude || entries) return bad();
+        decoder = "cursor";
+    }
+    else if (format === "chatgpt_export") {
+        if (!discussion && !chats) return bad();
+        decoder = "chatgpt";
+    } else if (format === "claude" && (claude || chats)) decoder = "claude";
+    else if (format === "blasto" || format === "json") {
+        if (!entries && !structured) return bad();
+        decoder = "array";
+    } else if (ext === "json" || isTrue(f, "/document")) return bad();
+    return done(object([textPair("format", format), textPair("source", source), textPair("decoder", decoder)]));
+}
+
+export function importCategory(content: string): string {
+    const line = normalizedContent(content);
+    if (line.includes("my name is ") || line.includes("i work as ") || line.includes("my background is ")) return "background";
+    if (line.includes("i prefer ") || line.includes("my preference is ")) return "preference";
+    if (line.includes("my goal is ") || line.includes("our goal is ") || line.includes("i aim to ")) return "goal";
+    if (line.includes("i love ") || line.includes("i am interested in ")) return "interest";
+    if (line.includes("always use ") || line.includes("never use ") || line.includes("we use ") ||
+        line.includes("our convention is ") || line.startsWith("team guideline")) return "convention";
+    return "";
+}
+
+// Strip a quotation only when it surrounds the entire item. A quoted name
+// at the end of a sentence is part of the user's text.
+export function unquoteMemory(content: string): string {
+    if ((content.startsWith("\"") && content.endsWith("\"")) || (content.startsWith("'") && content.endsWith("'")) ||
+        (content.startsWith("“") && content.endsWith("”")) || (content.startsWith("‘") && content.endsWith("’"))) {
+        return content.slice(1, -1).trim();
+    }
+    return content;
+}
+
+export function importRows(f: Facts): string {
+    let entries: string[] = [];
+    let skipped = 0;
+    for (let i = 0; i < count(f, "/rows"); i++) {
+        const p = item("/rows", i);
+        const content = clip(unquoteMemory(text(f, p + "/content").trim()), 500).trim();
+        if (content.chars() < 3) {
+            skipped++;
+            continue;
+        }
+        const kind = text(f, p + "/kind");
+        const category = text(f, p + "/category");
+        const detected = among("cursor project", kind) ? "convention" : contextCategory(category) ? category : importCategory(content);
+        entries.push(object([textPair("content", content), textPair("category", detected === "" ? "preference" : detected),
+            pair("confidence", detected === "" ? "0.4" : "0.7"),
+            pair("pinned", flag(kind === "blasto" && isTrue(f, p + "/pinned"))),
+            pair("contact", flag(isTrue(f, p + "/contact"))),
+            kind === "blasto" && isTrue(f, p + "/global") ? textPair("scope", "global") : ""]));
+    }
+    return done(object([pair("entries", "[" + entries.join(",") + "]"), pair("skipped", skipped.toString())]));
+}

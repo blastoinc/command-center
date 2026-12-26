@@ -3,7 +3,7 @@
   "runtimes": ["cloudflare", "node", "docker"],
   "api_prefix":"/api/",
   "worker_router":{
-    "source":["web/blasto/main.blasto","web/blasto/access.blasto","web/blasto/adapters.blasto","web/blasto/auth.blasto","web/blasto/billing.blasto","web/blasto/bots.blasto","web/blasto/chief.blasto","web/blasto/edge.blasto","web/blasto/entitlements.blasto","web/blasto/facts.blasto","web/blasto/gateway.blasto","web/blasto/github.blasto","web/blasto/identity.blasto","web/blasto/intake.blasto","web/blasto/navigation.blasto","web/blasto/plane.blasto","web/blasto/rules.blasto","web/blasto/standards.blasto","web/blasto/trust.blasto"],
+    "source":["web/blasto/main.blasto","web/blasto/access.blasto","web/blasto/adapters.blasto","web/blasto/auth.blasto","web/blasto/billing.blasto","web/blasto/bots.blasto","web/blasto/chief.blasto","web/blasto/edge.blasto","web/blasto/entitlements.blasto","web/blasto/facts.blasto","web/blasto/gateway.blasto","web/blasto/github.blasto","web/blasto/identity.blasto","web/blasto/import-formats.blasto","web/blasto/import.blasto","web/blasto/intake.blasto","web/blasto/memory.blasto","web/blasto/navigation.blasto","web/blasto/plane.blasto","web/blasto/rules.blasto","web/blasto/standards.blasto","web/blasto/system-context.blasto","web/blasto/trust.blasto"],
     "build":"web/scripts/build-blasto.mjs",
     "target":"wasm32-wasip1",
     "artifact":"web/generated/blasto/program.wasm",
@@ -14,10 +14,10 @@
     },
     "runtime":["shared/blasto.js","shared/answers.js","web/worker/blasto-runtime.ts","web/worker/blasto-program.ts","web/worker/blasto-node.mjs","web/worker/blasto-embedded.mjs"],
     "invocation":"Use fresh memory, argv and stdout for each request. Pass the method category, header presence and write checks plus the URL pathname. Keep the initial route independent of credentials, body and query values. Separate intake and GitHub commands process verified scope, query presence and JSON in fresh memory. Decision commands take a JSON fact map and return one ok or fail envelope. The host checks each answer against the shape listed for its operation in shared/answers.js and refuses with 503 on a trap, invalid JSON or any other shape. Mask API keys and issued secrets before intake checks. Never pass session credentials or print key material.",
-    "routing":"Classify public and authenticated health, Core authentication routes, trust, intake, GitHub repositories, confirmation and tenant dispatch. Require same-origin JSON for writes subject to local CORS and the signed backchannel logout exception. Reject unknown route results.",
+    "routing":"Classify public and authenticated health, Core authentication routes, trust, intake, GitHub repositories, System Context, confirmation and tenant dispatch. Require same-origin writes subject to local CORS and the signed backchannel logout exception. Accept multipart/form-data only for POST /api/context/system/import/preview. Other writes use JSON. Reject unknown route results.",
     "decisions":"Decide model pinning, token claims, sessions, cookies, licensing, entitlements, authorization, standards, trust, remediation gates, replies and headers in web/blasto. Pass a password, token, session ID or secret only as a presence or kind fact. Refuse unknown decisions.",
     "host":"Keep only I/O in TypeScript and JavaScript: WebCrypto, fetch, bindings, storage, mail, streams, timers, URL and date parsing and checked regular expressions. Files under shared pass facts in and apply the answers. Never add a rule there.",
-    "tests":["shared/test/bridge.test.js","web/test/blasto.test.ts","web/test/fail-closed.test.ts","web/test/intake-worker.test.ts","web/test/github-worker.test.ts","web/test/runtime.test.ts","web/test/core-sso.test.tsx","web/test/worker.test.ts"]
+    "tests":["shared/test/bridge.test.js","web/test/blasto.test.ts","web/test/fail-closed.test.ts","web/test/intake-worker.test.ts","web/test/github-worker.test.ts","web/test/context-entries.test.ts","web/test/context-import.test.ts","web/test/context-scrub.test.ts","web/test/context-sync.test.ts","web/test/runtime.test.ts","web/test/core-sso.test.tsx","web/test/worker.test.ts"]
   },
   "app_switcher":{
     "endpoint":"GET /api/entitlements",
@@ -65,7 +65,7 @@
         "theme-head-snippet.html":"e54421472c564506c2eb04c2bb6c5d06719e98ed1bb0647e5c5d6fa51d27fdf6"
       }
     },
-    "files":["web/index.html","web/src/ui.tsx","web/src/theme.ts","web/src/main.tsx","web/src/panels.js","web/src/markdown-render.js","web/src/markdown-render.d.ts","web/src/markdown.tsx","web/src/trust.tsx","web/src/billing.tsx","web/src/signin.tsx","web/src/styles.css"],
+    "files":["web/index.html","web/src/ui.tsx","web/src/theme.ts","web/src/main.tsx","web/src/panels.js","web/src/markdown-render.js","web/src/markdown-render.d.ts","web/src/markdown.tsx","web/src/trust.tsx","web/src/billing.tsx","web/src/signin.tsx","web/src/styles.css","web/src/memory.tsx","web/src/memory.css"],
     "markdown":"Escape raw HTML first, then render headings, emphasis, strikethrough, lists, blockquotes, inline code, fenced code, tables and links. Make a link clickable only for http, https or mailto. Use this renderer for Chief of Staff replies and history, the Help guide, and bug or feature descriptions that contain Markdown.",
     "module":{"id":"command-center","attributes":["data-module","data-blasto-module"],"rule":"Set both on <html>. Take every color from the shared tokens. Do not add a separate palette."},
     "theme":{
@@ -92,7 +92,7 @@
       "overflow":"No page overflow from 320px. Long previews scroll or wrap inside their card.",
       "controls":"44px touch targets and 16px inputs."
     },
-    "tests":["web/test/ui.test.tsx","web/test/app.test.tsx","web/test/core-sso.test.tsx","web/test/markdown.test.tsx"]
+    "tests":["web/test/ui.test.tsx","web/test/app.test.tsx","web/test/core-sso.test.tsx","web/test/markdown.test.tsx","web/test/memory.test.tsx"]
   },
   "distribution": {"compiled_only":true,"minified":true,"source_maps":false,"verify":"scripts/verify-compiled.mjs"},
   "storage": {
@@ -154,6 +154,12 @@
     "GET /api/auth/session","POST /api/auth/login","POST /api/auth/logout",
     "GET /api/auth/sso/login","GET /api/auth/sso/callback","POST /api/auth/sso/backchannel-logout",
     "GET /api/profile/theme","PUT /api/profile/theme",
+    "GET /api/context/system","POST /api/context/system/learn","PATCH /api/context/system/:id",
+    "DELETE /api/context/system/:id","POST /api/context/system/:id/pin",
+    "GET /api/context/system/settings","PUT /api/context/system/settings",
+    "POST /api/context/system/sync","GET /api/context/system/sync-status",
+    "POST /api/context/system/clear","GET /api/context/system/export","POST /api/context/system/global/approve",
+    "POST /api/context/system/import/preview","POST /api/context/system/import/commit","POST /api/context/system/import",
     "GET /api/health","GET /api/capabilities","GET /api/home","GET /api/entitlements",
     "POST /api/entitlements/sync","POST /api/entitlements/dismiss","GET /api/bots",
     "POST /api/bots/telemetry","POST /api/bots/:botId/action","GET /api/standards",
@@ -205,7 +211,86 @@
     "groups":["all","any","not"],
     "editor":"Write new rules as sentences. Keep an existing nested or negated rule tree unchanged when the person only edits other fields. Keep the original operand type and value when a field is not changed. An exists check can mean present or missing."
   },
-  "capabilities":["calm-home","attention","sse","desk-handoff","adaptive-entitlements","app-switcher","carplay","audit","undo","help-assistant","trust_guardrails","intake"],
+  "capabilities":["calm-home","attention","sse","desk-handoff","adaptive-entitlements","app-switcher","carplay","audit","undo","help-assistant","trust_guardrails","intake","system_context","context_global","memory_clear","memory_export","memory_import","clear_epoch"],
+  "provides": [
+    {
+      "id":"command-center.context.v1",
+      "api_version":"2026-12-22",
+      "contract":"contracts/api-v1.json",
+      "discovery_endpoint":"/api/capabilities",
+      "capabilities":["system_context","context_global","memory_clear","memory_export","memory_import","clear_epoch"],
+      "compatibility":{"additive_only":true,"default_scope":"user","defaults_for_missing_fields":true},
+      "backend":["web/blasto/memory.blasto","web/blasto/import-formats.blasto","web/blasto/import.blasto","web/blasto/system-context.blasto","web/worker/index.ts","web/worker/server.ts","web/worker/memory-import.ts","web/worker/system-context.ts","web/worker/context-scrub.ts"],
+      "tests":["web/test/context-entries.test.ts","web/test/context-import.test.ts","web/test/context-scrub.test.ts","web/test/context-sync.test.ts","web/test/memory.test.tsx"],
+      "ui":"The Memory view in web/src/memory.tsx opens from the account menu on all screen sizes and from the phone navigation sheet. Show automatic learning, Quick Add, saved memories with inline edit and confirmed forget, Import and confirmed scoped Clear all. Hide tabs unless multi_user or has_global. Show search above eight items. Advanced starts closed and contains filters, grouping, pins, forgotten entries, exports, sync status, peer configuration and admin Company controls. Import offers paste or upload followed by a grouped, editable checklist with status badges.",
+      "storage":{
+        "user":"One personal store per verified tenant_id and Core subject. No member, including an owner or admin, may select another person's store.",
+        "global":"One company store per tenant. The server sets org_id to tenant_id and updated_by to the actor. Audit company changes by actor, action, ID and time.",
+        "capacity":"Each tier reserves up to 3900 facts and 210000 UTF-16 code units of encoded keys and values, and up to 245000 bytes of them as UTF-8 JSON, so the two local stores and a peer snapshot fit together. A write that adds text must leave 40 facts and 1500 units and bytes, plus 60 per personal entry or 160 per company entry, for the metadata of later clears. Reject it with 413 otherwise. Clearing and forgetting may use that room, so an accepted store can always be cleared. Check only the tiers a change touches. A learning batch keeps one entry for repeated category and content.",
+        "epochs":"Personal clear_epoch and cleared_at advance independently of global_clear_epoch and global_cleared_at. Each store has its own revision."
+      },
+      "rbac":{
+        "personal":"Every signed-in user manages only their own entries. auto_learn defaults to true.",
+        "global_admin_roles":["owner","admin"],
+        "global_admin_permission":"rbac:manage",
+        "effective_permissions":"The effective permissions of the session decide. Permissions from Core replace those of the role, so an owner or admin without rbac:manage only reads company entries.",
+        "global_reader_roles":["store_manager","team_lead","operator","viewer"],
+        "global":"Every member may read and export approved entries. Only owners and admins may view suggestions or updated_by, write, approve, clear or import company entries, or configure global_auto_learn, peers and peer_tokens. Return 403 forbidden on denied operations.",
+        "learning":"global_auto_learn defaults to false. Automatic company entries start as suggested and need approval. Automatic learning cannot restore forgotten entries."
+      },
+      "entry":{
+        "fields":["id","category","content","source_service","source_ref","confidence","pinned","active","updated_at","version","scope","org_id","required","status","clear_epoch","updated_by"],
+        "categories":["background","interest","preference","convention","project_learning","goal"],
+        "source_services":["core","vibe","bots","vibe-mobile","bots-mobile","vibe-app","bots-app","pulse","command-center","pulse-mobile","pulse-app","command-center-mobile","command-center-app","core-desktop","vibe-desktop","bots-desktop","pulse-desktop","command-center-desktop"],
+        "defaults":{"scope":"user","status":"approved","clear_epoch":0,"required":false},
+        "precedence":"Only preferences and conventions with a matching normalized topic can conflict. Required company entries take precedence. Otherwise personal preferences and conventions take precedence over a company convention."
+      },
+      "redaction":"Reject ordinary Company writes containing secrets or personal contacts with 400 secret_detected. Mask private keys, tokens, API keys, credentials, connection strings with passwords, Luhn-valid cards, SSNs and labeled bank, routing or one-time codes before preview, commit and export. Also mask Company emails and phones. Never log detected values or expose peer tokens.",
+      "import":{
+        "formats":["auto","chatgpt_export","chatgpt_memory","claude","cursor","blasto","text","markdown","json"],
+        "input":"Accept JSON text, legacy entries or a multipart file. Support source aliases chatgpt, claude, cursor, blasto, generic and auto. Use only user-authored learning phrases in conversations. Include Claude project instructions and strip Cursor front matter. Keep Blasto pins and categories in the explicitly chosen destination.",
+        "limits":{"paste_bytes":1048576,"upload_bytes":20971520,"zip_unpacked_bytes":52428800,"zip_entries":2000,"candidates":512,"candidate_length":500,"ttl_seconds":1800},
+        "zip":"Read only conversations.json, .cursorrules and .cursor/rules/*.mdc. Ignore absolute paths and paths containing .. and reject nested archives. Bound actual decompression and check sizes and CRC.",
+        "statuses":["new","duplicate","forgotten_before","secret_removed","dropped_secret"],
+        "preview":"Store only screened candidates under the verified tenant, user, scope and a random preview_id. No memory, audit or sync changes. Expire after 30 minutes. Leave duplicate, forgotten and Company contact entries unchecked. Credential-only entries are disabled.",
+        "commit":"Check Company authorization again. Return 404 not_found for missing, expired, consumed or mismatched previews. Validate every checked index or candidate_id and screen edits again. Explicit learning merges active duplicates and revives selected tombstones above their old version. Stamp command-center and import:<source>:<preview_id>. Approve Company entries and audit the actor. Consume the preview on success. Push only that scope by default with user_ref for personal sync. Never import settings or credentials."
+      },
+      "sync":{
+        "hub":"core",
+        "apps":["core","vibe","bots","pulse"],
+        "auth":"Only authenticated peers of the same tenant may select user_ref for a personal push. Missing user identity returns 400 user_required. A push acknowledgement never returns personal entries. It returns an empty entries list and acknowledged_count, the number of active entries taken from the push. Without that count, use the number of active entries sent, unless the peer reports a newer clear epoch. An interactive session always uses its own subject.",
+        "outbound":"Send Authorization: Bearer <peer token> over HTTPS only. Each deployment URL, when set, locks the corresponding peer origin. An interactive request with peer set to all sends both scopes to every connected app.",
+        "origins":["CORE_URL","VIBE_URL","BOTS_URL","PULSE_URL"],
+        "payload":"Keep personal entries in entries for legacy peers. Use global_entries and org_id for company sync. Report unsupported_scopes when a peer lacks company support.",
+        "merge":"Match within one scope. An older epoch marks a live copy forgotten if its UTC update is at or before the scope's clear time. Higher version wins. At equal version a tombstone wins, then later updated_at, then pinned. Forgotten entries cannot be pinned.",
+        "clear":"Advance the chosen epoch and UTC clear time, then unpin and forget each active entry. Advance its version and the store revision per changed entry. Push to every connected peer and retain pending clears until acknowledged.",
+        "status_fields":["app","connected","last_sync_at","personal_count","global_count","personal_clear_epoch","global_clear_epoch","pending_clears"]
+      },
+      "endpoints":[
+        {"method":"GET","path":"/api/context/system","notes":"List user, global or all entries. Filter by category, source_service, pinned, q, include_inactive, include_forgotten or include_suggested. Return scope, entries, can_edit_global, capabilities, revisions, clear epochs, settings, multi_user and has_global. Use a verified manifest member_count or user_count when provided. Otherwise use distinct signed subjects and existing personal stores."},
+        {"method":"POST","path":"/api/context/system/learn","notes":"Accept one entry or entries, scope and explicit. Only company entries support required."},
+        {"method":"PATCH","path":"/api/context/system/{id}","notes":"Edit or restore an entry in the scope query."},
+        {"method":"DELETE","path":"/api/context/system/{id}","notes":"Keep an unpinned tombstone in the selected scope."},
+        {"method":"POST","path":"/api/context/system/{id}/pin","notes":"Set pinned in the selected scope. The default is true."},
+        {"method":"GET","path":"/api/context/system/settings","notes":"Return auto_learn, global_auto_learn and peer_auth booleans. Only owners and admins receive the peers URLs."},
+        {"method":"PUT","path":"/api/context/system/settings","notes":"Update only supplied keys. peers accepts core_url, vibe_url, bots_url, pulse_url and command_center_url. peer_tokens accepts the corresponding _token keys. Use an empty string to remove a token."},
+        {"method":"POST","path":"/api/context/system/sync","auth":"bearer_or_session_or_peer_token","notes":"Merge a snapshot or sync one peer or all. Return per-app results and unsupported_scopes."},
+        {"method":"GET","path":"/api/context/system/sync-status","notes":"Return peers with one row per app for this user and tenant. Report the last synced counts and clear epochs and separate personal and global pending_clears flags."},
+        {"method":"POST","path":"/api/context/system/clear","notes":"Require confirm equal to CLEAR or return 400 confirmation_required. disable_auto_learn applies only to the selected scope."},
+        {"method":"GET","path":"/api/context/system/export","notes":"Export user, global or all as json or markdown. Members can export approved Company entries. Exclude forgotten entries unless requested."},
+        {"method":"POST","path":"/api/context/system/global/approve","notes":"Move suggested company entries listed in ids to approved."},
+        {"method":"POST","path":"/api/context/system/import/preview","notes":"Parse JSON or multipart input without saving memory. Return preview_id, expires_at, format_detected, source, scope, counts, and items with index, candidate_id, content, category, status and selected."},
+        {"method":"POST","path":"/api/context/system/import/commit","notes":"Accept preview_id, scope, selected items and optional sync. Return imported_count, merged_count, skipped_count, scope, revision and per-peer results."},
+        {"method":"POST","path":"/api/context/system/import","notes":"Alias for import/commit."}
+      ]
+    }
+  ],
+  "consumes": [
+    {"service":"core","interface":"core.context.v1","optional_endpoints":[{"method":"POST","path":"/api/context/system/sync"}]},
+    {"service":"vibe","interface":"vibe.context.v1","optional_endpoints":[{"method":"POST","path":"/api/context/system/sync"}]},
+    {"service":"bots","interface":"bots.context.v1","optional_endpoints":[{"method":"POST","path":"/api/context/system/sync"}]},
+    {"service":"pulse","interface":"pulse.context.v1","optional_endpoints":[{"method":"POST","path":"/api/context/system/sync"}]}
+  ],
   "intake": {
     "binding":"CORE","base":"/api/intake","contract":"contracts/api-v1.json",
     "authorization":"After session, manifest and license verification use only the verified Core bearer or cc_session and the bound surface. Deny adapters, custom IDENTITY and CarPlay. Core verifies the same principal and tenant, repository access, eligibility and caps. Reject query parameters, tenant overrides and mismatched response tenants. Fail closed without Core.",
