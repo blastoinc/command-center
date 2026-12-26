@@ -50,9 +50,9 @@ An ended session, changed role or changed permission takes effect in the browser
 
 If you deployed the earlier identity Worker, delete it after you switch and remove its IDENTITY binding. Its owner account is not moved to Core.
 
-## Choose a database
+## Database
 
-On Workers, choose Hyperdrive with MySQL (recommended) or D1. On Node or Docker, connect to MySQL directly.
+Setup uses Hyperdrive with MySQL on Workers and MySQL on Node or Docker. Command Center screens do not ask for a database.
 
 From a checkout, run setup with Node 22:
 
@@ -60,7 +60,7 @@ From a checkout, run setup with Node 22:
 node scripts/setup.mjs
 ```
 
-Setup asks where Command Center Web will run, then which database to use. It edits web/wrangler.toml for Workers or .env for Node and Docker. It does not create resources, copy data or deploy.
+Setup asks where Command Center Web will run. It edits web/wrangler.toml for Workers or .env for Node and Docker. It does not create resources, copy data or deploy. Operators can still pass `--database` for an existing D1, SQLite or PostgreSQL installation.
 
 | Runtime | Option | STORAGE_BACKEND | Other configuration |
 | --- | --- | --- | --- |
@@ -95,7 +95,7 @@ Hyperdrive caches reads by default. **Keep caching disabled for this configurati
 
 ### Requirements for installers
 
-An installer should ask the end user only for the database choice and, when needed, a domain. It must handle the rest without asking the user to paste keys:
+An installer should ask the end user only for a domain when needed. It must handle the database and the rest without asking the user to paste keys:
 
 1. Create the database resource. For Hyperdrive, disable caching.
 2. Run `scripts/setup.mjs` with `--runtime`, `--database` and, on Workers, `--id`. Setup never accepts a connection string or another secret.

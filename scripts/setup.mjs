@@ -85,7 +85,10 @@ async function main(){
   }
   try{
     const runtime=await choose('runtime',['cloudflare','node'],'cloudflare');
-    const database=await choose('database',Object.keys(storage[runtime]),storage.recommended[runtime]);
+    const options=Object.keys(storage[runtime]);
+    const recommended=storage.recommended[runtime];
+    let database=args.database??recommended;
+    if(!options.includes(database)) throw invalid('database',options.join(', '));
     const worker=runtime==='cloudflare';
     const file=args.file?pathToFileURL(args.file):new URL(worker?'web/wrangler.toml':'.env',root);
     const exists=existsSync(file);

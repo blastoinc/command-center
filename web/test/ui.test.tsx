@@ -149,25 +149,21 @@ it('applies, caches and saves the theme, and lets the Core profile win at sign-i
   expect(html.dataset.theme).toBe('light')
 })
 
-it('saves usage caps, reports the result in the drawer and keeps the form',async()=>{
+it('pauses work from the emergency stop and reports the result in the drawer',async()=>{
   vi.stubGlobal('scrollTo',()=>{})
   const calls:unknown[][]=[]
   const request=async(...call:unknown[])=>{
     calls.push(call)
-    return {ok:true,api_version:'v1',policies:[],headroom:[],alerts:[],frozen:false}
+    return {ok:true,api_version:'v1',paused:false,stops:[],drained:{jobs:1,approvals:0,leases:0}}
   }
-  act(()=>root.render(<Guardrails flags={{hard_caps:true}} owner lang="en" t={t} request={request as any} screen={{}} open={()=>{}}/>))
+  act(()=>root.render(<Guardrails flags={{kill_switch:true}} owner lang="en" t={t} request={request as any} screen={{tab:'kill_switch'}} open={()=>{}}/>))
   await settle()
-  const input=find<HTMLInputElement>('[name=dailytokens]')
-  input.value='5'
-  act(()=>{input.dispatchEvent(new Event('input',{bubbles:true}))})
-  expect(find('.form-status').dataset.state).toBe('dirty')
-  act(()=>{input.form!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))})
+  expect(document.body.textContent).toContain(en.trustCore)
+  expect(document.querySelector('[name=scope]')).toBeNull()
+  act(()=>{find('form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))})
   await settle()
-  expect(calls.find(([method])=>method==='PUT')).toEqual(['PUT','/trust/caps',{scope:'user',bot_id:undefined,daily:{tokens:5},monthly:{}}])
-  expect(find('.form-status').dataset.state).toBe('saved')
+  expect(calls.find(([method])=>method==='POST')).toEqual(['POST','/trust/kill-switch/pause',{scope:'user'}])
   expect(find('.trust>.status-strip').textContent).toContain(en.saved)
-  expect(find('[name=dailytokens]')).toBe(input)
 })
 
 it('runs bot actions through review, then redraws the bot from the latest home',async()=>{
