@@ -107,6 +107,8 @@ function isBlockStart(line,next){
 // Deeper quotes stay plain text, so a hostile reply cannot exhaust the stack.
 const MAX_QUOTES=12;
 
+const CODE_INDENT=/^(?: {4}| {0,3}\t)/;
+
 function parseBlocks(lines,depth=0){
   const blocks=[];
   let i=0;
@@ -151,8 +153,9 @@ function parseBlocks(lines,depth=0){
         if(next.indent<item.indent) break;
         // Code can open right after the marker. It then belongs to the item like any indented block.
         const code=fence(next.text);
+        const width=lines[i].length-next.text.length;
         const text=code?[]:[next.text];
-        const nested=code?[' '.repeat(lines[i].length-next.text.length)+next.text]:[];
+        const nested=code?[' '.repeat(width)+next.text]:[];
         // Code keeps its blank lines and its own indentation until the fence closes or the item ends.
         const takeCode=open=>{
           while(i<lines.length){
@@ -188,7 +191,7 @@ function parseBlocks(lines,depth=0){
           i++;
           if(open) takeCode(open);
         }
-        items.push({text:joinLines(text),blocks:nested.length?parseBlocks(dedent(nested),depth):[]});
+        items.push({text:joinLines(text),blocks:nested.length?parseBlocks(dedent(nested,width),depth):[]});
         // Blank lines between two items keep them in one list, so the numbering continues.
         let after=i;
         while(after<lines.length&&!lines[after].trim()) after++;
@@ -209,6 +212,14 @@ function parseBlocks(lines,depth=0){
         i++;
       }
       blocks.push({type:'table',align,header,rows});
+      continue;
+    }
+    // Four spaces or a tab before text make it code, unless it continues a paragraph.
+    if(CODE_INDENT.test(line)){
+      const body=[];
+      while(i<lines.length&&(!lines[i].trim()||CODE_INDENT.test(lines[i]))) body.push(lines[i++].replace(CODE_INDENT,''));
+      while(!body[body.length-1].trim()){body.pop();i--;}
+      blocks.push({type:'code',text:body.join('\n')});
       continue;
     }
     const para=[line];
@@ -235,8 +246,11 @@ function joinLines(lines){
   }).join('');
 }
 
-function dedent(lines){
-  const size=indentOf(lines.find(line=>line.trim()));
+/** Removes the indentation of an item's first block. After a blank line, four more spaces than the item's text needs make code. */
+function dedent(lines,width){
+  const first=lines.find(line=>line.trim());
+  const code=!lines[0].trim()&&indentOf(first)>=width+4&&!bullet(first)&&!numbered(first)&&!fence(first.trimStart());
+  const size=code?width:indentOf(first);
   return lines.map(line=>line.slice(Math.min(size,indentOf(line))));
 }
 
@@ -546,6 +560,7 @@ export function hasMarkdown(source){
   const text=String(source??'');
   return /(^|\n) {0,3}(#{1,6}\s|[-*+]\s|\d{1,9}\.\s|>|```|~~~|\|.+\|)/.test(text)||
     /(^|\n)[^\n]*\|[^\n]*\n[ \t]*\|?[ \t]*:?-+:?[ \t]*(\||\n|$)/.test(text)||
+    /(^|\n[ \t]*\n)( {4}| {0,3}\t)[ \t]*\S/.test(text)||
     /\S( {2,}|\\)\n[ \t]*\S|\\[*_`~#[]/.test(text)||
     /(\*\*|__|~~|`|\[[^\]]+\]\([^)]+\)|https?:\/\/|mailto:)/i.test(text)||
     /(^|[^*])\*[^*\s][^*]*\*(?!\*)/.test(text)||

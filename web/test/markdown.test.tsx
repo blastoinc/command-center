@@ -360,3 +360,11 @@ it('Marks inside a link do not close emphasis around it',()=>{
   expect(renderMarkdown('~~a [b](https://e.test/ "t~~") c~~')).toBe('<p><del>a '+link('https://e.test/','b')+' c</del></p>')
   expect(renderMarkdown('**a [b**](https://e.test/x) c**')).toBe('<p><strong>a '+link('https://e.test/x','b**')+' c</strong></p>')
 })
+
+it('Indented code keeps its lines',()=>{
+  expect(renderMarkdown('Run:\n\n    npm ci\n      npm test\n\n    x\n\nThen')).toBe('<p>Run:</p><pre><code>npm ci\n  npm test\n\nx</code></pre><p>Then</p>')
+  expect(renderMarkdown('# H\n\ta <b>\n\tc')).toBe('<h1>H</h1><pre><code>a &lt;b&gt;\nc</code></pre>')
+  expect(renderMarkdown('- a\n\n      npm ci\n      npm test\n- b')).toBe('<ul><li>a<pre><code>npm ci\nnpm test</code></pre></li><li>b</li></ul>')
+  expect(renderMarkdown('text\n    more')).toBe('<p>text more</p>')
+  expect(hasMarkdown('Run\n\n    npm ci')).toBe(true)
+})
