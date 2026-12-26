@@ -226,3 +226,42 @@ it('keeps balanced parentheses in bare links',()=>{
   expect(renderMarkdown(`See (${wiki}).`)).toContain(`>${wiki}</a>).</p>`)
   expect(renderMarkdown('**Visit https://example.org/a**')).toContain('>https://example.org/a</a></strong>')
 })
+
+it('keeps code blocks inside the list item they belong to',()=>{
+  const code='npm ci\n\n  npm test'
+  for(const gap of ['','\n']){
+    const html=renderMarkdown('1. Install\n'+gap+'   ```sh\n   npm ci\n\n     npm test\n   ```\n2. Apply')
+    expect(html).toBe('<ol><li>Install<pre><code>'+code+'</code></pre></li><li>Apply</li></ol>')
+    const box=markdownElement('1. Install\n'+gap+'   ```sh\n   npm ci\n\n     npm test\n   ```\n2. Apply','')
+    expect(box.querySelectorAll('ol > li')).toHaveLength(2)
+    expect(box.querySelector('li pre code')!.textContent).toBe(code)
+  }
+  expect(renderMarkdown('- Run\n  ```\n  a')).toBe('<ul><li>Run<pre><code>a</code></pre></li></ul>')
+  expect(renderMarkdown('- One\n\nText')).toBe('<ul><li>One</li></ul><p>Text</p>')
+})
+
+it('keeps line breaks that the author asked for',()=>{
+  expect(renderMarkdown('First  \nsecond\nthird')).toBe('<p>First<br>second third</p>')
+  expect(renderMarkdown('First\\\nsecond')).toBe('<p>First<br>second</p>')
+  expect(renderMarkdown('- First  \n  second')).toBe('<ul><li>First<br>second</li></ul>')
+  expect(renderMarkdown('Last  ')).toBe('<p>Last</p>')
+  expect(markdownElement('First  \nsecond','').querySelector('p')!.childNodes).toHaveLength(3)
+  expect(hasMarkdown('First  \nsecond')).toBe(true)
+})
+
+it('shows escaped Markdown characters as plain text',()=>{
+  expect(renderMarkdown('\\*literal\\* and \\[x](https://example.org)')).toContain('<p>*literal* and [x](')
+  expect(renderMarkdown('**a \\*\\* b**')).toBe('<p><strong>a ** b</strong></p>')
+  expect(renderMarkdown('`\\*`')).toBe('<p><code>\\*</code></p>')
+  expect(renderMarkdown('\\<b>no</b> \\& \\a')).toBe('<p>&lt;b&gt;no&lt;/b&gt; &amp; \\a</p>')
+  expect(markdownElement('\\<img src=x>','').querySelector('img')).toBeNull()
+  expect(hasMarkdown('\\*literal\\*')).toBe(true)
+  expect(hasMarkdown('\\\\server\\share')).toBe(false)
+})
+
+it('detects a table without outer pipes',()=>{
+  const table='Name | State\n--- | :---:\nAda | done'
+  expect(hasMarkdown(table)).toBe(true)
+  expect(renderMarkdown(table)).toContain('<td>Ada</td>')
+  expect(hasMarkdown('a | b\nplain')).toBe(false)
+})

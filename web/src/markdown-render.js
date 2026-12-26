@@ -118,8 +118,7 @@ function parseBlocks(lines,depth=0){
       const body=[];
       i++;
       while(i<lines.length){
-        const close=fence(lines[i]);
-        if(close&&close.mark===open.mark&&close.size>=open.size&&!close.info){i++;break;}
+        if(closes(lines[i],open)){i++;break;}
         body.push(lines[i]);
         i++;
       }
@@ -154,21 +153,33 @@ function parseBlocks(lines,depth=0){
         i++;
         while(i<lines.length&&lines[i].trim()&&!isBlockStart(lines[i],lines[i+1])&&
           !(bullet(lines[i])||numbered(lines[i]))){
-          text.push(lines[i].trim());
+          text.push(lines[i]);
           i++;
         }
         const nested=[];
         while(i<lines.length){
           const line=lines[i];
-          if(!line.trim()) break;
-          const child=bullet(line)||numbered(line);
-          if(child){
-            if(child.indent<=next.indent) break;
-          }else if(indentOf(line)<=next.indent) break;
+          if(!line.trim()){
+            // A blank line stays inside the item only when indented content follows it.
+            let after=i+1;
+            while(after<lines.length&&!lines[after].trim()) after++;
+            if(after>=lines.length||indentOf(lines[after])<=next.indent) break;
+            while(i<after) nested.push(lines[i++]);
+            continue;
+          }
+          if(indentOf(line)<=next.indent) break;
+          const open=fence(line.trimStart());
           nested.push(line);
           i++;
+          // Code keeps its blank lines and its own indentation until the fence closes.
+          while(open&&i<lines.length){
+            const close=closes(lines[i].trimStart(),open);
+            nested.push(lines[i]);
+            i++;
+            if(close) break;
+          }
         }
-        items.push({text:text.join(' '),blocks:nested.length?parseBlocks(nested,depth):[]});
+        items.push({text:joinLines(text),blocks:nested.length?parseBlocks(dedent(nested),depth):[]});
       }
       blocks.push({type:'list',ordered,start,items});
       continue;
@@ -187,20 +198,45 @@ function parseBlocks(lines,depth=0){
       blocks.push({type:'table',align,header,rows});
       continue;
     }
-    const para=[line.trim()];
+    const para=[line];
     i++;
     while(i<lines.length&&lines[i].trim()&&!isBlockStart(lines[i],lines[i+1])){
-      para.push(lines[i].trim());
+      para.push(lines[i]);
       i++;
     }
-    blocks.push({type:'paragraph',text:para.join(' ')});
+    blocks.push({type:'paragraph',text:joinLines(para)});
   }
   return blocks;
+}
+
+function closes(line,open){
+  const close=fence(line);
+  return !!close&&close.mark===open.mark&&close.size>=open.size&&!close.info;
+}
+
+/** Two spaces or a backslash at the end of a line ask for a line break. Any other line end is a space. */
+function joinLines(lines){
+  return lines.map((line,i)=>{
+    if(i===lines.length-1) return line.trim();
+    return / {2,}$/.test(line)?line.trim()+'\n':/(^|[^\\])(\\\\)*\\$/.test(line)?line.trim().slice(0,-1)+'\n':line.trim()+' ';
+  }).join('');
+}
+
+function dedent(lines){
+  const size=indentOf(lines.find(line=>line.trim()));
+  return lines.map(line=>line.slice(Math.min(size,indentOf(line))));
 }
 
 function indentOf(line){
   const match=/^\s*/.exec(line);
   return match?match[0].length:0;
+}
+
+/** The end of a backslash escape such as \\* or \\&lt;, or -1. The source is already escaped, so an entity is one character. */
+function skipEscape(source,i){
+  if(source[i]!=='\\') return -1;
+  const mark=/^(?:&(?:amp|lt|gt|quot|#39);|[!-/:-@[-`{-~])/.exec(source.slice(i+1,i+8));
+  return mark?i+1+mark[0].length:-1;
 }
 
 function skipCode(source,i){
@@ -216,7 +252,7 @@ function skipCode(source,i){
 function takeUntil(source,start,mark){
   let i=start;
   while(i<source.length){
-    const after=skipCode(source,i);
+    const after=Math.max(skipEscape(source,i),skipCode(source,i));
     if(after>i){i=after;continue;}
     if(source.startsWith(mark,i)) return i;
     i++;
@@ -265,6 +301,7 @@ function trimAddress(value){
 function parseInline(source){
   const nodes=[];
   let i=0;
+  let brackets=true;
   const pushText=text=>{
     if(!text) return;
     const last=nodes[nodes.length-1];
@@ -272,6 +309,17 @@ function parseInline(source){
     else nodes.push({type:'text',text});
   };
   while(i<source.length){
+    const escapeEnd=skipEscape(source,i);
+    if(escapeEnd>i){
+      pushText(source.slice(i+1,escapeEnd));
+      i=escapeEnd;
+      continue;
+    }
+    if(source[i]==='\n'){
+      nodes.push({type:'br'});
+      i++;
+      continue;
+    }
     const codeEnd=skipCode(source,i);
     if(codeEnd>i){
       let size=1;
@@ -311,9 +359,11 @@ function parseInline(source){
         }
       }
     }
-    if(source[i]==='['){
-      const labelEnd=source.indexOf(']',i+1);
-      if(labelEnd>i+1&&source[labelEnd+1]==='('){
+    if(source[i]==='['&&brackets){
+      const labelEnd=takeUntil(source,i+1,']');
+      // Without a closing bracket ahead, later opening brackets need no search either.
+      brackets=labelEnd!=null;
+      if(labelEnd!=null&&labelEnd>i+1&&source[labelEnd+1]==='('){
         const hrefEnd=closeParen(source,labelEnd+2);
         if(hrefEnd>labelEnd+2){
           const href=safeHref(linkDestination(source.slice(labelEnd+2,hrefEnd)));
@@ -348,6 +398,7 @@ function parseInline(source){
 function renderInline(nodes){
   return nodes.map(node=>{
     if(node.type==='text') return node.text;
+    if(node.type==='br') return '<br>';
     if(node.type==='code') return '<code>'+node.text+'</code>';
     if(node.type==='strong') return '<strong>'+renderInline(node.children)+'</strong>';
     if(node.type==='em') return '<em>'+renderInline(node.children)+'</em>';
@@ -390,6 +441,8 @@ export function renderMarkdown(source){
 export function hasMarkdown(source){
   const text=String(source??'');
   return /(^|\n) {0,3}(#{1,6}\s|[-*+]\s|\d{1,9}\.\s|>\s|```|~~~|\|.+\|)/.test(text)||
+    /(^|\n)[^\n]*\|[^\n]*\n[ \t]*\|?[ \t]*:?-{3,}:?[ \t]*(\||\n|$)/.test(text)||
+    /\S( {2,}|\\)\n[ \t]*\S|\\[*_`~#[]/.test(text)||
     /(\*\*|__|~~|`|\[[^\]]+\]\([^)]+\)|https?:\/\/|mailto:)/i.test(text)||
     /(^|[^*])\*[^*\s][^*]*\*(?!\*)/.test(text)||
     /(^|[^A-Za-z0-9])_[^_\s][^_]*_(?![A-Za-z0-9])/.test(text);
@@ -398,6 +451,7 @@ export function hasMarkdown(source){
 function appendInline(parent,nodes){
   for(const node of nodes){
     if(node.type==='text') parent.append(document.createTextNode(unescapeHtml(node.text)));
+    else if(node.type==='br') parent.append(document.createElement('br'));
     else if(node.type==='code'){
       const code=document.createElement('code');
       code.textContent=unescapeHtml(node.text);
