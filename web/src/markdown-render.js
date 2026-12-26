@@ -93,7 +93,7 @@ function tableAlign(line){
   if(!cells||!cells.length) return null;
   const align=[];
   for(const cell of cells){
-    if(!/^:?-{3,}:?$/.test(cell)) return null;
+    if(!/^:?-+:?$/.test(cell)) return null;
     align.push(cell.startsWith(':')&&cell.endsWith(':')?'center':cell.endsWith(':')?'right':cell.startsWith(':')?'left':'');
   }
   return align;
@@ -531,7 +531,7 @@ export function renderMarkdown(source){
 export function hasMarkdown(source){
   const text=String(source??'');
   return /(^|\n) {0,3}(#{1,6}\s|[-*+]\s|\d{1,9}\.\s|>\s|```|~~~|\|.+\|)/.test(text)||
-    /(^|\n)[^\n]*\|[^\n]*\n[ \t]*\|?[ \t]*:?-{3,}:?[ \t]*(\||\n|$)/.test(text)||
+    /(^|\n)[^\n]*\|[^\n]*\n[ \t]*\|?[ \t]*:?-+:?[ \t]*(\||\n|$)/.test(text)||
     /\S( {2,}|\\)\n[ \t]*\S|\\[*_`~#[]/.test(text)||
     /(\*\*|__|~~|`|\[[^\]]+\]\([^)]+\)|https?:\/\/|mailto:)/i.test(text)||
     /(^|[^*])\*[^*\s][^*]*\*(?!\*)/.test(text)||

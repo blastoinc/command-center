@@ -323,3 +323,10 @@ it('A new block ends a table',()=>{
   expect(renderMarkdown(table+'> q | r')).toBe(html+'<blockquote><p>q | r</p></blockquote>')
   expect(renderMarkdown(table+'- x | y')).toBe(html+'<ul><li>x | y</li></ul>')
 })
+
+it('reads a table whose divider has single dashes',()=>{
+  const html='<table><thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table>'
+  expect(renderMarkdown('|a|b|\n|-|-|\n|1|2|')).toBe(html)
+  expect(hasMarkdown('|a|b|\n|-|-|\n|1|2|')).toBe(true)
+  expect(renderMarkdown('a\n- b')).toBe('<p>a</p><ul><li>b</li></ul>')
+})
