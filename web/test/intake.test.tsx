@@ -99,28 +99,55 @@ it('shows all nine feature states, score breakdown and safe R2 previews, keeping
   expect(find('img').parentElement?.getAttribute('aria-pressed')).toBe('true')
   const status=find<HTMLSelectElement>('select')
   expect([...status.options].map(o=>o.value)).toEqual(['','new','scored','needs_info','ready','approved_for_pr','building','pr_opened','merged','rejected'])
-  change(status,'needs_info')
-  expect(button(en.intake_build).disabled).toBe(true)
   change(status,'ready')
   change(find('textarea'),'CSV and PDF')
   change(find('article input'),'a/docs')
-  expect(button(en.intake_build).disabled).toBe(true)
   await click(en.intake_save)
   expect(request).toHaveBeenCalledWith('PATCH','/intake/feature-requests/f1',{scope:'CSV and PDF',target_repo:'a/docs'})
-  expect(request.mock.calls.some(([method])=>method==='POST')).toBe(false)
-  await click(en.intake_build)
-  expect(request.mock.calls.filter(([method])=>method==='POST')).toEqual([['POST','/intake/feature-requests/f1/build-pr',{}]])
+  expect(request.mock.calls.some(([method,path])=>method==='POST'&&String(path).includes('build-pr'))).toBe(false)
+  expect(button(en.intake_build)).toBeUndefined()
 })
 
-it('removes the option to retry a failed build as soon as the scope changes',async()=>{
-  request.mockResolvedValueOnce({feature_requests:[feature]}).mockRejectedValue({status:503})
+it('opens a pull request automatically after approval and retries only on request',async()=>{
+  request.mockImplementation(async(method,path)=>{
+    if(method==='POST')throw {status:503}
+    return {feature_requests:[{...feature,state:'approved_for_pr'}]}
+  })
   await render(<FeatureRequestQueue {...props}/>)
-  await click(en.intake_build)
-  expect(button(en.ui_retry)).toBeTruthy()
-  change(find('textarea'),'PDF')
-  expect(button(en.ui_retry)).toBeUndefined()
-  expect(button(en.intake_build).disabled).toBe(true)
+  await act(async()=>{await vi.waitFor(()=>expect(request).toHaveBeenCalledWith('POST','/intake/feature-requests/f1/build-pr',{}))})
   expect(request.mock.calls.filter(([method])=>method==='POST')).toHaveLength(1)
+  expect(button(en.retry)).toBeTruthy()
+  change(find('textarea'),'PDF')
+  expect(button(en.retry)).toBeUndefined()
+})
+
+it('shows the safety reason and support text when an automatic pull request is blocked',async()=>{
+  request.mockImplementation(async(method)=>{
+    if(method==='POST')throw {code:'safety_blocked',error:'safety_blocked',reason:'Blocked for safety',
+      safe_response:'Support is available\nCall local services'}
+    return {feature_requests:[{...feature,state:'approved_for_pr'}]}
+  })
+  await render(<FeatureRequestQueue {...props}/>)
+  await act(async()=>{await vi.waitFor(()=>expect(find('p[role=alert]').textContent).toContain('Blocked for safety'))})
+  expect(find('p[role=alert]').textContent).toContain('Support is available\nCall local services')
+  expect(find('p[role=alert]').textContent).not.toContain('safety_blocked')
+})
+
+it('does not start the same automatic build twice after a refresh',async()=>{
+  let release=()=>{}
+  const pending=new Promise<void>(resolve=>{release=resolve})
+  const approved=[{...feature,id:'a',state:'approved_for_pr'},{...feature,id:'b',title:'Second',state:'approved_for_pr'}]
+  request.mockImplementation(async(method,path)=>{
+    if(method==='POST'&&String(path).includes('/a/')) await pending
+    if(method==='POST') return {ok:true}
+    return {feature_requests:approved}
+  })
+  await render(<FeatureRequestQueue {...props}/>)
+  await act(async()=>{await vi.waitFor(()=>expect(request.mock.calls.some(([,path])=>String(path).includes('/a/build-pr'))).toBe(true))})
+  await click(en.intake_refresh)
+  release()
+  await act(async()=>{await vi.waitFor(()=>expect(request.mock.calls.filter(([,path])=>String(path).includes('/b/build-pr'))).toHaveLength(1))})
+  expect(request.mock.calls.filter(([,path])=>String(path).includes('/a/build-pr'))).toHaveLength(1)
 })
 
 it('hides tenant-wide controls for scoped users and prevents actions for readers',async()=>{
@@ -137,64 +164,23 @@ it('hides tenant-wide controls for scoped users and prevents actions for readers
   expect(find('nav')).toBeNull()
 })
 
-it('submits all six caps and clears the write-only key immediately even when saving fails',async()=>{
-  const secret=crypto.randomUUID()
-  let transmitted=false
+it('hides scoring, builder and limit controls and keeps Core-managed defaults',async()=>{
   request.mockImplementation(async(method,path,body)=>{
     if(method==='PUT'){
-      transmitted=body.byok.api_key===secret
-      expect(body.byok.provider).toBe('provider')
-      expect(body.byok.model).toBe('model')
-      expect(body.caps).toEqual({...settings.settings.caps,daily_token_cap:0})
-      expect(body.scoring_mode).toBe('shortlist_ai')
-      throw {status:403}
+      expect(body).toEqual({scoring_mode:'deterministic_only',pr_builder_mode:'core_managed',byok:{},caps:settings.settings.caps})
+      return {ok:true}
     }
-    return path.endsWith('settings')?settings:{keys:[]}
+    return path.endsWith('settings')?{...settings,settings:{...settings.settings,scoring_mode:'shortlist_ai',pr_builder_mode:'byok'}}:{keys:[]}
   })
   await render(<IntakeSettings {...props}/>)
   expect(document.body.textContent).toContain(en.intake_license_auto_pr+' · '+en.intake_disabled)
-  expect(all('input[type=number]')).toHaveLength(6)
-  expect(find<HTMLSelectElement>('select').value).toBe('deterministic_only')
+  expect(document.body.textContent).toContain(en.intake_defaults)
+  expect(all('input[type=number]')).toHaveLength(0)
+  expect(document.querySelector('select')).toBeNull()
   expect(find('input[type=password]')).toBeNull()
-  change(find('select'),'shortlist_ai');change(all('select')[1],'byok')
-  change(find('[name=provider]'),'provider');change(find('[name=model]'),'model')
-  change(find('[name=daily_token_cap]'),'0')
-  const password=find<HTMLInputElement>('input[type=password]')
-  change(password,secret)
-  await click(en.intake_saveSettings)
-  expect(transmitted).toBe(true)
-  expect(password.value).toBe('')
-  expect(document.body.innerHTML.includes(secret)).toBe(false)
-  expect(find('[role=alert]:not([hidden]) .action-error-message').textContent).toBe(en.intake_access)
+  expect(button(en.intake_saveSettings)).toBeUndefined()
+  await vi.waitFor(()=>expect(request.mock.calls.some(([method])=>method==='PUT')).toBe(true))
   expect(localStorage.length+sessionStorage.length).toBe(0)
-})
-
-it('requires a fresh key and an explicit retry after a failed settings write',async()=>{
-  const keys=[crypto.randomUUID(),crypto.randomUUID()]
-  const writes:boolean[]=[]
-  request.mockImplementation(async(method,path,body)=>{
-    if(method==='PUT'){
-      writes.push(body.byok.api_key===keys[writes.length])
-      if(writes.length===1)throw {status:503}
-      return {ok:true}
-    }
-    return path.endsWith('settings')?settings:{keys:[]}
-  })
-  await render(<IntakeSettings {...props}/>)
-  change(find('[name=pr_builder_mode]'),'byok')
-  change(find('[name=provider]'),'provider')
-  change(find('[name=model]'),'model')
-  const password=find<HTMLInputElement>('input[type=password]')
-  change(password,keys[0])
-  await click(en.intake_saveSettings)
-  expect(button(en.intake_saveSettings).dataset.state).toBe('error')
-  expect(password.value).toBe('')
-  await click(en.ui_retry)
-  expect(writes).toEqual([true])
-  change(password,keys[1])
-  await click(en.ui_retry)
-  expect(writes).toEqual([true,true])
-  expect(password.value).toBe('')
 })
 
 it('shows only masked intake keys, rotates and reveals once, then revokes',async()=>{

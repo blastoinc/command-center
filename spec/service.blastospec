@@ -185,23 +185,25 @@
     "scope":["global","store","team","region","environment","tenant_group"],
     "severity":["info","warn","error","critical"],"enforcement_mode":["advisory","warn","enforce"],
     "operators":["eq","neq","gt","gte","lt","lte","in","not_in","contains","regex","exists","range"],
-    "groups":["all","any","not"]
+    "groups":["all","any","not"],
+    "editor":"Write new rules as sentences. Keep an existing nested or negated rule tree unchanged when the person only edits other fields. Keep the original operand type and value when a field is not changed. An exists check can mean present or missing."
   },
   "capabilities":["calm-home","attention","sse","desk-handoff","adaptive-entitlements","app-switcher","carplay","audit","undo","help-assistant","trust_guardrails","intake"],
   "intake": {
     "binding":"CORE","base":"/api/intake","contract":"contracts/api-v1.json",
     "authorization":"After session, manifest and license verification use only the verified Core bearer or cc_session and the bound surface. Deny adapters, custom IDENTITY and CarPlay. Core verifies the same principal and tenant, repository access, eligibility and caps. Reject query parameters, tenant overrides and mismatched response tenants. Fail closed without Core.",
-    "permissions":{"intake:read":"Both queues","intake:submit":"Report a bug or request a feature","intake:manage":"Dismiss, edit and manually request PRs","intake:settings":"Read and change AI settings and manage intake keys"},
+    "permissions":{"intake:read":"Both queues","intake:submit":"Report a bug or request a feature","intake:manage":"Dismiss, edit and open pull requests after approval","intake:settings":"Read intake status and manage intake keys"},
     "scope":"Only submission is available to scoped users. All other operations require an unrestricted account in addition to the specific permission.",
-    "queues":{"bugs":"Sort severity 0 to 100 descending. Filter by status, repo and source.","feature_requests":"Sort the Core combined score 0 to 100 descending. Show completeness, product fit and .blastospec alignment. Only a manual Build as PR action can dispatch a feature build."},
+    "queues":{"bugs":"Sort severity 0 to 100 descending. Filter by status, repo and source.","feature_requests":"Sort the Core combined score 0 to 100 descending. Show completeness, product fit and .blastospec alignment. After a request is approved, Command Center opens the pull request automatically."},
     "states":["new","scored","needs_info","ready","approved_for_pr","building","pr_opened","merged","rejected"],
     "scoring_mode":["deterministic_only","shortlist_ai"],"default":"deterministic_only",
     "pr_builder_mode":["core_managed","byok"],
+    "ui_defaults":"The settings screen shows license status and intake keys only. Command Center uses Core-managed AI and fixed limits.",
     "limits":["daily_token_cap","requests_per_minute","max_open_prs","queue_backpressure_threshold","storm_breaker_window_seconds","storm_breaker_error_threshold"],
     "secrets":"Core encrypts per-tenant BYOK credentials. Keys are write-only. Reveal a new intake secret only on issue or rotation. Keep all intake data out of local snapshots, conversation, audit and outbox. Never automatically retry writes.",
     "attachments":"One optional PNG, JPEG or WebP data URL up to 512 KiB decoded. Core owns R2 storage. Preview HTTPS R2 images without referrers.",
     "ui":["web/src/main.tsx","web/src/intake.tsx","web/src/intake.css","web/src/repo-picker.tsx","web/src/repo-picker.css"],
-    "feedback":"Offer submission from Overview and the navigation sheet with intake:submit. Use shared theme tokens and action feedback. Validate the current form on manual retry. Remove build retry while edits are unsaved. Pick the target repository from the searchable GitHub list, or create a private repository inline. If GitHub is not connected, accept owner/repository by hand.",
+    "feedback":"Offer submission from the navigation sheet with intake:submit. Use shared theme tokens and action feedback. Validate the current form on manual retry. Open the pull request automatically after approval. If Core blocks that request, show the returned reason and any supportive response. Do not start the same automatic build twice after a refresh. Pick the target repository from the searchable GitHub list, or create a private repository inline. If GitHub is not connected, accept owner/repository by hand.",
     "tests":["web/test/intake.test.tsx","web/test/intake-worker.test.ts","web/test/repo-picker.test.tsx","web/test/github-worker.test.ts","shared/test/intake.test.js","shared/test/github.test.js"]
   },
   "github": {
@@ -218,7 +220,7 @@
     "api_version":"v1",
     "base":"/api/trust",
     "flags":["risk_tiers","approvals","hard_caps","audit","undo","scoped_leases","secret_redaction","kill_switch","dry_run","circuit_breakers"],
-    "availability":"Optional. Publish only supported v1 capabilities for the authenticated principal. Missing flags disable individual features.",
+    "availability":"Optional. Publish only supported v1 capabilities for the authenticated principal. Missing flags disable individual features. Command Center Web shows Approvals and Emergency stop, and links to Trust in Blasto Core. The link uses the Core URL from entitlements when present, then the public Core host.",
     "authorization":"Core session or bearer with fleet:manage. Fleet views require unrestricted account access. Lease issuance and global stops require owner. Core enforces MFA and installation ownership.",
     "remediation":{
       "action":"standards.remediate","risk_tier":"high_risk","permission":"standards:remediate",

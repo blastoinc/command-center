@@ -12,13 +12,13 @@ The [service spec](spec/service.blastospec) and [localization spec](spec/i18n.bl
 
 ## Install
 
-Start with [Install Command Center](docs/install.md). It explains the database choice in plain language: **Hyperdrive with MySQL (recommended)** or **D1**.
+Start with [Install Command Center](docs/install.md). The installer uses Hyperdrive with MySQL.
 
 | Component | Responsibility |
 | --- | --- |
 | [Stack installer](https://github.com/blastoinc/stack-installer) | Technical setup of the Blasto stack, in a graphical app or on the command line. Not released yet. |
 | [Blasto Node](https://github.com/blastoinc/node-desktop) | Compute and the AI worker on a computer. |
-| This repository | The Command Center configuration and the `scripts/setup.mjs` command that writes the database choice. |
+| This repository | The Command Center configuration and the `scripts/setup.mjs` command that writes the database settings. |
 
 The end user should provide at most a domain and should never paste keys. Operators who install without the stack installer should follow [Self-hosting](docs/self-hosting.md). Existing installations keep their current database.
 
@@ -58,7 +58,7 @@ npx wrangler dev --local
 - `GET` and `PUT /api/profile/theme` relay `theme_preference` (`system`, `light` or `dark`) to the Blasto Core profile of the signed-in person. The route holds no tenant data, so it also works while a license is suspended. If Core does not support it, `synced` is `false` and the choice stays in the browser. The shared theme, buttons and navigation come from [web/src/blasto-ui](web/src/blasto-ui), an unmodified copy whose hashes are recorded in [spec/service.blastospec](spec/service.blastospec).
 - Tier 0 reads need no confirmation. Tier 1 writes return a revision-checked undo identifier. On CarPlay they require a brief spoken confirmation. Tier 2 always returns scope and impact for review or parks the command on CarPlay. POST /api/confirm consumes the server-issued id once within five minutes. A change to the resource invalidates approval. Review a parked item from a non-driving surface to request a fresh confirmation.
 - Each identity carries tenant_id, user_id, role and optional store_ids, team_ids and product_scopes. Owner and admin are account roles. Other roles require at least one store or team. A restricted principal must cover every target on every applicable dimension. A global or multi-location standard is visible only to a principal covering its full scope. Use separate store or team rules to delegate independently. The [role matrix](web/blasto/access.blasto) accepts additional scoped roles from the trusted identity service. When Core sends `permissions`, they replace those of the role. See [Browser sign-in](docs/self-hosting.md#browser-sign-in).
-- Standards use immutable scope and product per history. Create another standard to target a different scope. Editing appends a draft. Publication and rollback append new heads. Archive retires a standard while preserving audit history. The editor supports nested conditions, JSON scalar or array operands, and optional examples. Regex patterns have bounded length and complexity. The default telemetry freshness window is five minutes. Exceptions expire on the server clock. Remediation remains queued until the adapter reports fresh compliance.
+- Standards use immutable scope and product per history. Create another standard to target a different group. Editing appends a draft. Publication and rollback append new heads. Archive retires a standard while preserving audit history. The editor writes each new rule as a sentence and can start from an example. Saving a draft keeps an existing nested rule tree and unchanged operand values. Regex patterns have bounded length and complexity. The default telemetry freshness window is five minutes. Exceptions expire on the server clock. Remediation remains queued until the adapter reports fresh compliance.
 
 ## Worker configuration
 
@@ -88,9 +88,9 @@ The Worker reads public `GET /api/capabilities` through CORE without credentials
 
 Use a Core session or bearer with `fleet:manage` and complete Core MFA. Core must resolve the caller's own credential to the same principal and tenant. The `/api` routes of Core do not currently accept the `cc_session` cookie or the tokens it issues to apps, so it refuses Trust calls from those sessions. Leave CORE unbound until Core accepts them if you need remediation in the browser. The binding receives the original credential, origin and verified surface for Trust calls. There is no shared management credential or user selection header. Fleet records lack the store, team and product dimensions needed for filtering, so only unrestricted owners and administrators can manage them. Core checks installation ownership for global stops. Only owners can issue task leases.
 
-Core owns approvals, UTC spending and usage windows, immutable audit and undo, execution leases, stops and breaker alerts. The web drawer polls open views. Core v1 has no lease listing operation. The drawer verifies leases issued in the current tab, keeps secrets in memory and supports revocation by ID. Existing Command Center resource history and undo remain available separately.
+Core owns approvals, UTC spending and usage windows, immutable audit and undo, execution grants, stops and automatic pauses. Command Center Web shows Approvals and one Emergency stop, and links to Trust in Blasto Core for the rest. Existing Command Center resource history and undo remain available separately.
 
-Users with remediation access can simulate an authorized target. The control plane builds a high-risk `standards.remediate` action with the live version, revision, product, target, applicable store and bounded usage. With approvals enabled, local confirmation triggers evaluation. A pending approval returns HTTP 409 and a fresh confirmation bound to the grant. Approve in Core or the queue and explicitly confirm the change. Only an allowed commit with an audit ID can enqueue the remediation. A stale target can still invalidate the change after a reservation. Inspect audit before retrying an uncertain result. Adapters must deduplicate delivery by the original outbox entry ID.
+Users with remediation access can apply an authorized target. The control plane builds a high-risk `standards.remediate` action with the live version, revision, product, target, applicable store and bounded usage. With approvals enabled, local confirmation triggers evaluation. A pending approval returns HTTP 409 and a fresh confirmation bound to the grant. Approve in Core or the queue and explicitly confirm the change. Only an allowed commit with an audit ID can enqueue the remediation. A stale target can still invalidate the change after a reservation. Inspect audit before retrying an uncertain result. Adapters must deduplicate delivery by the original outbox entry ID.
 
 ### Blasto Core sessions
 

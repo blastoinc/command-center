@@ -19,6 +19,7 @@ it('honors individual flags and ignores unknown versions and non-boolean feature
   expect(flags).toEqual({kill_switch:true})
   const html=render(flags!)
   expect(html).toContain(en.pauseAll)
+  expect(html).toContain(en.trustCore)
   expect(html).not.toContain(en.approvals)
 })
 
@@ -31,10 +32,13 @@ it('displays localized approvals using escaped previews and translated error cod
   expect(html).not.toContain('<tag>')
 })
 
-it('shows issuance only to owners and allows revocation by opaque ID',()=>{
-  const flags={scoped_leases:true}
-  expect(render(flags)).toContain(en.issueLease)
-  const admin=render(flags,{},false)
-  expect(admin).not.toContain(en.issueLease)
-  expect(admin).toContain(en.leaseId)
+it('keeps approvals and emergency stop, links to Core and hides leases',()=>{
+  const flags={scoped_leases:true,approvals:true,kill_switch:true}
+  const html=render(flags)
+  expect(html).toContain(en.approvals)
+  expect(html).toContain(en.kill_switch)
+  expect(html).toContain(en.trustCore)
+  expect(html).not.toContain(en.issueLease)
+  expect(html).not.toContain(en.leaseId)
+  expect(html).not.toContain(en.dry_run)
 })

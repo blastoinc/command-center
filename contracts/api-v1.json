@@ -260,7 +260,7 @@
     },
     {
       "method": "POST", "path": "/api/intake/feature-requests/:id/build-pr", "permission": "intake:manage",
-      "description": "Manual Build as PR only. Core rechecks state, repository access and entitlements.",
+      "description": "Open a pull request for an approved feature request. Core rechecks state, repository access and entitlements.",
       "request": {"$ref": "#/$defs/Empty"}, "response": {"$ref": "#/$defs/IntakeAccepted"}
     },
     {

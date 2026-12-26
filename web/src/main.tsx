@@ -195,7 +195,6 @@ function App(){
     stream.onerror=()=>{clearTimeout(lost);lost=window.setTimeout(()=>setLive(false),8000)}
     return ()=>{clearTimeout(lost);stream.close()}
   },[signedIn])
-  const count=(status:string)=>home?.bots.filter(b=>b.status===status).length
   const page=screen?'trust':section??(home?'home':auth?'signIn':'')
   const pageLink=(name:string,action:()=>void)=><button type="button" key={name} className="nav-item"
     aria-current={page===name?'page':undefined} onClick={go(action)}>{t(name)}</button>
@@ -224,6 +223,7 @@ function App(){
           {home.modules.standards.map(x=>pageLink(x,()=>panels.current?.standards(x)))}
           {home.modules.chief&&pageLink('history',()=>panels.current?.history())}
           {home.trust&&pageLink('trust',()=>open({}))}
+          {home.trust?.kill_switch&&pageLink('emergency',()=>open({tab:'kill_switch'}))}
           {canReport&&pageLink('intake_submit',reportIssue)}
         </>}
         <button type="button" className="nav-item" aria-current={page==='help'?'page':undefined} onClick={go(()=>panels.current?.help(guide))}>{t('help')}</button>
@@ -264,14 +264,6 @@ function App(){
       {home.activated.length>0&&<div className="notice card"><span>{t('activated')} · {home.activated.map(t).join(', ')}</span>
         <ActionButton action={async()=>panels.current?.run('/entitlements/dismiss',{})}>{t('dismiss')}</ActionButton></div>}
       {home.warnings.length>0&&<p><span className="pill pill-warning">{t('usage')} · {home.warnings.at(-1)}%</span></p>}
-      <nav className="tiles" aria-label={t('pages')}>
-        {canReport&&<button type="button" className="btn btn-secondary" onClick={go(reportIssue)}>{t('intake_submit')}</button>}
-        {home.trust&&<button className="btn btn-secondary" onClick={go(()=>open({}))}>{t('trust')}</button>}
-        {home.trust?.kill_switch&&<button className="btn btn-danger" onClick={go(()=>open({tab:'kill_switch'}))}>{t('emergency')}</button>}
-        {home.modules.bots&&<button className="btn btn-secondary" onClick={go(()=>panels.current?.roster())}>{t('bots')} · {count('active')} {t('active')} · {count('blocked')} {t('blocked')}</button>}
-        {home.modules.standards.map(x=><button className="btn btn-secondary" key={x} onClick={go(()=>panels.current?.standards(x))}>
-          {t(x)} · {home.summary[x].compliant===null?'-':home.summary[x].compliant+'%'} · {home.summary[x].hard_drift} {t('drift')}</button>)}
-      </nav>
       <Intake key={JSON.stringify(home.me)} me={home.me} report={report} setReport={setReport} request={request} t={t} lang={lang}/>
       {home.me.permissions.includes('attention:read')&&<section aria-live="polite">
         <h2>{t('attention')}</h2>

@@ -203,49 +203,110 @@ globalThis.createPanels = function createPanels(root,call,refresh,getHome,transl
     for(const v of options) field.append(el('option',t(v),{value:v,selected:v===value}));
     return field;
   }
-  function condition(schema,node={},depth=0) {
-    const box=el('fieldset');
-    const group=schema.groups.find(key=>Object.hasOwn(node,key));
-    const modes={simple:'simple',all:'matchAll',any:'matchAny',not:'negate'};
-    const mode=el('select');
-    for(const [value,key] of Object.entries(modes))
-      mode.append(el('option',t(key),{value,selected:value===group}));
-    const body=el('div');
-    box.append(label('conditions',mode),body);
-    let read;
-    function draw() {
-      body.replaceChildren();
-      if(mode.value==='simple') {
-        const field=el('input',null,{value:node.field||''});
-        const op=select(schema.operators,node.op);
-        const value=el('input',null,{value:JSON.stringify(node.value??true)});
-        body.append(label('field',field),label('op',op),label('value',value));
-        read=()=>({field:field.value,op:op.value,value:JSON.parse(value.value)});
-        return;
-      }
-      const children=el('div');
-      body.append(children);
-      const nested=[];
-      function add(child){
-        if(depth>=9) return;
-        const item=condition(schema,child,depth+1);
-        nested.push(item);
-        children.append(item.box);
-        if(mode.value!=='not') item.box.append(btn('remove',()=>{
-          nested.splice(nested.indexOf(item),1);
-          item.box.remove();
-        },'ghost'));
-      }
-      if(mode.value==='not') add(node.not);
-      else {
-        (node[mode.value]||[{}]).forEach(add);
-        body.append(btn('add',()=>add({})));
-      }
-      read=()=>({[mode.value]:mode.value==='not'?nested[0].read():nested.map(item=>item.read())});
+  function coerce(text) {
+    const value=String(text??'').trim();
+    if(value==='true') return true;
+    if(value==='false') return false;
+    if(/^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(value)) return Number(value);
+    return value;
+  }
+  function formatValue(value) {
+    if(Array.isArray(value)) return value.join(', ');
+    if(value===undefined||value===null) return '';
+    return String(value);
+  }
+  function parseValue(op,text,original) {
+    if(op==='in'||op==='not_in') {
+      if(original&&Array.isArray(original.value)&&formatValue(original.value)===String(text??'').trim()) return original.value;
+      return String(text).split(',').map(part=>part.trim()).filter(Boolean).map((part,i)=>{
+        const prior=Array.isArray(original?.value)?original.value[i]:undefined;
+        if(typeof prior==='string') return part;
+        if(typeof prior==='number'){const n=Number(part);return Number.isFinite(n)?n:part;}
+        if(typeof prior==='boolean') return part==='true';
+        return coerce(part);
+      });
     }
-    mode.onchange=draw;
-    draw();
-    return {box,read:()=>read()};
+    if(op==='range') {
+      if(original&&Array.isArray(original.value)&&formatValue(original.value)===String(text??'').trim()) return original.value;
+      const parts=String(text).split(/\s*(?:,|to)\s*/i);
+      return [Number(parts[0]),Number(parts[1])];
+    }
+    if(original&&formatValue(original.value)===String(text??'').trim()&&original.op===op) return original.value;
+    if(typeof original?.value==='string') return String(text??'').trim();
+    if(typeof original?.value==='number'){const n=Number(String(text??'').trim());return Number.isFinite(n)?n:String(text??'').trim();}
+    if(typeof original?.value==='boolean') return String(text??'').trim()==='true';
+    return coerce(text);
+  }
+  function leaf(node) {
+    return !!node&&typeof node==='object'&&typeof node.field==='string'&&!!node.op;
+  }
+  function plain(node) {
+    if(!node||typeof node!=='object') return true;
+    if(leaf(node)) return true;
+    if(node.not||node.field) return false;
+    const group=Array.isArray(node.all)?node.all:Array.isArray(node.any)?node.any:null;
+    return !!group&&group.length>0&&group.every(leaf);
+  }
+  function sentence(schema,node={}) {
+    const original=leaf(node)?node:null;
+    const box=el('div',null,{className:'rule-sentence'});
+    const field=el('input',null,{value:node.field||''});
+    const op=el('select');
+    for(const value of schema.operators) op.append(el('option',t('op_'+value),{value,selected:value===(node.op||'eq')}));
+    const value=el('input',null,{value:formatValue(node.value??'')});
+    const present=el('select');
+    present.append(el('option',t('op_exists'),{value:'true',selected:node.value!==false}),
+      el('option',t('absent'),{value:'false',selected:node.value===false}));
+    const sync=()=>{
+      const exists=op.value==='exists';
+      value.hidden=exists;
+      present.hidden=!exists;
+    };
+    op.onchange=sync;
+    sync();
+    box.append(el('span',t('when')),label('field',field),op,label('value',value),label('value',present));
+    return {box,read:()=>{
+      const next={field:field.value.trim(),op:op.value};
+      if(op.value==='exists'){
+        const wanted=present.value==='false'?false:true;
+        if(original&&original.field===next.field&&original.op==='exists'&&(original.value===false)===(wanted===false))
+          return original;
+        return {...next,value:wanted};
+      }
+      if(original&&original.field===next.field&&original.op===next.op&&formatValue(original.value)===value.value)
+        return original;
+      return {...next,value:parseValue(op.value,value.value,original&&original.op===next.op?original:null)};
+    }};
+  }
+  function condition(schema,node={}) {
+    const box=el('fieldset');
+    box.append(el('legend',t('conditions')));
+    if(node&&Object.keys(node).length&&!plain(node)){
+      box.append(el('p',t('keptRules')));
+      return {box,read:()=>node};
+    }
+    const rows=[];
+    const mode=el('select');
+    mode.append(el('option',t('matchAll'),{value:'all',selected:!node.any}),el('option',t('matchAny'),{value:'any',selected:!!node.any}));
+    const body=el('div');
+    box.append(label('match',mode),body);
+    function add(child={}) {
+      const item=sentence(schema,child);
+      rows.push(item);
+      body.append(item.box);
+      item.box.append(btn('remove',()=>{
+        rows.splice(rows.indexOf(item),1);
+        item.box.remove();
+      },'ghost'));
+    }
+    const start=leaf(node)?[node]:Array.isArray(node.all)?node.all:Array.isArray(node.any)?node.any:[];
+    (start.length?start:[{}]).forEach(add);
+    body.append(btn('add',()=>add({})));
+    return {box,read:()=>{
+      const items=rows.map(item=>item.read()).filter(item=>item.field);
+      if(items.length===1) return items[0];
+      return {[mode.value]:items.length?items:[{field:'',op:'eq',value:true}]};
+    }};
   }
   function editor(product,row,example) {
     const {me,schema,presets}=getHome();
@@ -257,11 +318,16 @@ globalThis.createPanels = function createPanels(root,call,refresh,getHome,transl
     const mode=select(schema.enforcement_mode,base.enforcement_mode||'warn');
     const assignments={store:me.store_ids,team:me.team_ids};
     const allowed=Object.keys(assignments).filter(type=>assignments[type].length);
-    const scope=select(allowed.length?allowed:schema.scope,row?.scope.type);
+    const offered=['global','store','team'];
+    const choices=allowed.length?allowed.filter(type=>offered.includes(type)):offered;
+    const current=row?.scope.type;
+    const scope=select(current&&!choices.includes(current)?[current,...choices]:choices,current);
     const defaults=()=>assignments[scope.value]||[];
     const targets=el('input',null,{value:(row?.scope.ids||defaults()).join(',')});
     scope.onchange=()=>{targets.value=defaults().join(',');};
     scope.disabled=targets.disabled=!!row;
+    targets.hidden=scope.value==='global';
+    scope.addEventListener('change',()=>{targets.hidden=scope.value==='global';});
     const builder=condition(schema,rule);
     show(product,row?()=>latest(row):()=>standards(product));
     panel(t(product)+' · '+t(row?'edit':'create'));
@@ -313,9 +379,6 @@ globalThis.createPanels = function createPanels(root,call,refresh,getHome,transl
       root.append(el('h3',target_id+' · '+t(d.status)),raw(d.fields));
       if(can('standards:remediate')) {
         const fixes=group();
-        if(getHome().trust?.dry_run&&openTrust) fixes.append(btn('dryRun',()=>
-          openTrust({target:{standard_id:r.standard_id,target_id,revision:r.revision},
-            confirm:()=>run(path+'remediate',{target_id,revision:r.revision})})));
         fixes.append(act('remediate',path+'remediate',{target_id}));
         root.append(fixes);
       }
