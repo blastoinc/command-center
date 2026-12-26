@@ -178,7 +178,8 @@ const routes=word('missing','forbidden','public-health','health','session','star
   'intake','github','trust','confirm','tenant');
 const lines={
   'intake-request':x=>x==='forward'||refusal(json(x)),
-  'intake-response':x=>x==='pass'||refusal(json(x)),
+  'intake-response':x=>x==='pass'||refusal(json(x))||
+    shape({ok:yes,tenant_id:filled,license:shape({intake:flag,auto_pr:flag})})(json(x)),
   'github-request':x=>x==='forward'||refusal(json(x)),
   'github-response':x=>x==='pass'||refusal(json(x)),
   route:word('tenant','theme-read','theme-write','missing'),

@@ -18,9 +18,7 @@ const feature={id:'f1',title:'Export',description:'Export CSV',scope:'CSV',targe
   scores:{completeness:32,product_fit:30,blastospec_alignment:25},score:87,demand_count:105,duplicate_count:9,
   missing:'More detail',screenshots:['javascript:alert(1)','https://images.r2.dev/a.png','https://evil.test/a.png',
     'https://images.r2.dev.evil.test/a.png','https://a.r2.dev@evil.test/a.png','http://a.r2.dev/b.png'],pr_url:''}
-const settings={license:{intake:true,auto_pr:false},settings:{pr_builder_mode:'core_managed',scoring_mode:'deterministic_only',
-  provider:'',model:'',key_configured:false,caps:{daily_token_cap:200,requests_per_minute:30,max_open_prs:5,
-    queue_backpressure_threshold:100,storm_breaker_window_seconds:60,storm_breaker_error_threshold:4}}}
+const settings={license:{intake:true,auto_pr:false}}
 let root:Root
 const find=<T extends HTMLElement=HTMLElement>(selector:string)=>document.querySelector<T>(selector)!
 const all=(selector:string)=>Array.from(document.querySelectorAll<HTMLElement>(selector))
@@ -105,7 +103,7 @@ it('shows all nine feature states, score breakdown and safe R2 previews, keeping
   await click(en.intake_save)
   expect(request).toHaveBeenCalledWith('PATCH','/intake/feature-requests/f1',{scope:'CSV and PDF',target_repo:'a/docs'})
   expect(request.mock.calls.some(([method,path])=>method==='POST'&&String(path).includes('build-pr'))).toBe(false)
-  expect(button(en.intake_build)).toBeUndefined()
+  expect(button('Open pull request')).toBeUndefined()
 })
 
 it('opens a pull request automatically after approval and retries only on request',async()=>{
@@ -164,22 +162,16 @@ it('hides tenant-wide controls for scoped users and prevents actions for readers
   expect(find('nav')).toBeNull()
 })
 
-it('hides scoring, builder and limit controls and keeps Core-managed defaults',async()=>{
-  request.mockImplementation(async(method,path,body)=>{
-    if(method==='PUT'){
-      expect(body).toEqual({scoring_mode:'deterministic_only',pr_builder_mode:'core_managed',byok:{},caps:settings.settings.caps})
-      return {ok:true}
-    }
-    return path.endsWith('settings')?{...settings,settings:{...settings.settings,scoring_mode:'shortlist_ai',pr_builder_mode:'byok'}}:{keys:[]}
-  })
+it('shows license status and intake keys without writing settings',async()=>{
+  request.mockImplementation(async(_method,path)=>path.endsWith('settings')?settings:{keys:[]})
   await render(<IntakeSettings {...props}/>)
   expect(document.body.textContent).toContain(en.intake_license_auto_pr+' · '+en.intake_disabled)
   expect(document.body.textContent).toContain(en.intake_defaults)
   expect(all('input[type=number]')).toHaveLength(0)
   expect(document.querySelector('select')).toBeNull()
   expect(find('input[type=password]')).toBeNull()
-  expect(button(en.intake_saveSettings)).toBeUndefined()
-  await vi.waitFor(()=>expect(request.mock.calls.some(([method])=>method==='PUT')).toBe(true))
+  expect(button('Save settings')).toBeUndefined()
+  expect(request.mock.calls.some(([method])=>method==='PUT')).toBe(false)
   expect(localStorage.length+sessionStorage.length).toBe(0)
 })
 

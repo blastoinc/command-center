@@ -23,7 +23,7 @@ function failureMessage(t:Translate,error:Failure){
   return t('intake_'+key)
 }
 
-// A manual Retry must validate and read the current form, including any replacement key.
+// A manual Retry must validate and read the current form.
 function submitIntake(e:FormEvent<HTMLFormElement>,t:Translate,save:(form:HTMLFormElement)=>Promise<void>){
   submitForm(e,form=>{
     if(!form.reportValidity())throw Error(t('intake_invalid'))
@@ -244,28 +244,10 @@ function Queue(props:QueueProps&{kind:Kind}){
 export const BugQueue=(props:QueueProps)=><Queue {...props} kind="bugs"/>
 export const FeatureRequestQueue=(props:QueueProps)=><Queue {...props} kind="feature-requests"/>
 
-const defaultCaps={daily_token_cap:200,requests_per_minute:30,max_open_prs:5,queue_backpressure_threshold:100,
-  storm_breaker_window_seconds:60,storm_breaker_error_threshold:4}
-type Settings={
-  scoring_mode:'deterministic_only'|'shortlist_ai',pr_builder_mode:'core_managed'|'byok',
-  provider:string,model:string,key_configured:boolean,caps:Record<keyof typeof defaultCaps,number>
-}
-type Configuration={settings:Settings,license:{intake:boolean,auto_pr:boolean}}
-const defaults={scoring_mode:'deterministic_only' as const,pr_builder_mode:'core_managed' as const,byok:{},caps:defaultCaps}
+type Configuration={license:{intake:boolean,auto_pr:boolean}}
 
-function needsDefaults(settings:Settings){
-  return settings.scoring_mode!==defaults.scoring_mode||settings.pr_builder_mode!==defaults.pr_builder_mode||
-    Object.entries(defaultCaps).some(([name,value])=>settings.caps[name as keyof typeof defaultCaps]!==value)
-}
-
-function Preferences({t,request,config}:Props&{config:Configuration}){
-  const {settings,license}=config
-  const applied=useRef(false)
-  useEffect(()=>{
-    if(applied.current||!needsDefaults(settings))return
-    applied.current=true
-    void request('PUT','/intake/settings',defaults).catch(()=>{applied.current=false})
-  },[settings,request])
+function Preferences({t,config}:Props&{config:Configuration}){
+  const {license}=config
   return <div className="intake-controls">
     {(['intake','auto_pr'] as const).map(name=><strong key={name} className={license[name]?'intake-score':'intake-warning'}>
       {t('intake_license_'+name)} · {t(license[name]?'intake_enabled':'intake_disabled')}
