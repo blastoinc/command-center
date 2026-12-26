@@ -223,6 +223,18 @@ function linkDestination(raw){
   return text.slice(0,i).replace(/\\([()])/g,'$1');
 }
 
+// Punctuation after a bare address belongs to the sentence. A closing parenthesis stays when the address opened it.
+function trimAddress(value){
+  let end=value.length;
+  let extra=value.split(')').length-value.split('(').length;
+  while(end>0){
+    if(value[end-1]===')'&&extra>0) extra--;
+    else if(!',.;:!?'.includes(value[end-1])) break;
+    end--;
+  }
+  return value.slice(0,end);
+}
+
 function parseInline(source){
   const nodes=[];
   let i=0;
@@ -294,7 +306,7 @@ function parseInline(source){
     }
     const auto=/^(https?:\/\/[^\s<]+|mailto:[^\s<]+)/i.exec(source.slice(i));
     if(auto&&(i===0||/[\s(]/.test(source[i-1]))){
-      const shown=auto[1].replace(/[),.;:!?]+$/,'');
+      const shown=trimAddress(auto[1]);
       const href=safeHref(shown);
       if(href){
         nodes.push({type:'link',href,children:[{type:'text',text:shown}]});

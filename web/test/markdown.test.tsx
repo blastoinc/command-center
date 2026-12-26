@@ -196,3 +196,9 @@ it('keeps very deep quotes as text instead of failing',()=>{
   expect(html).toContain('end')
   expect(renderMarkdown('> > inner')).toBe('<blockquote><blockquote><p>inner</p></blockquote></blockquote>')
 })
+
+it('keeps balanced parentheses in bare links',()=>{
+  const wiki='https://en.wikipedia.org/wiki/Function_(mathematics)'
+  expect(renderMarkdown(`See (${wiki}).`)).toContain(`>${wiki}</a>).</p>`)
+  expect(renderMarkdown('**Visit https://example.org/a**')).toContain('>https://example.org/a</a></strong>')
+})
