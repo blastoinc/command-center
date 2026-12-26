@@ -32,8 +32,8 @@ const server=createServer(async(req,res)=>{
       if(!file){res.writeHead(404,{'Cache-Control':'no-store'}).end();return}
       const etag='"'+createHash('sha256').update(file).digest('base64url')+'"'
       const headers={'Content-Type':step.type,'Cache-Control':step.cache,ETag:etag}
-      const known=step.cache!=='no-store'&&req.headers['if-none-match']?.split(/, */).some(tag=>tag.replace(/^W\//,'')===etag)
-      if(known) res.writeHead(304,headers).end()
+      const reply=decide<{do:'send'|'unchanged'}>('adapter.reply',{cache:step.cache,etag,seen:req.headers['if-none-match']??''})
+      if(reply.do==='unchanged') res.writeHead(304,headers).end()
       else res.writeHead(200,headers).end(file)
       return
     }

@@ -39,7 +39,7 @@
     "tests":["shared/test/app-switcher.test.js","web/test/switcher.test.tsx","web/test/app.test.tsx","web/test/billing.test.tsx","web/test/sso.test.ts","web/test/native.test.ts"]
   },
   "delivery":{
-    "rule":"web/blasto/adapters.blasto fileCache",
+    "rule":"web/blasto/adapters.blasto fileCache and fileReply",
     "hosts":{"cloudflare":"web/public/_headers","node":"web/worker/server.ts"},
     "assets":{"path":"/assets/*","cache_control":"public, max-age=31536000, immutable","rule":"Holds only files that the build names after their content. Never put an unhashed file there."},
     "icons":{"path":"/repo-icons/*","cache_control":"public, max-age=300, stale-while-revalidate=86400","rule":"Send an ETag and answer 304 for an unchanged file."},
