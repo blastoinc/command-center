@@ -115,6 +115,14 @@ function parseBlocks(lines,depth=0){
   while(i<lines.length){
     const line=lines[i];
     if(!line.trim()){i++;continue;}
+    // Four spaces or a tab before text make it code, unless it continues a paragraph.
+    if(CODE_INDENT.test(line)&&!(lines[i-1]?.trim()&&blocks[blocks.length-1]?.type==='paragraph')){
+      const body=[];
+      while(i<lines.length&&(!lines[i].trim()||CODE_INDENT.test(lines[i]))) body.push(lines[i++].replace(CODE_INDENT,''));
+      while(!body[body.length-1].trim()){body.pop();i--;}
+      blocks.push({type:'code',text:body.join('\n')});
+      continue;
+    }
     const open=fence(line);
     if(open){
       const body=[];
@@ -149,11 +157,13 @@ function parseBlocks(lines,depth=0){
       const items=[];
       while(i<lines.length){
         const next=bullet(lines[i])||numbered(lines[i]);
-        if(!next||next.ordered!==ordered||next.indent>item.indent+1) break;
-        if(next.indent<item.indent) break;
+        if(!next||next.ordered!==ordered) break;
         // Code can open right after the marker. It then belongs to the item like any indented block.
         const code=fence(next.text);
         const width=lines[i].length-next.text.length;
+        // A marker of the same kind left of this item's text starts the next item, not a list inside this one.
+        const textColumn=columnOf(lines[i])+lines[i].trimStart().length-next.text.length;
+        const isNextItem=line=>(bullet(line)||numbered(line))?.ordered===ordered&&columnOf(line)<textColumn;
         const text=code?[]:[next.text];
         const nested=code?[' '.repeat(width)+next.text]:[];
         // Code keeps its blank lines and its own indentation until the fence closes or the item ends.
@@ -181,11 +191,11 @@ function parseBlocks(lines,depth=0){
             // A blank line stays inside the item only when indented content follows it.
             let after=i+1;
             while(after<lines.length&&!lines[after].trim()) after++;
-            if(after>=lines.length||indentOf(lines[after])<=next.indent) break;
+            if(after>=lines.length||indentOf(lines[after])<=next.indent||isNextItem(lines[after])) break;
             while(i<after) nested.push(lines[i++]);
             continue;
           }
-          if(indentOf(line)<=next.indent) break;
+          if(indentOf(line)<=next.indent||isNextItem(line)) break;
           const open=fence(line.trimStart());
           nested.push(line);
           i++;
@@ -212,14 +222,6 @@ function parseBlocks(lines,depth=0){
         i++;
       }
       blocks.push({type:'table',align,header,rows});
-      continue;
-    }
-    // Four spaces or a tab before text make it code, unless it continues a paragraph.
-    if(CODE_INDENT.test(line)){
-      const body=[];
-      while(i<lines.length&&(!lines[i].trim()||CODE_INDENT.test(lines[i]))) body.push(lines[i++].replace(CODE_INDENT,''));
-      while(!body[body.length-1].trim()){body.pop();i--;}
-      blocks.push({type:'code',text:body.join('\n')});
       continue;
     }
     const para=[line];
@@ -249,9 +251,14 @@ function joinLines(lines){
 /** Removes the indentation of an item's first block. After a blank line, four more spaces than the item's text needs make code. */
 function dedent(lines,width){
   const first=lines.find(line=>line.trim());
-  const code=!lines[0].trim()&&indentOf(first)>=width+4&&!bullet(first)&&!numbered(first)&&!fence(first.trimStart());
+  const code=!lines[0].trim()&&indentOf(first)>=width+4&&!fence(first.trimStart());
   const size=code?width:indentOf(first);
   return lines.map(line=>line.slice(Math.min(size,indentOf(line))));
+}
+
+/** Like indentOf, but a tab counts as four spaces. */
+function columnOf(line){
+  return /^\s*/.exec(line)[0].replace(/\t/g,'    ').length;
 }
 
 function indentOf(line){

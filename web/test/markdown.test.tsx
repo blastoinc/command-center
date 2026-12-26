@@ -368,3 +368,18 @@ it('Indented code keeps its lines',()=>{
   expect(renderMarkdown('text\n    more')).toBe('<p>text more</p>')
   expect(hasMarkdown('Run\n\n    npm ci')).toBe(true)
 })
+
+it('Indented lines that look like a list are code after a blank line',()=>{
+  expect(renderMarkdown('    - first\n    - second')).toBe('<pre><code>- first\n- second</code></pre>')
+  expect(renderMarkdown('- a\n\n      1. x\n- b')).toBe('<ul><li>a<pre><code>1. x</code></pre></li><li>b</li></ul>')
+  expect(renderMarkdown('Steps:\n    - a\n    - b')).toBe('<p>Steps:</p><ul><li>a</li><li>b</li></ul>')
+  expect(renderMarkdown('- a\n\n    - b\n\n        - c')).toBe('<ul><li>a<ul><li>b<ul><li>c</li></ul></li></ul></li></ul>')
+})
+
+it('A slightly indented marker starts the next item',()=>{
+  expect(renderMarkdown('1. First\n 1. Second\n1. Third')).toBe('<ol><li>First</li><li>Second</li><li>Third</li></ol>')
+  expect(renderMarkdown('  - a\n - b\n\n- c')).toBe('<ul><li>a</li><li>b</li><li>c</li></ul>')
+  expect(renderMarkdown('1. a\n   - x\n  2. b\n3. c')).toBe('<ol><li>a<ul><li>x</li></ul></li><li>b</li><li>c</li></ol>')
+  expect(renderMarkdown('1. a\n  - b\n2. c')).toBe('<ol><li>a<ul><li>b</li></ul></li><li>c</li></ol>')
+  expect(renderMarkdown('- a\n\t- b\n- c')).toBe('<ul><li>a<ul><li>b</li></ul></li><li>c</li></ul>')
+})
