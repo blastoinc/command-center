@@ -54,7 +54,7 @@ if (!process.argv.includes("--test-only")) {
     const url = path.replace(":id", "entry");
     const mode = method === "GET" ? "GET" : method === "POST" ? "POST-json-same" : "write-json-same";
     const plan = bridge.decide("memory.open", {
-      method, path: url.slice(4), body: { confirm: "CLEAR" }, user_id: "editor", role: "admin", tenant: "test"
+      method, path: url.slice(4), body: { confirm: "CLEAR" }, user_id: "editor", role: "admin", permissions: ["rbac:manage"], tenant: "test"
     });
     if (bridge.line(program, mode, url) !== "memory" || !plan.action) {
       throw new Error("Missing System Context route: " + method + " " + path);

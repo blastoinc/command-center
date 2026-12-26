@@ -89,9 +89,9 @@ describe('silent sign-in',()=>{
   })
 })
 
-it('opens Memory from the signed-in overview and phone menu',async()=>{
+it('opens Memory from the account menu and phone menu',async()=>{
   await start({...signedIn,'/context/system?scope=user':{entries:[],auto_learn:true},'/context/system/sync-status':{peers:[]}})
-  for(const list of ['main .tiles','#app-nav nav']){
+  for(const list of ['#account-menu','#app-nav nav']){
     const memory=[...document.querySelectorAll<HTMLButtonElement>(list+' button')].find(b=>b.textContent==='Memory')!
     await act(async()=>memory.click())
     expect(find('aside.memory')?.textContent).toContain('What Blasto remembers about you.')
@@ -106,7 +106,7 @@ it('sends a selected memory file through the page request helper with a browser-
   HTMLDialogElement.prototype.close=function(){this.open=false}
   await start({...signedIn,'/context/system?scope=user':{entries:[],auto_learn:true},'/context/system/sync-status':{peers:[]},
     '/context/system/import/preview':{preview_id:'imp_test',format_detected:'text',counts:{},items:[]}})
-  const memory=[...document.querySelectorAll<HTMLButtonElement>('main .tiles button')].find(b=>b.textContent==='Memory')!
+  const memory=[...document.querySelectorAll<HTMLButtonElement>('#account-menu button')].find(b=>b.textContent==='Memory')!
   await act(async()=>memory.click())
   await act(async()=>find('aside.memory footer button')!.click())
   const file=new File(['I prefer tea'],'memories.txt',{type:'text/plain'})

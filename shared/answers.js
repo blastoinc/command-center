@@ -66,7 +66,7 @@ const memoryBody=shape(memoryBase,
     cleared_at:either(none,filled),global_cleared_at:either(none,filled),peer_auth:record(flag),peer_tokens:never,
     peers:either(record(text),x=>memoryRows(x)&&x.length===4,peerResults),results:peerResults,
     multi_user:flag,has_global:flag,imported_count:count,skipped_count:count,dropped_secret:count,
-    merged_count:count,cleared_count:count,unsupported_scopes:texts});
+    merged_count:count,cleared_count:count,acknowledged_count:count,unsupported_scopes:texts});
 const answers={
   catalog:shape({context:list(filled),access:shape({permissions:texts,roles:record(texts)}),bots:shape({categories:texts,actions:record(filled)}),
     rules:record(texts),trust:shape({base:filled,flags:texts,routes:record(texts)}),surfaces:texts,model:filled,
@@ -224,7 +224,8 @@ const answers={
   'adapter.smtp':setting({tls:flag,port:count,starttls:flag}),
   'adapter.identity':setting(),
   'adapter.open':yes,
-  'adapter.route':step({health:any,missing:any,api:shape({limit:count}),file:shape({path:filled,type:filled})})
+  'adapter.reply':step({send:any,unchanged:any}),
+  'adapter.route':step({health:any,missing:any,api:shape({limit:count}),file:shape({path:filled,type:filled,cache:filled})})
 };
 
 const json=value=>{try{return JSON.parse(value);}catch{return undefined;}};
@@ -233,7 +234,8 @@ const routes=word('missing','forbidden','public-health','health','session','star
   'intake','github','trust','confirm','tenant','memory');
 const lines={
   'intake-request':x=>x==='forward'||refusal(json(x)),
-  'intake-response':x=>x==='pass'||refusal(json(x)),
+  'intake-response':x=>x==='pass'||refusal(json(x))||
+    shape({ok:yes,tenant_id:filled,license:shape({intake:flag,auto_pr:flag})})(json(x)),
   'github-request':x=>x==='forward'||refusal(json(x)),
   'github-response':x=>x==='pass'||refusal(json(x)),
   route:word('tenant','theme-read','theme-write','missing'),

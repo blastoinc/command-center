@@ -38,6 +38,23 @@
     "web_list":"Always show all six apps in the order above, signed in or out. Use a web_url from GET /api/entitlements when there is one. Fill every other app from BlastoUI.getDefaultApps: *.dev.blasto.dev on development hosts and *.blasto.dev everywhere else. On localhost Command Center keeps its own origin. A missing session, 401, network error or empty list shows the full public list. The list grants no access, because each app checks its own session.",
     "tests":["shared/test/app-switcher.test.js","web/test/switcher.test.tsx","web/test/app.test.tsx","web/test/billing.test.tsx","web/test/sso.test.ts","web/test/native.test.ts"]
   },
+  "delivery":{
+    "rule":"web/blasto/adapters.blasto fileCache and fileReply",
+    "hosts":{"cloudflare":"web/public/_headers","node":"web/worker/server.ts"},
+    "assets":{"path":"/assets/*","cache_control":"public, max-age=31536000, immutable","rule":"Holds only files that the build names after their content. Never put an unhashed file there."},
+    "icons":{"path":"/repo-icons/*","cache_control":"public, max-age=300, stale-while-revalidate=86400","rule":"Send an ETag and answer 304 for an unchanged file."},
+    "never_stored":"Pages, API answers, missing files and every other path: no-store.",
+    "tests":["web/test/delivery.test.ts"]
+  },
+  "live_updates":{
+    "source":["web/src/live.ts","web/src/main.tsx","web/src/trust.tsx","web/src/panels.js"],
+    "start":"Request the home beside GET /api/auth/session and use it only after the session answer. Show a loading status until the home, the sign-in card or an error is ready.",
+    "signals":"Signals never overlap. Those that arrive during a load share one more load after it. An action reads at once. The greeting of a newly opened stream is skipped beside a load that runs or ended less than two seconds ago. The greeting after a reconnect always counts.",
+    "poll_seconds":{"with_stream":90,"without_stream":30,"trust_drawer":15},
+    "hidden_tab":"Close the stream and stop polling. Read again at once when the tab is shown.",
+    "answers":"Show a Chief of Staff answer before the home loads again. Close it if that load ends the session or changes the principal or modules.",
+    "tests":["web/test/live.test.tsx","web/test/app.test.tsx"]
+  },
   "ui":{
     "kit":{
       "source":"blastoinc/branding/ui","version":"2.1.0","path":"web/src/blasto-ui",
@@ -48,12 +65,13 @@
         "theme-head-snippet.html":"e54421472c564506c2eb04c2bb6c5d06719e98ed1bb0647e5c5d6fa51d27fdf6"
       }
     },
-    "files":["web/index.html","web/src/ui.tsx","web/src/theme.ts","web/src/main.tsx","web/src/panels.js","web/src/trust.tsx","web/src/billing.tsx","web/src/signin.tsx","web/src/styles.css","web/src/memory.tsx","web/src/memory.css"],
+    "files":["web/index.html","web/src/ui.tsx","web/src/theme.ts","web/src/main.tsx","web/src/panels.js","web/src/markdown-render.js","web/src/markdown-render.d.ts","web/src/markdown.tsx","web/src/trust.tsx","web/src/billing.tsx","web/src/signin.tsx","web/src/styles.css","web/src/memory.tsx","web/src/memory.css"],
+    "markdown":"Escape raw HTML first, then render headings, emphasis, strikethrough, lists, blockquotes, inline code, fenced code, tables and links. Make a link clickable only for http, https or mailto. Use this renderer for Chief of Staff replies and history, the Help guide, and bug or feature descriptions that contain Markdown.",
     "module":{"id":"command-center","attributes":["data-module","data-blasto-module"],"rule":"Set both on <html>. Take every color from the shared tokens. Do not add a separate palette."},
     "theme":{
       "setting":"theme_preference","values":["system","light","dark"],"default":"system",
       "light":"06 Iridescent Horizon","dark":"03 Dusk Atelier",
-      "control":"Appearance, Theme in the account menu and the navigation sheet. Three segments. System shows the theme the operating system resolves to.",
+      "control":"Appearance and language preferences are in the account menu on all screen sizes. Three segments. System shows the theme the operating system resolves to.",
       "head":"web/index.html runs the exact theme-head-snippet.html first in <head>, before any stylesheet.",
       "cache":{"cookie":"blasto_theme_preference","domain":".blasto.dev on blasto.dev hosts","localStorage":"blasto.theme_preference","tabs":"storage event"},
       "profile":["GET /api/profile/theme","PUT /api/profile/theme"],
@@ -74,7 +92,7 @@
       "overflow":"No page overflow from 320px. Long previews scroll or wrap inside their card.",
       "controls":"44px touch targets and 16px inputs."
     },
-    "tests":["web/test/ui.test.tsx","web/test/app.test.tsx","web/test/core-sso.test.tsx","web/test/memory.test.tsx"]
+    "tests":["web/test/ui.test.tsx","web/test/app.test.tsx","web/test/core-sso.test.tsx","web/test/markdown.test.tsx","web/test/memory.test.tsx"]
   },
   "distribution": {"compiled_only":true,"minified":true,"source_maps":false,"verify":"scripts/verify-compiled.mjs"},
   "storage": {
@@ -162,7 +180,6 @@
     "PATCH /api/intake/feature-requests/:id",
     "POST /api/intake/feature-requests/:id/build-pr",
     "GET /api/intake/settings",
-    "PUT /api/intake/settings",
     "GET /api/intake/keys",
     "POST /api/intake/keys",
     "POST /api/intake/keys/:id/rotate",
@@ -191,7 +208,8 @@
     "scope":["global","store","team","region","environment","tenant_group"],
     "severity":["info","warn","error","critical"],"enforcement_mode":["advisory","warn","enforce"],
     "operators":["eq","neq","gt","gte","lt","lte","in","not_in","contains","regex","exists","range"],
-    "groups":["all","any","not"]
+    "groups":["all","any","not"],
+    "editor":"Write new rules as sentences. Keep an existing nested or negated rule tree unchanged when the person only edits other fields. Keep the original operand type and value when a field is not changed. An exists check can mean present or missing."
   },
   "capabilities":["calm-home","attention","sse","desk-handoff","adaptive-entitlements","app-switcher","carplay","audit","undo","help-assistant","trust_guardrails","intake","system_context","context_global","memory_clear","memory_export","memory_import","clear_epoch"],
   "provides": [
@@ -204,16 +222,18 @@
       "compatibility":{"additive_only":true,"default_scope":"user","defaults_for_missing_fields":true},
       "backend":["web/blasto/memory.blasto","web/blasto/import-formats.blasto","web/blasto/import.blasto","web/blasto/system-context.blasto","web/worker/index.ts","web/worker/server.ts","web/worker/memory-import.ts","web/worker/system-context.ts","web/worker/context-scrub.ts"],
       "tests":["web/test/context-entries.test.ts","web/test/context-import.test.ts","web/test/context-scrub.test.ts","web/test/context-sync.test.ts","web/test/memory.test.tsx"],
-      "ui":"The Memory view in web/src/memory.tsx opens from web/src/shell.tsx. Show automatic learning, Quick Add, saved memories with inline edit and confirmed forget, Import and confirmed scoped Clear all. Hide tabs unless multi_user or has_global. Show search above eight items. Advanced starts closed and contains filters, grouping, pins, forgotten entries, exports, sync status, peer configuration and admin Company controls. Import offers paste or upload followed by a grouped, editable checklist with status badges.",
+      "ui":"The Memory view in web/src/memory.tsx opens from the account menu on all screen sizes and from the phone navigation sheet. Show automatic learning, Quick Add, saved memories with inline edit and confirmed forget, Import and confirmed scoped Clear all. Hide tabs unless multi_user or has_global. Show search above eight items. Advanced starts closed and contains filters, grouping, pins, forgotten entries, exports, sync status, peer configuration and admin Company controls. Import offers paste or upload followed by a grouped, editable checklist with status badges.",
       "storage":{
         "user":"One personal store per verified tenant_id and Core subject. No member, including an owner or admin, may select another person's store.",
         "global":"One company store per tenant. The server sets org_id to tenant_id and updated_by to the actor. Audit company changes by actor, action, ID and time.",
-        "capacity":"Each tier reserves up to 3900 facts and 210000 UTF-16 code units of encoded keys and values so the two local stores and a peer snapshot fit together. Reject oversized writes with 413.",
+        "capacity":"Each tier reserves up to 3900 facts and 210000 UTF-16 code units of encoded keys and values so the two local stores and a peer snapshot fit together. A write that adds text must leave 40 facts and 1500 units, plus 60 units per personal entry or 160 per company entry, for the metadata of later clears. Reject it with 413 otherwise. Clearing and forgetting may use that room, so an accepted store can always be cleared. Check only the tiers a change touches.",
         "epochs":"Personal clear_epoch and cleared_at advance independently of global_clear_epoch and global_cleared_at. Each store has its own revision."
       },
       "rbac":{
         "personal":"Every signed-in user manages only their own entries. auto_learn defaults to true.",
         "global_admin_roles":["owner","admin"],
+        "global_admin_permission":"rbac:manage",
+        "effective_permissions":"The effective permissions of the session decide. Permissions from Core replace those of the role, so an owner or admin without rbac:manage only reads company entries.",
         "global_reader_roles":["store_manager","team_lead","operator","viewer"],
         "global":"Every member may read and export approved entries. Only owners and admins may view suggestions or updated_by, write, approve, clear or import company entries, or configure global_auto_learn, peers and peer_tokens. Return 403 forbidden on denied operations.",
         "learning":"global_auto_learn defaults to false. Automatic company entries start as suggested and need approval. Automatic learning cannot restore forgotten entries."
@@ -238,7 +258,7 @@
       "sync":{
         "hub":"core",
         "apps":["core","vibe","bots","pulse"],
-        "auth":"Only authenticated peers of the same tenant may select user_ref for a personal push. Missing user identity returns 400 user_required. A push acknowledgement never returns personal entries. An interactive session always uses its own subject.",
+        "auth":"Only authenticated peers of the same tenant may select user_ref for a personal push. Missing user identity returns 400 user_required. A push acknowledgement never returns personal entries. It returns an empty entries list and acknowledged_count, the number of active entries taken from the push. Without that count, use the number of active entries sent, unless the peer reports a newer clear epoch. An interactive session always uses its own subject.",
         "outbound":"Send Authorization: Bearer <peer token> over HTTPS only. Each deployment URL, when set, locks the corresponding peer origin. An interactive request with peer set to all sends both scopes to every connected app.",
         "origins":["CORE_URL","VIBE_URL","BOTS_URL","PULSE_URL"],
         "payload":"Keep personal entries in entries for legacy peers. Use global_entries and org_id for company sync. Report unsupported_scopes when a peer lacks company support.",
@@ -274,17 +294,15 @@
   "intake": {
     "binding":"CORE","base":"/api/intake","contract":"contracts/api-v1.json",
     "authorization":"After session, manifest and license verification use only the verified Core bearer or cc_session and the bound surface. Deny adapters, custom IDENTITY and CarPlay. Core verifies the same principal and tenant, repository access, eligibility and caps. Reject query parameters, tenant overrides and mismatched response tenants. Fail closed without Core.",
-    "permissions":{"intake:read":"Both queues","intake:submit":"Report a bug or request a feature","intake:manage":"Dismiss, edit and manually request PRs","intake:settings":"Read and change AI settings and manage intake keys"},
+    "permissions":{"intake:read":"Both queues","intake:submit":"Report a bug or request a feature","intake:manage":"Dismiss, edit and open pull requests after approval","intake:settings":"Read intake status and manage intake keys"},
     "scope":"Only submission is available to scoped users. All other operations require an unrestricted account in addition to the specific permission.",
-    "queues":{"bugs":"Sort severity 0 to 100 descending. Filter by status, repo and source.","feature_requests":"Sort the Core combined score 0 to 100 descending. Show completeness, product fit and .blastospec alignment. Only a manual Build as PR action can dispatch a feature build."},
+    "queues":{"bugs":"Sort severity 0 to 100 descending. Filter by status, repo and source.","feature_requests":"Sort the Core combined score 0 to 100 descending. Show completeness, product fit and .blastospec alignment. After a request is approved, Command Center opens the pull request automatically."},
     "states":["new","scored","needs_info","ready","approved_for_pr","building","pr_opened","merged","rejected"],
-    "scoring_mode":["deterministic_only","shortlist_ai"],"default":"deterministic_only",
-    "pr_builder_mode":["core_managed","byok"],
-    "limits":["daily_token_cap","requests_per_minute","max_open_prs","queue_backpressure_threshold","storm_breaker_window_seconds","storm_breaker_error_threshold"],
-    "secrets":"Core encrypts per-tenant BYOK credentials. Keys are write-only. Reveal a new intake secret only on issue or rotation. Keep all intake data out of local snapshots, conversation, audit and outbox. Never automatically retry writes.",
+    "ui_defaults":"The settings screen shows license status and intake keys only. Command Center uses Core-managed AI and fixed limits.",
+    "secrets":"Reveal a new intake secret only on issue or rotation. Keep all intake data out of local snapshots, conversation, audit and outbox. Never automatically retry writes.",
     "attachments":"One optional PNG, JPEG or WebP data URL up to 512 KiB decoded. Core owns R2 storage. Preview HTTPS R2 images without referrers.",
-    "ui":["web/src/main.tsx","web/src/intake.tsx","web/src/intake.css","web/src/repo-picker.tsx","web/src/repo-picker.css"],
-    "feedback":"Offer submission from Overview and the navigation sheet with intake:submit. Use shared theme tokens and action feedback. Validate the current form on manual retry. Remove build retry while edits are unsaved. Pick the target repository from the searchable GitHub list, or create a private repository inline. If GitHub is not connected, accept owner/repository by hand.",
+    "ui":["web/src/main.tsx","web/src/intake.tsx","web/src/intake.css","web/src/repo-picker.tsx","web/src/repo-picker.css","web/src/markdown-render.js","web/src/markdown-render.d.ts","web/src/markdown.tsx"],
+    "feedback":"Offer submission from the navigation sheet with intake:submit. Use shared theme tokens and action feedback. Validate the current form on manual retry. Open the pull request automatically after approval. If Core blocks that request, show the returned reason and any supportive response. Do not start the same automatic build twice after a refresh. Pick the target repository from the searchable GitHub list, or create a private repository inline. If GitHub is not connected, accept owner/repository by hand.",
     "tests":["web/test/intake.test.tsx","web/test/intake-worker.test.ts","web/test/repo-picker.test.tsx","web/test/github-worker.test.ts","shared/test/intake.test.js","shared/test/github.test.js"]
   },
   "github": {
@@ -301,7 +319,7 @@
     "api_version":"v1",
     "base":"/api/trust",
     "flags":["risk_tiers","approvals","hard_caps","audit","undo","scoped_leases","secret_redaction","kill_switch","dry_run","circuit_breakers"],
-    "availability":"Optional. Publish only supported v1 capabilities for the authenticated principal. Missing flags disable individual features.",
+    "availability":"Optional. Publish only supported v1 capabilities for the authenticated principal. Missing flags disable individual features. Command Center Web shows Approvals and Emergency stop, and links to Trust in Blasto Core. The link uses the Core URL from entitlements when present, then the public Core host.",
     "authorization":"Core session or bearer with fleet:manage. Fleet views require unrestricted account access. Lease issuance and global stops require owner. Core enforces MFA and installation ownership.",
     "remediation":{
       "action":"standards.remediate","risk_tier":"high_risk","permission":"standards:remediate",

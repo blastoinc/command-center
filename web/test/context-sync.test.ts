@@ -146,7 +146,7 @@ it('accepts tenant-bound pushes only for the configured peer and never offers pe
   await peer('',undefined,401)
   await peer('/learn',{content:'Bad'},401)
   await send(crypto.randomUUID())('/sync',payload,401)
-  expect((await peer('/sync',payload)).entries).toEqual([])
+  expect(await peer('/sync',payload)).toMatchObject({entries:[],acknowledged_count:1})
   expect((await viewer('?scope=all')).entries).toMatchObject([{scope:'user',content:own.content},{scope:'global',content:global.content}])
   expect((await owner()).entries).toHaveLength(0)
   await viewer('/learn',{content:'Private notes'})
@@ -220,6 +220,22 @@ it('reports each user’s acknowledged peer counts, retries pending clears, and 
   expect((await status()).every((r:any)=>!r.pending_clears.personal&&!r.pending_clears.global)).toBe(true)
 })
 
+it('counts what a peer acknowledged when it withholds the personal entries',async()=>{
+  const {owner,connect,reply}=await setup()
+  await connect()
+  await owner('/learn',{entries:[{content:'My notes'},{content:'My plans'}]})
+  const personal=async(answer:object)=>{
+    reply.mockImplementation(async()=>Response.json({ok:true,user_ref:'alice',org_id:'a',...answer}))
+    await owner('/sync',{peer:'core'})
+    return (await owner('/sync-status')).peers[0].personal_count
+  }
+  expect(await personal({entries:[],clear_epoch:0})).toBe(2)
+  expect(await personal({entries:[],clear_epoch:0,acknowledged_count:1})).toBe(1)
+  expect(await personal({entries:[own]})).toBe(1)
+  expect(await personal({entries:[],clear_epoch:1,cleared_at:new Date().toISOString()})).toBe(0)
+  expect((await owner()).entries).toEqual([])
+})
+
 it('merges replies only for the bound user and tenant, preserving concurrent edits and legacy personal support',async()=>{
   const {owner,connect,reply}=await setup()
   await connect()
@@ -290,6 +306,24 @@ it('refuses an oversized store atomically and leaves the previous snapshot usabl
   expect((await owner()).entries).toMatchObject([{content:'Keep this'}])
   expect(await owner('/clear',{confirm:'CLEAR'})).toMatchObject({cleared_count:1})
 })
+
+it.each(['user','global'])('can always clear a full %s store, also with a longer actor',async scope=>{
+  const {session,owner}=await setup()
+  const add=async(content:string)=>{
+    try{await owner('/learn',{scope,content});return true}catch{return false}
+  }
+  let size=4000,saved=0
+  while(size>=1){
+    if(await add(saved+' '+'a'.repeat(size)))saved++
+    else size=Math.floor(size/2)
+  }
+  expect(saved).toBeGreaterThan(40)
+  // A full company store does not stop personal writes, and the reverse.
+  await owner('/learn',{scope:scope==='user'?'global':'user',content:'Still fits'})
+  const actor=scope==='user'?owner:await session('m'.repeat(100),'admin')
+  expect(await actor('/clear',{scope,confirm:'CLEAR'})).toMatchObject({cleared_count:saved})
+  expect((await owner('?scope='+scope)).entries).toEqual([])
+},120000)
 
 it('reports the tab flags using verified membership or observed people, without exposing other users',async()=>{
   const {owner,send,sign,session,manifest}=await setup()

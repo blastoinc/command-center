@@ -1,8 +1,11 @@
-import { Facts, among, defined, done, flag, isBoolean, isCount, isNumber, isText, isTrue, number, object, readWhole, text, textPair, whole } from "./facts.blasto";
+import { Facts, among, defined, done, flag, isBoolean, isCount, isNumber, isText, isTrue, listHas, number, object, readWhole, text, textPair, whole } from "./facts.blasto";
 import { isAccount, reserved } from "./access.blasto";
 
-// Only the verified Command Center role is relevant here.
-export function globalContextAdmin(f: Facts): boolean { return isAccount(text(f, "/role")); }
+// Permissions from Core replace those of the role, so an owner or admin whose
+// administration Core removed has none here either. A missing list grants nothing.
+export function globalContextAdmin(f: Facts): boolean {
+    return isAccount(text(f, "/role")) && listHas(f, "/permissions", "rbac:manage");
+}
 
 export function contextId(id: string): boolean {
     if (id === "" || id.length > 128 || id === "." || id === ".." || reserved(id) ||

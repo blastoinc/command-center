@@ -328,10 +328,20 @@ export function mergeChange(f: Facts, scope: string, clearing: boolean): string 
 // Keep enough room in one WASI invocation for both local tiers, a peer
 // snapshot of both tiers and the per-request facts. Never persist a store
 // which can no longer be read, cleared or merged within the bridge limits.
+// Clearing, forgetting and sync marks add no text, but longer versions, epochs,
+// times and actors. New text must leave room for those, so a store that was
+// accepted can always be cleared.
+export function memoryReserve(tier: string, entries: i64): i64 {
+    // Per entry: 15 more digits each for version and epoch, 15 for a longer time, and a company actor of up to 100.
+    return 1500 + entries * (tier === "global" ? 160 : 60);
+}
 export function memoryCapacity(f: Facts): string {
     for (const tier of ["user", "global"]) {
         const prefix = "/" + tier;
-        if (whole(f, prefix + "/facts", 0) > 3900 || whole(f, prefix + "/size", 0) > 210000) return reply(413, "{}");
+        const grows = isTrue(f, prefix + "/grows");
+        const facts = grows ? 3860 : 3900;
+        const size = 210000 - (grows ? memoryReserve(tier, whole(f, prefix + "/entries", 0)) : 0);
+        if (whole(f, prefix + "/facts", 0) > facts || whole(f, prefix + "/size", 0) > size) return reply(413, "{}");
     }
     return done("null");
 }
@@ -470,8 +480,14 @@ export function ackTrack(f: Facts, tier: string): string {
     const epoch = whole(f, "/response/" + key, 0);
     const prior = "/" + tier + "/status/" + text(f, "/app");
     if (epoch < whole(f, prior + "/epoch", 0)) return "";
-    const list = isList(f, "/response/" + entries) ? "/response/" + entries : "/sent/" + entries;
-    return pair(tier, object([copyPair(f, "at", "/now"), pair("count", liveCount(f, list).toString()), pair("epoch", epoch.toString())]));
+    const received = "/response/" + entries;
+    // A private acknowledgement never returns entries. The peer has accepted what was sent unless it was cleared since.
+    const cleared = epoch > whole(f, "/sent/" + key, 0);
+    const withheld = tier === "user" && count(f, received) === 0 && !cleared;
+    const list = isList(f, received) && !withheld ? received : "/sent/" + entries;
+    const live = tier === "user" && isCount(f, "/response/acknowledged_count") ?
+        whole(f, "/response/acknowledged_count", 0) : liveCount(f, list);
+    return pair(tier, object([copyPair(f, "at", "/now"), pair("count", live.toString()), pair("epoch", epoch.toString())]));
 }
 export function memoryAck(f: Facts): string {
     const scope = text(f, "/plan/scope");
@@ -597,6 +613,10 @@ export function memoryReply(f: Facts): string {
         if (personal(scope)) {
             fields.push(copyPair(f, "user_ref", "/plan/user"));
             fields.push(pair("entries", inbound ? "[]" : "[" + wireEntries(f, "user", false, false, false) + "]"));
+            // Say how many of the sender's own entries were taken, unless they are from before a clear here.
+            if (inbound && whole(f, "/received/user/epoch", -1) === whole(f, "/user/clear_epoch", 0)) {
+                fields.push(copyPair(f, "acknowledged_count", "/received/user/count"));
+            }
         }
         if (company(scope)) fields.push(pair("global_entries", "[" + wireEntries(f, "global", admin, admin, false) + "]"));
     }

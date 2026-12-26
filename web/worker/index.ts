@@ -86,7 +86,9 @@ async function coreBridge(binding:Binding|undefined,request:Request,method:strin
     }
     const output=invoke('intake-response',JSON.stringify({method,path,tenant,status,body:masked(data),
       code:data.code??'',error:data.error??'',reason:data.reason??'',safe_response:data.safe_response??''}))
-    return output==='pass'?json(data):reply(output)
+    if(output==='pass') return json(data)
+    const answer=JSON.parse(output) as Reply
+    return answer.status?send(answer):json(answer)
   }catch{
     return reply(invoke('intake-response','{}'))
   }
@@ -199,7 +201,7 @@ async function answer(request:Request,env:Env) {
       const refused=decide<Reply|null>('edge.session',{route,known:Boolean(session),surface:session?.surface,
         cc_surface:session?.cc_surface,tenant,manifest_tenant:session?.manifest?.tenant_id})
       if(refused) return send(refused)
-      const preview=open.preview?await readImport(request,memory?.query.scope,session!.identity.role):undefined
+      const preview=open.preview?await readImport(request,memory?.query.scope,access.principal(session!.identity,session!.custom)):undefined
       if(preview instanceof Response)return preview
       const raw=input??(method==='GET'||preview?'':await request.text())
       const credential=session!.credential as string|null
@@ -456,7 +458,7 @@ export class Tenant {
       dirty=dirty||state.dirty
       if(state.provision) plane.provision(manifest)
       if(memory){
-        const call={method,path,body,query:memory.query,service:false,role:principal.role,surface,
+        const call={method,path,body,query:memory.query,service:false,role:principal.role,permissions:principal.permissions,surface,
           tenant:principal.tenant_id,user_id:principal.user_id,member_count:manifest.member_count,user_count:manifest.user_count}
         const opened=openMemory(this.memory,call)
         if(opened instanceof Response)return opened

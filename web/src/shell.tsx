@@ -5,12 +5,6 @@ const Icon=({path}:{path:string})=><svg width="20" height="20" viewBox="0 0 20 2
   strokeWidth="1.75" strokeLinecap="round" aria-hidden="true"><path d={path}/></svg>
 const sheetId='app-nav'
 
-/** The same signed-in destination appears in the phone sheet and the overview. */
-export function MemoryLink({t,open,current,sheet=false}:{t:Translate,open:()=>void,current:boolean,sheet?:boolean}){
-  return <button type="button" className={sheet?'nav-item':'btn btn-secondary'} onClick={open}
-    aria-current={current?'page':undefined}>{t('memory')}</button>
-}
-
 /** Phones only. The kit hides it on wider screens, where the 9-dot button takes its place. */
 export function MenuButton({t}:{t:Translate}){
   return <button type="button" className="icon-btn blasto-topbar-menu" aria-label={t('menu')} aria-controls={sheetId}

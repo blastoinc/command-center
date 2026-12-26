@@ -50,9 +50,9 @@ An ended session, changed role or changed permission takes effect in the browser
 
 If you deployed the earlier identity Worker, delete it after you switch and remove its IDENTITY binding. Its owner account is not moved to Core.
 
-## Choose a database
+## Database
 
-On Workers, choose Hyperdrive with MySQL (recommended) or D1. On Node or Docker, connect to MySQL directly.
+Setup uses Hyperdrive with MySQL on Workers and MySQL on Node or Docker. Command Center screens do not ask for a database.
 
 From a checkout, run setup with Node 22:
 
@@ -60,7 +60,7 @@ From a checkout, run setup with Node 22:
 node scripts/setup.mjs
 ```
 
-Setup asks where Command Center Web will run, then which database to use. It edits web/wrangler.toml for Workers or .env for Node and Docker. It does not create resources, copy data or deploy.
+Setup asks where Command Center Web will run. It edits web/wrangler.toml for Workers or .env for Node and Docker. It does not create resources, copy data or deploy. Operators can still pass `--database` for an existing D1, SQLite or PostgreSQL installation.
 
 | Runtime | Option | STORAGE_BACKEND | Other configuration |
 | --- | --- | --- | --- |
@@ -95,7 +95,7 @@ Hyperdrive caches reads by default. **Keep caching disabled for this configurati
 
 ### Requirements for installers
 
-An installer should ask the end user only for the database choice and, when needed, a domain. It must handle the rest without asking the user to paste keys:
+An installer should ask the end user only for a domain when needed. It must handle the database and the rest without asking the user to paste keys:
 
 1. Create the database resource. For Hyperdrive, disable caching.
 2. Run `scripts/setup.mjs` with `--runtime`, `--database` and, on Workers, `--id`. Setup never accepts a connection string or another secret.
@@ -107,7 +107,7 @@ An installer should ask the end user only for the database choice and, when need
 
 * For a private Docker Hub image, authenticate to the registry, set COMMAND_CENTER_IMAGE to the approved image tag or digest, then use `docker compose pull` and `docker compose up -d --no-build`. To build from a checkout in CI, use `docker compose up -d --build --pull never` with the base image available. The service publishes port 8080 on loopback. Preserve the named /data volume. Never distribute the build stage. Minification and disabled source maps reduce exposure, but executable JavaScript remains inspectable.
 * For native deployment, use Node 22.13 or newer in the 22 series. In CI, use the web dependencies and the Vite and esbuild commands in the Dockerfile. Deploy server.mjs and dist together. Run `node --env-file=.env server.mjs` from their directory as an unprivileged user. Set SQLITE_PATH and OBJECT_PATH to writable directories. Postgres also needs psql on PATH.
-* On a VPS, AWS or Kubernetes, terminate TLS at a trusted reverse proxy, preserve the public Host header, disable buffering for SSE, and restrict direct access to the HTTP listener. Set HOST to the internal bind address. Use GET /healthz for process liveness. It does not test licensing. Allow at least 75 seconds for SIGTERM shutdown.
+* On a VPS, AWS or Kubernetes, terminate TLS at a trusted reverse proxy, preserve the public Host header, disable buffering for SSE, keep the Cache-Control and ETag headers that the server sends, and restrict direct access to the HTTP listener. Set HOST to the internal bind address. Use GET /healthz for process liveness. It does not test licensing. Allow at least 75 seconds for SIGTERM shutdown.
 * For local HTTP, set BLASTO_LOCAL_MODE=true and use localhost, a .localhost subdomain, 127.0.0.1 or [::1]. Keep the listener private. Only loopback HTTP may omit Secure on forwarded cookies. Cross-origin browser access requires both origins to be loopback. Local mode retains identity, surface, authorization and billing checks. CORE_SSO_URL must still use HTTPS. A custom identity service must supply cookies compatible with HTTP. Secure cookie prefixes still require HTTPS.
 * On Cloudflare use the Worker entry and TENANTS binding in web/wrangler.toml. A Durable Object coordinates each tenant for every STORAGE_BACKEND, so keep the TENANTS binding and its migration. No current v1 operation stores blobs or sends email.
 

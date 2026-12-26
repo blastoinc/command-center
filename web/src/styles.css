@@ -25,6 +25,19 @@ details{margin:16px 0;padding:0 12px;background:var(--blasto-surface-alt);border
 details[open]{padding-bottom:12px}
 .action-error details{padding:0;margin:0;background:none;border:0}
 pre{margin:8px 0;padding:12px;white-space:pre-wrap;overflow:auto;max-height:18rem;background:var(--blasto-bg-sunken);border-radius:var(--blasto-radius-sm);font:var(--blasto-text-xs)/1.5 var(--blasto-font-mono)}
+.markdown{overflow-wrap:anywhere}
+.markdown>:first-child{margin-top:0}
+.markdown h1,.markdown h2,.markdown h3,.markdown h4,.markdown h5,.markdown h6{margin:16px 0 8px}
+.markdown p,.markdown ul,.markdown ol,.markdown blockquote,.markdown table{margin:8px 0}
+.markdown ul,.markdown ol{padding-left:1.4em}
+.markdown li{margin:4px 0}
+.markdown blockquote{padding:4px 12px;border-left:3px solid var(--blasto-line-strong);color:var(--blasto-muted)}
+.markdown code{font:var(--blasto-text-xs)/1.5 var(--blasto-font-mono);background:var(--blasto-bg-sunken);padding:1px 4px;border-radius:var(--blasto-radius-sm)}
+.markdown pre code{padding:0;background:none}
+.markdown a{color:var(--blasto-accent-text)}
+.markdown table{width:100%;border-collapse:collapse}
+.markdown th,.markdown td{border:1px solid var(--blasto-line);padding:6px 8px;text-align:left}
+.markdown th{background:var(--blasto-surface-alt)}
 .action-group,.form-actions{margin:12px 0}
 /* An error belongs below its group of buttons, not between them. */
 :is(.action-group,.form-actions)>.action-error{order:1;margin:0}
@@ -37,8 +50,6 @@ pre{margin:8px 0;padding:12px;white-space:pre-wrap;overflow:auto;max-height:18re
 .chief label{margin-top:0}
 .chief .action-group{margin-bottom:0}
 .notice{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin:16px 0}
-.tiles{display:flex;flex-wrap:wrap;gap:8px;margin:20px 0 32px}
-.tiles .btn{padding-block:8px}
 .row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 12px;width:100%;margin:10px 0;color:var(--blasto-ink);font:inherit;text-align:left;cursor:pointer}
 .row:hover{border-color:var(--blasto-accent)}
 .row small{color:var(--blasto-warning-text)}
@@ -81,7 +92,6 @@ aside>.status-strip{margin-bottom:12px}
 @media(max-width:639px){
   .chief .action-group>.btn-primary{grid-column:1/-1}
   .notice .btn{width:100%}
-  .tiles{display:grid;grid-template-columns:minmax(0,1fr)}
 }
 @media(min-width:1024px){
   /* Keep toasts off the drawer and its Close button. */

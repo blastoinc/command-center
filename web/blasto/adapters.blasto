@@ -70,6 +70,24 @@ export function contentType(extension: string): string {
     if (extension === ".png") return "image/png";
     return extension === ".woff2" ? "font/woff2" : "";
 }
+// How long a browser may keep a static file. The build puts only files named after their content below /assets/,
+// so one of those never changes. Icons keep their name, so they are checked again soon. Pages are never stored.
+// web/public/_headers gives the same answers on Cloudflare, and web/test/delivery.test.ts compares the two.
+export function fileCache(path: string): string {
+    if (path.startsWith("/assets/")) return "public, max-age=31536000, immutable";
+    return path.startsWith("/repo-icons/") ? "public, max-age=300, stale-while-revalidate=86400" : "no-store";
+}
+// An unchanged file needs no second copy. Compression on the way may have marked the browser's tag as weak.
+export function fileReply(f: Facts): string {
+    const etag = text(f, "/etag");
+    if (text(f, "/cache") === "no-store") return done('{"do":"send"}');
+    if (const tags: string[] = text(f, "/seen").split(",")) {
+        if (tags.some(tag => ["*", etag, "W/" + etag].includes(tag.trim()))) return done('{"do":"unchanged"}');
+        return done('{"do":"send"}');
+    } else {
+        return done('{"do":"send"}');
+    }
+}
 // Paths without an extension belong to the web app, so they open index.html.
 export function nativeRoute(f: Facts): string {
     const path = text(f, "/path");
@@ -83,5 +101,6 @@ export function nativeRoute(f: Facts): string {
     const app = text(f, "/extension") === "";
     const kind = app ? "text/html" : contentType(text(f, "/extension"));
     if (kind === "") return done('{"do":"missing"}');
-    return done(object(['"do":"file"', textPair("path", app ? "/index.html" : path), textPair("type", kind)]));
+    const file = app ? "/index.html" : path;
+    return done(object(['"do":"file"', textPair("path", file), textPair("type", kind), textPair("cache", fileCache(file))]));
 }

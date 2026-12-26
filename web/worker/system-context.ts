@@ -7,7 +7,7 @@ import type {Env} from './index'
 type Data=Record<string,any>
 type Scope='user'|'global'
 type App='core'|'vibe'|'bots'|'pulse'
-type Entry={scope:Scope,id:string,active:boolean,content:string,source_ref:string}
+type Entry={scope:Scope,id:string,active:boolean,category:string,content:string,source_service:string,source_ref:string,confidence:number}
 type Track={at:string,count:number,epoch:number}
 type Store={
   entries:Entry[],revision:number,auto_learn?:boolean,clear_epoch?:number,cleared_at?:string,
@@ -22,7 +22,7 @@ type Change={entries:Entry[],received?:{app:App,user?:Track,global?:Track},auto_
   user?:Partial<Store>,global?:Partial<Store>,merged_count?:number}
 type Delivery={app:App,url:string,pending?:Scope}
 type Ack={ok:boolean,unsupported_scopes:string[],merge?:Data,plan?:Plan,user?:Track,global?:Track}
-type Call={method:string,path:string,query:Strings,body:Data,role?:string,surface?:string,service:boolean,
+type Call={method:string,path:string,query:Strings,body:Data,role?:string,permissions?:string[],surface?:string,service:boolean,
   user_id?:string,tenant:string,stored?:string,authorization?:string|null,member_count?:number,user_count?:number}
 
 export const emptyMemory=():Memory=>({users:{},peers:{},tokens:{}})
@@ -96,13 +96,17 @@ function view(memory:Memory,plan:Plan,env:Env){
     origins,sites,peers:memory.peers,auth:mapValues(memory.tokens,Boolean)}
 }
 
+const textSize=(e?:Entry)=>e?[e.id,e.category,e.content,e.source_service,e.source_ref,e.confidence].join('').length:-1
 function apply(memory:Memory,plan:Plan,change:Change,credentials?:Strings) {
   const user=structuredClone(memory.users[plan.user]??emptyStore())
   const global=structuredClone(memory.global??emptyStore())
   const stores={user,global}
+  // Whether each changed store gained text. A clear only marks what is there.
+  const grows:Partial<Record<Scope,boolean>>={}
   for(const entry of change.entries){
     const store=stores[entry.scope]
     const i=store.entries.findIndex(e=>e.id===entry.id)
+    grows[entry.scope]=grows[entry.scope]||textSize(entry)>textSize(store.entries[i])
     if(i<0)store.entries.push(entry)
     else store.entries[i]=entry
     store.revision++
@@ -117,8 +121,9 @@ function apply(memory:Memory,plan:Plan,change:Change,credentials?:Strings) {
     if(company)global.status[app]=company
   }
   if(change.entries.length){
-    const refused=decide<Reply|null>('memory.capacity',{
-      user:bridge.measure({user:indexed('user',user)}),global:bridge.measure({global:indexed('global',global)})})
+    const facts=(scope:Scope)=>grows[scope]===undefined?undefined:{grows:grows[scope],entries:stores[scope].entries.length,
+      ...bridge.measure({[scope]:indexed(scope,stores[scope])}) as object}
+    const refused=decide<Reply|null>('memory.capacity',{user:facts('user'),global:facts('global')})
     if(refused)return refused
   }
   Object.assign(memory.peers,change.peers)
@@ -223,6 +228,6 @@ export async function runMemory(memory:Memory,call:Call,opened:Exclude<ReturnTyp
   const response=decide<Reply|{markdown:string,headers:Strings}>('memory.reply',{...state,plan,query,results,merged,
     member_count:call.member_count,user_count:call.user_count,audience:memory.audience,
     other_user:Object.keys(memory.users).some(id=>id!==plan.user),
-    changed:change.entries,dropped_secret:committed?.dropped_secret,submitted:committed?.submitted,merged_count:change.merged_count})
+    changed:change.entries,dropped_secret:committed?.dropped_secret,submitted:committed?.submitted,merged_count:change.merged_count,received:change.received})
   return isReply(response)?send(response):new Response(response.markdown,{headers:response.headers})
 }

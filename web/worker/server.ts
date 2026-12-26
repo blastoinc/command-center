@@ -1,5 +1,6 @@
 import {objects} from './adapters/objects'
 import {smtp} from './adapters/smtp'
+import {createHash} from 'node:crypto'
 import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {resolve,extname} from 'node:path'
@@ -15,7 +16,7 @@ const identity=config.IDENTITY_URL?new URL(config.IDENTITY_URL):null
 if(identity) configure('adapter.identity',{protocol:identity.protocol})
 const env=storage.bind({...config,OBJECTS:objects(config),SEND:smtp(config),ASTRA_MODEL_ID:config.ASTRA_MODEL_ID??names().model,
   IDENTITY:identity?{fetch:req=>fetch(new URL('/session',identity),{headers:req.headers,redirect:'error'})}:undefined})
-type Step={do:'health'|'api'|'missing'|'file',path:string,type:string,limit:number}
+type Step={do:'health'|'api'|'missing'|'file',path:string,type:string,cache:string,limit:number}
 const server=createServer(async(req,res)=>{
   try{
     const host=req.headers.host||''
@@ -27,8 +28,13 @@ const server=createServer(async(req,res)=>{
     if(step.do==='missing'){res.writeHead(404).end();return}
     if(step.do==='file'){
       const file=await readFile(resolve('dist','.'+step.path)).catch(()=>null)
-      if(!file){res.writeHead(404).end();return}
-      res.writeHead(200,{'Content-Type':step.type}).end(file)
+      // A page that is older than this release may ask for a file that is gone. Nobody may keep that answer.
+      if(!file){res.writeHead(404,{'Cache-Control':'no-store'}).end();return}
+      const etag='"'+createHash('sha256').update(file).digest('base64url')+'"'
+      const headers={'Content-Type':step.type,'Cache-Control':step.cache,ETag:etag}
+      const reply=decide<{do:'send'|'unchanged'}>('adapter.reply',{cache:step.cache,etag,seen:req.headers['if-none-match']??''})
+      if(reply.do==='unchanged') res.writeHead(304,headers).end()
+      else res.writeHead(200,headers).end(file)
       return
     }
     const chunks:Buffer[]=[]

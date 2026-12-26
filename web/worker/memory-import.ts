@@ -227,11 +227,11 @@ function readDocuments(rules:Rules,format?:string,scope?:string){
   return {decode,result}
 }
 
-export async function readImport(request:Request,query?:string,role?:string):Promise<Data|Response>{
+export async function readImport(request:Request,query?:string,person?:{role:string,permissions:string[]}):Promise<Data|Response>{
   try{
     const initial=decide<Rules>('memory.import.rules',{})
     const {file,format,text,scope=query}=await input(request,initial)
-    const rules=decide<Rules|Reply>('memory.import.rules',{role,query:label(initial,query),scope:label(initial,scope)})
+    const rules=decide<Rules|Reply>('memory.import.rules',{role:person?.role,permissions:person?.permissions,query:label(initial,query),scope:label(initial,scope)})
     if(isReply(rules))return send(rules)
     const reader=readDocuments(rules,label(rules,format),scope)
     if(file instanceof File){

@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState,type FormEvent} from 'react'
 import {ActionButton,SubmitButton,submitForm} from './ui'
 import {RepoPicker} from './repo-picker'
+import {MarkdownBody} from './markdown'
 import './intake.css'
 
 export type Kind='bugs'|'feature-requests'
@@ -22,7 +23,7 @@ function failureMessage(t:Translate,error:Failure){
   return t('intake_'+key)
 }
 
-// A manual Retry must validate and read the current form, including any replacement key.
+// A manual Retry must validate and read the current form.
 function submitIntake(e:FormEvent<HTMLFormElement>,t:Translate,save:(form:HTMLFormElement)=>Promise<void>){
   submitForm(e,form=>{
     if(!form.reportValidity())throw Error(t('intake_invalid'))
@@ -30,8 +31,8 @@ function submitIntake(e:FormEvent<HTMLFormElement>,t:Translate,save:(form:HTMLFo
   })
 }
 
-// Reads are discarded when the view or principal changes. Mutations only run
-// from event handlers, never from an effect, an automatic retry or a refresh.
+// Reads are discarded when the view or principal changes. Writes other than
+// opening a pull request after approval run from event handlers only.
 function useAction(t:Translate){
   const [busy,setBusy]=useState(false)
   const [message,setMessage]=useState('')
@@ -116,7 +117,7 @@ function BugCard({item:b,t,manage,number,write}:ItemTools&{item:Bug}){
       <h3>{b.title}</h3><strong className="intake-score">{t('severity')} {number(b.severity)}/100</strong>
     </div>
     <small>{b.repo} · {label(t,b.source)} · {label(t,b.status)}</small>
-    <p>{b.description}</p>
+    <MarkdownBody text={b.description}/>
     <p>{t('intake_occurrences')} {number(b.occurrences)} · {t('intake_radius')} {b.blast_radius}</p>
     {b.blastospec_violation&&<strong className="intake-warning">{t('intake_violation')}</strong>}
     {(b.stack_trace||b.repro)&&<details><summary>{t('intake_trace')}</summary>
@@ -133,7 +134,7 @@ function BugCard({item:b,t,manage,number,write}:ItemTools&{item:Bug}){
   </article>
 }
 
-function FeatureCard({item:f,t,manage,number,write,request}:ItemTools&{item:Feature}){
+function FeatureCard({item:f,t,manage,number,write,request,failed}:ItemTools&{item:Feature,failed?:Failure}){
   const [scope,setScope]=useState(f.scope)
   const [repo,setRepo]=useState(f.target_repo)
   const dirty=scope!==f.scope||repo!==f.target_repo
@@ -144,7 +145,7 @@ function FeatureCard({item:f,t,manage,number,write,request}:ItemTools&{item:Feat
       <h3>{f.title}</h3><strong className="intake-score">{t('intake_score')} {number(f.score)}/100</strong>
     </div>
     <small>{f.target_repo} · {label(t,f.state)}</small>
-    <p>{f.description}</p>
+    <MarkdownBody text={f.description}/>
     <dl className="intake-grid">
       {(['completeness','product_fit','blastospec_alignment'] as const).map(key=>
         <div key={key}><dt>{t('intake_'+key)}</dt><dd>{number(f.scores[key])}</dd></div>)}
@@ -152,22 +153,23 @@ function FeatureCard({item:f,t,manage,number,write,request}:ItemTools&{item:Feat
     <p>{t('intake_demand')} {number(f.demand_count)} · {t('intake_duplicates')} {number(f.duplicate_count)}</p>
     {f.missing&&<p className="intake-warning">{t('intake_missing')} · {f.missing}</p>}
     <Gallery urls={f.screenshots} t={t}/>
-    {f.scope&&<p>{t('scope')} · {f.scope}</p>}
+    {f.scope&&<p>{t('intake_details')} · {f.scope}</p>}
     {manage&&!f.pr_url&&!['building','pr_opened','merged','rejected'].includes(f.state)&&<>
       <details><summary>{t('intake_edit')}</summary>
         <form onSubmit={e=>submitIntake(e,t,form=>{
           const fields=new FormData(form)
           return write('PATCH',path,{scope:String(fields.get('scope')).trim(),target_repo:String(fields.get('target_repo')).trim()})
         })}>
-          <label>{t('scope')}<textarea name="scope" required maxLength={4000} value={scope} onChange={e=>setScope(e.target.value)}/></label>
+          <label>{t('intake_details')}<textarea name="scope" required maxLength={4000} value={scope} onChange={e=>setScope(e.target.value)}/></label>
           <RepoPicker t={t} request={request} value={repo} onChange={setRepo}/>
           <SubmitButton key={String(canSave)} disabled={!canSave}>{t('intake_save')}</SubmitButton>
         </form>
       </details>
-      {/* Remove the old Retry control when an edit invalidates the build action. */}
-      <ActionButton key={String(dirty)} className="btn-primary" disabled={dirty||!['ready','approved_for_pr'].includes(f.state)}
-        action={()=>write('POST',path+'/build-pr')}>{t('intake_build')}</ActionButton>
-      <small> {t(dirty?'intake_unsaved':'intake_manual')}</small>
+      {f.state==='approved_for_pr'&&<small>{t(dirty?'intake_unsaved':'intake_manual')}</small>}
+      {failed&&f.state==='approved_for_pr'&&<>
+        <p role="alert">{failureMessage(t,failed)}</p>
+        {!dirty&&<ActionButton className="btn-primary" action={()=>write('POST',path+'/build-pr')}>{t('retry')}</ActionButton>}
+      </>}
     </>}
     {prLink(f.pr_url,t)}
   </article>
@@ -188,10 +190,32 @@ function Queue(props:QueueProps&{kind:Kind}){
     await request(method,'/intake/'+path,body)
     reload()
   })}
+  const started=useRef(new Set<string>())
+  const [failed,setFailed]=useState<Record<string,Failure>>({})
+  const reloadRef=useRef(reload)
+  reloadRef.current=reload
+  useEffect(()=>{
+    if(kind!=='feature-requests'||!manage||!data?.feature_requests)return
+    const pending=data.feature_requests.filter(item=>item.state==='approved_for_pr'&&!item.pr_url&&!started.current.has(item.id))
+    if(!pending.length)return
+    let closed=false
+    void (async()=>{
+      const missed:Record<string,Failure>={}
+      for(const item of pending){
+        if(closed||started.current.has(item.id)) continue
+        started.current.add(item.id)
+        try{await request('POST','/intake/feature-requests/'+encodeURIComponent(item.id)+'/build-pr',{})}
+        catch(error){missed[item.id]=error as Failure||{}}
+      }
+      if(Object.keys(missed).length)setFailed(list=>({...list,...missed}))
+      else if(!closed) reloadRef.current()
+    })()
+    return ()=>{closed=true}
+  },[data,kind,manage,request])
   const rows=kind==='bugs'?bugs.filter(b=>(!status||status===b.status)&&(!repo||repo===b.repo)&&(!source||source===b.source))
     .sort((a,b)=>order*(a.severity-b.severity)).map(item=><BugCard {...tools} key={item.id} item={item}/>):
     features.filter(f=>!status||status===f.state).sort((a,b)=>order*(a.score-b.score))
-      .map(item=><FeatureCard {...tools} key={item.id} item={item}/>)
+      .map(item=><FeatureCard {...tools} key={item.id} item={item} failed={failed[item.id]}/>)
   return <>
     <div className="intake-heading">
       <h2>{t('intake_'+kind)}</h2>
@@ -220,67 +244,16 @@ function Queue(props:QueueProps&{kind:Kind}){
 export const BugQueue=(props:QueueProps)=><Queue {...props} kind="bugs"/>
 export const FeatureRequestQueue=(props:QueueProps)=><Queue {...props} kind="feature-requests"/>
 
-const capNames=['daily_token_cap','requests_per_minute','max_open_prs','queue_backpressure_threshold',
-  'storm_breaker_window_seconds','storm_breaker_error_threshold'] as const
-type Settings={
-  scoring_mode:'deterministic_only'|'shortlist_ai',pr_builder_mode:'core_managed'|'byok',
-  provider:string,model:string,key_configured:boolean,caps:Record<typeof capNames[number],number>
-}
-type Configuration={settings:Settings,license:{intake:boolean,auto_pr:boolean}}
+type Configuration={license:{intake:boolean,auto_pr:boolean}}
 
-function Preferences({t,request,config,reload}:Props&{config:Configuration,reload:()=>void}){
-  const {settings,license}=config
-  const [builder,setBuilder]=useState(settings.pr_builder_mode)
-  const {busy,run,notice}=useAction(t)
-  const key=useRef<HTMLInputElement>(null)
-  function save(form:HTMLFormElement){
-    const fields=new FormData(form)
-    const mode=fields.get('pr_builder_mode')
-    const caps=Object.fromEntries(capNames.map(name=>[name,Number(fields.get(name))]))
-    return run(async()=>{
-      // Read the unnamed, uncontrolled password field only for this request.
-      const api_key=key.current?.value||undefined
-      if(key.current)key.current.value=''
-      await request('PUT','/intake/settings',{scoring_mode:fields.get('scoring_mode'),pr_builder_mode:mode,
-        byok:mode==='byok'?{provider:fields.get('provider'),model:fields.get('model'),api_key}:{},caps})
-      reload()
-    })
-  }
-  return <>
-    <div className="intake-controls">
-      {(['intake','auto_pr'] as const).map(name=><strong key={name} className={license[name]?'intake-score':'intake-warning'}>
-        {t('intake_license_'+name)} · {t(license[name]?'intake_enabled':'intake_disabled')}
-      </strong>)}
-    </div>
-    <form autoComplete="off" onSubmit={e=>submitIntake(e,t,save)}>
-      <fieldset className="intake-list" disabled={busy}>
-        <label>{t('intake_scoring')}<select name="scoring_mode" defaultValue={settings.scoring_mode||'deterministic_only'}>
-          <option value="deterministic_only">{t('intake_deterministic')}</option>
-          <option value="shortlist_ai">{t('intake_shortlist')}</option>
-        </select></label>
-        <label>{t('intake_builder')}<select name="pr_builder_mode" value={builder} onChange={e=>setBuilder(e.target.value as Settings['pr_builder_mode'])}>
-          <option value="core_managed">{t('intake_managed')}</option>
-          <option value="byok">{t('intake_byok')}</option>
-        </select></label>
-        {builder==='byok'&&<>
-          <div className="intake-grid">
-            <label>{t('intake_provider')}<input required name="provider" maxLength={128} defaultValue={settings.provider}/></label>
-            <label>{t('intake_model')}<input required name="model" maxLength={128} defaultValue={settings.model}/></label>
-          </div>
-          <label>{t('intake_apiKey')}<input type="password" ref={key} maxLength={4096} autoComplete="new-password"
-            required={!settings.key_configured}/></label>
-          <small>{t(settings.key_configured?'intake_keepKey':'intake_encrypt')}</small>
-        </>}
-        <h3>{t('intake_caps')}</h3>
-        <div className="intake-grid">{capNames.map(name=><label key={name}>{t('intake_'+name)}
-          <input required type="number" step={1} min={name.startsWith('storm_')?1:0} max={4294967295}
-            name={name} defaultValue={settings.caps[name]}/>
-        </label>)}</div>
-        <SubmitButton>{t('intake_saveSettings')}</SubmitButton>
-      </fieldset>
-      {notice}
-    </form>
-  </>
+function Preferences({t,config}:Props&{config:Configuration}){
+  const {license}=config
+  return <div className="intake-controls">
+    {(['intake','auto_pr'] as const).map(name=><strong key={name} className={license[name]?'intake-score':'intake-warning'}>
+      {t('intake_license_'+name)} · {t(license[name]?'intake_enabled':'intake_disabled')}
+    </strong>)}
+    <p>{t('intake_defaults')}</p>
+  </div>
 }
 
 function IntakeKeys(props:Props){
@@ -330,10 +303,10 @@ function IntakeKeys(props:Props){
 }
 
 export function IntakeSettings(props:Props){
-  const {data,reload,loading}=useResource<Configuration>(props,'settings')
+  const {data,loading}=useResource<Configuration>(props,'settings')
   return <>
     <h2>{props.t('intake_settingsTitle')}</h2>
-    {data?<Preferences {...props} config={data} reload={reload}/>:loading}
+    {data?<Preferences {...props} config={data}/>:loading}
     {data&&<IntakeKeys {...props}/>}
   </>
 }

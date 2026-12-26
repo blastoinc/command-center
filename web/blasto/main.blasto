@@ -17,7 +17,7 @@ import { approvalNeeded, discovered, gateCommitted, gateDecision, gatePlan, isCs
 import { adminOperator, switcher } from "./navigation.blasto";
 import { admitted, authorizeUrl, backchannel, browserFailure, callbackPlan, challengeResult, cookieRule, coreRefusal, identityCatalog, identitySettings, issuerReady, landed, loginFields, loginPlan, loginReply, logoutReply, projectSession, sessionLives, sessionReply, signInOutcome, signingKey, silentReturn, tokenClaims, tokenHeader, trustedKeys } from "./identity.blasto";
 import { licenseAnswer, licenseFresh, licenseOutage, licensePlan, licenseState, licenseTerms, suspended } from "./billing.blasto";
-import { bucketReady, databaseUrl, hyperdriveBinding, identityEndpoint, mailServer, nativeRoute, objectBackend, objectKey, openNative, tenantKey } from "./adapters.blasto";
+import { bucketReady, databaseUrl, fileReply, hyperdriveBinding, identityEndpoint, mailServer, nativeRoute, objectBackend, objectKey, openNative, tenantKey } from "./adapters.blasto";
 import { alarmDelay, coreHeaders, exportHeaders, failureReply, forwardPlan, localAnswer, mailMessage, nativeStorage, openRequest, routeStep, serviceUrl, sessionStep, surfaceStep, tenantOpen, tenantState, tenantStep, workerStorage } from "./edge.blasto";
 
 // The host supplies method and header facts only. No credential crosses the bridge.
@@ -226,6 +226,7 @@ function adapterDecision(op: string, f: Facts): string {
     if (op === "adapter.smtp") return mailServer(f);
     if (op === "adapter.identity") return identityEndpoint(f);
     if (op === "adapter.open") return openNative(f);
+    if (op === "adapter.reply") return fileReply(f);
     return op === "adapter.route" ? nativeRoute(f) : fail(500);
 }
 
@@ -361,7 +362,16 @@ test(ask("adapter.smtp", '{"/host":"b1"}') === '{"ok":{"tls":false,"port":587,"s
 test(ask("adapter.smtp", '{"/host":"b1","/secure":"strue","/user":"b1"}') === '{"ok":{"tls":true,"port":465,"starttls":false}}');
 test(ask("adapter.smtp", '{"/host":"b1","/port":"n25"}') === '{"ok":{"tls":false,"port":587,"starttls":false}}');
 test(refused("adapter.open", '{"/host":"sa/b","/target":"s/"}') === true);
-test(ask("adapter.route", '{"/path":"s/settings","/extension":"s"}') === '{"ok":{"do":"file","path":"/index.html","type":"text/html"}}');
+test(ask("adapter.route", '{"/path":"s/settings","/extension":"s"}') === '{"ok":{"do":"file","path":"/index.html","type":"text/html","cache":"no-store"}}');
+test(ask("adapter.route", '{"/path":"s/assets/index-Bli9A4EV.js","/extension":"s.js"}').includes('"cache":"public, max-age=31536000, immutable"') === true);
+test(ask("adapter.route", '{"/path":"s/repo-icons/core.svg","/extension":"s.svg"}').includes('"cache":"public, max-age=300, stale-while-revalidate=86400"') === true);
+test(ask("adapter.route", '{"/path":"s/assets/page","/extension":"s"}').includes('"cache":"no-store"') === true);
+test(ask("adapter.route", '{"/path":"s/settings.js","/extension":"s.js"}').includes('"cache":"no-store"') === true);
+test(ask("adapter.reply", '{"/cache":"spublic","/etag":"s\\"a\\"","/seen":"s\\"x\\", W/\\"a\\""}') === '{"ok":{"do":"unchanged"}}');
+test(ask("adapter.reply", '{"/cache":"spublic","/etag":"s\\"a\\"","/seen":"s*"}') === '{"ok":{"do":"unchanged"}}');
+test(ask("adapter.reply", '{"/cache":"spublic","/etag":"s\\"a\\"","/seen":"s\\"ab\\""}') === '{"ok":{"do":"send"}}');
+test(ask("adapter.reply", '{"/cache":"spublic","/etag":"s\\"a\\"","/seen":"s"}') === '{"ok":{"do":"send"}}');
+test(ask("adapter.reply", '{"/cache":"sno-store","/etag":"s\\"a\\"","/seen":"s\\"a\\""}') === '{"ok":{"do":"send"}}');
 test(ask("adapter.route", '{"/path":"s/server.map","/extension":"s.map"}') === '{"ok":{"do":"missing"}}');
 test(refused("edge.mail", '{"/from":"sa@b.test","/to":"sc@d.test","/subject":"sx\\nBcc: y","/text":"s"}') === true);
 
@@ -436,9 +446,39 @@ test(systemContextRoute("GET", "/context/system/sync-status") === "sync-status")
 test(systemContextRoute("DELETE", "/context/system/sync-status") === "missing");
 test(systemContextRoute("PATCH", "/context/system/global") === "missing");
 test(systemContextRoute("POST", "/context/system/learn/pin") === "missing");
-test(globalContextAdmin(memoryFacts('"/role":"sowner"')) === true);
-test(globalContextAdmin(memoryFacts('"/role":"sadmin"')) === true);
-test(globalContextAdmin(memoryFacts('"/role":"sstore_manager"')) === false);
+function memoryAdmin(role: string, permissions: string): boolean {
+    return globalContextAdmin(memoryFacts('"/role":"s' + role + '","/permissions":"a1[\\"' + permissions + '\\"]","/permissions/0":"s' + permissions + '"'));
+}
+test(memoryAdmin("owner", "rbac:manage") === true);
+test(memoryAdmin("admin", "rbac:manage") === true);
+test(memoryAdmin("store_manager", "rbac:manage") === false);
+// Core can take administration from an owner. The role alone grants nothing.
+test(memoryAdmin("owner", "bots:read") === false);
+test(globalContextAdmin(memoryFacts('"/role":"sowner"')) === false);
+
+// An empty list from a peer is a private acknowledgement unless the peer was cleared later.
+function ackCount(entries: string, extra: string): string {
+    const answer = ask("memory.ack", '{"/plan/scope":"suser","/plan/action":"spush","/plan/user":"sa","/app":"score","/ok":"b1","/current":"b1","/now":"s2026-01-01T00:00:00Z",' +
+        '"/response":"o[]","/response/ok":"b1","/response/entries":"' + entries + '","/sent/entries":"a1","/sent/entries/0/active":"b1","/sent/entries/0/status":"sapproved"' + extra + '}');
+    const parts: string[] = answer.split('"count":');
+    return parts.length < 2 ? "" : parts[1].slice(0, 1);
+}
+test(ackCount("a0", "") === "1");
+test(ackCount("a0", ',"/response/acknowledged_count":"n3"') === "3");
+test(ackCount("a0", ',"/response/clear_epoch":"n1"') === "0");
+test(ackCount("a2", ',"/response/entries/0/active":"b1","/response/entries/1/active":"b1"') === "2");
+
+// New text leaves room for the metadata of a clear. A clear itself may use that room.
+function fits(tier: string, size: string, grows: string): boolean {
+    return ask("memory.capacity", '{"/' + tier + '/size":"n' + size + '","/' + tier + '/facts":"n700","/' + tier + '/entries":"n45","/' + tier + '/grows":"' + grows + '"}') === '{"ok":null}';
+}
+test(fits("user", "209990", "b1") === false);
+test(fits("user", "205800", "b1") === true);
+test(fits("user", "205801", "b1") === false);
+test(fits("user", "210000", "b0") === true);
+test(fits("user", "210001", "b0") === false);
+test(fits("global", "201300", "b1") === true);
+test(fits("global", "201301", "b1") === false);
 
 test(contextTopic(" I   PREFER   dark-mode! ") === "dark mode");
 test(contextConflict("preference", "Never use linting", "convention", "Always use linting", true) === "global");

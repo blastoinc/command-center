@@ -11,8 +11,8 @@ const company={...legacy,scope:'global',required:true}
 async function setup(){
   const {env,sign,mockFetch}=await coreFixture('ES256')
   vi.stubGlobal('fetch',mockFetch)
-  return async(role='owner')=>{
-    const token=await sign({role,sub:role+'-member',store_ids:['4'],team_ids:['red']})
+  return async(role='owner',permissions?:string[])=>{
+    const token=await sign({role,sub:role+'-member',store_ids:['4'],team_ids:['red'],...(permissions&&{permissions})})
     return async(method='GET',path='',body?:object,status=200)=>{
       const response=await worker.fetch(new Request('https://example.test/api/context/system'+path,{
         method,headers:{'content-type':'application/json',authorization:'Bearer '+token},
@@ -98,10 +98,13 @@ it('keeps automatic company learnings private to admins until approved',async()=
   expect((await owner('GET','?scope=global')).entries[0].updated_by).toBe('admin-member')
 })
 
-it.each(['store_manager','team_lead','operator','viewer'])('%s reads company context but can manage personal entries only',async role=>{
+// Permissions from Core replace those of the role, also for owners and admins.
+const reduced=['command_center:read','command_center:operate','command_center:manage']
+it.each<[string,string[]?]>([['store_manager'],['team_lead'],['operator'],['viewer'],['owner',reduced],['admin',['command_center:read']]])(
+'%s with %j reads company context but can manage personal entries only',async(role,permissions)=>{
   const session=await setup()
   const owner=await session()
-  const api=await session(role)
+  const api=await session(role,permissions)
   await owner('POST','/learn',{scope:'global',id:'one',content:'Release weekly'})
   expect(await api('GET','?scope=global')).toMatchObject({can_edit_global:false,entries:[{id:'one'}]})
   await api('POST','/learn',{id:'one',content:'My schedule'})
@@ -129,6 +132,12 @@ it.each(['store_manager','team_lead','operator','viewer'])('%s reads company con
   }
   expect((await owner('GET','?scope=global')).entries).toMatchObject([{version:1,content:'Release weekly'}])
   expect(await api()).toMatchObject({auto_learn:false,entries:[{scope:'user',content:'My new schedule'}]})
+})
+
+it('lets an admin with the administration permission from Core manage company entries',async()=>{
+  const api=await (await setup())('admin',['command_center:read','command_center:admin'])
+  await api('POST','/learn',{scope:'global',id:'one',content:'Release weekly'})
+  expect(await api('GET','?scope=global')).toMatchObject({can_edit_global:true,entries:[{updated_by:'admin-member'}]})
 })
 
 it('rejects company secrets in writes and peer references before saving',async()=>{
