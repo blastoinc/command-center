@@ -252,7 +252,6 @@ function App(){
         </>}
         <button type="button" className="nav-item" aria-current={page==='help'?'page':undefined} onClick={go(()=>panels.current?.help(guide))}>{t('help')}</button>
       </nav>
-      {utilities}
     </NavSheet>
     <main>
     {leaving&&<StatusStrip kind="info" label={t('signingOut')} lang={lang} progress/>}
