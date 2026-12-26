@@ -265,13 +265,8 @@
     },
     {
       "method": "GET", "path": "/api/intake/settings", "permission": "intake:settings",
-      "description": "Read the tenant license and settings without credentials.",
+      "description": "Read the tenant intake license without credentials.",
       "request": null, "response": {"$ref": "#/$defs/IntakePreferences"}
-    },
-    {
-      "method": "PUT", "path": "/api/intake/settings", "permission": "intake:settings",
-      "description": "Core encrypts the tenant provider key at rest. Never return the key.",
-      "request": {"$ref": "#/$defs/IntakeSettingsInput"}, "response": {"$ref": "#/$defs/IntakeAccepted"}
     },
     {
       "method": "GET", "path": "/api/intake/keys", "permission": "intake:settings",
@@ -567,45 +562,6 @@
         "feature_requests": {"type": "array", "items": {"$ref": "#/$defs/IntakeFeature"}}
       }
     },
-    "IntakeCaps": {
-      "type": "object", "required": ["daily_token_cap", "requests_per_minute", "max_open_prs", "queue_backpressure_threshold", "storm_breaker_window_seconds", "storm_breaker_error_threshold"], "additionalProperties": false,
-      "properties": {
-        "daily_token_cap": {"type": "integer", "minimum": 0, "maximum": 4294967295},
-        "requests_per_minute": {"type": "integer", "minimum": 0, "maximum": 4294967295},
-        "max_open_prs": {"type": "integer", "minimum": 0, "maximum": 4294967295},
-        "queue_backpressure_threshold": {"type": "integer", "minimum": 0, "maximum": 4294967295},
-        "storm_breaker_window_seconds": {"type": "integer", "minimum": 1, "maximum": 4294967295},
-        "storm_breaker_error_threshold": {"type": "integer", "minimum": 1, "maximum": 4294967295}
-      }
-    },
-    "IntakeBYOK": {
-      "type": "object", "required": ["provider", "model"], "additionalProperties": false,
-      "properties": {
-        "provider": {"type": "string", "pattern": "\\S", "maxLength": 128},
-        "model": {"type": "string", "pattern": "\\S", "maxLength": 128},
-        "api_key": {"type": "string", "pattern": "\\S", "maxLength": 4096, "writeOnly": true, "description": "Omit to retain the tenant key if configured."}
-      }
-    },
-    "IntakeSettingsInput": {
-      "type": "object", "required": ["scoring_mode", "pr_builder_mode", "caps", "byok"], "additionalProperties": false, "if": {"properties": {"pr_builder_mode": {"const": "byok"}}}, "then": {"properties": {"byok": {"$ref": "#/$defs/IntakeBYOK"}}}, "else": {"properties": {"byok": {"$ref": "#/$defs/Empty"}}},
-      "properties": {
-        "scoring_mode": {"enum": ["deterministic_only", "shortlist_ai"], "default": "deterministic_only"},
-        "pr_builder_mode": {"enum": ["core_managed", "byok"]},
-        "caps": {"$ref": "#/$defs/IntakeCaps"},
-        "byok": {"oneOf": [{"$ref": "#/$defs/Empty"}, {"$ref": "#/$defs/IntakeBYOK"}]}
-      }
-    },
-    "IntakeSettings": {
-      "type": "object", "required": ["scoring_mode", "pr_builder_mode", "caps", "provider", "model", "key_configured"], "additionalProperties": false,
-      "properties": {
-        "scoring_mode": {"enum": ["deterministic_only", "shortlist_ai"], "default": "deterministic_only"},
-        "pr_builder_mode": {"enum": ["core_managed", "byok"]},
-        "caps": {"$ref": "#/$defs/IntakeCaps"},
-        "provider": {"type": "string"},
-        "model": {"type": "string"},
-        "key_configured": {"type": "boolean"}
-      }
-    },
     "IntakeLicense": {
       "type": "object", "required": ["intake", "auto_pr"], "additionalProperties": false,
       "properties": {
@@ -614,11 +570,10 @@
       }
     },
     "IntakePreferences": {
-      "type": "object", "required": ["ok", "tenant_id", "settings", "license"], "additionalProperties": false,
+      "type": "object", "required": ["ok", "tenant_id", "license"], "additionalProperties": false,
       "properties": {
         "ok": {"const": true},
         "tenant_id": {"$ref": "#/$defs/Id"},
-        "settings": {"$ref": "#/$defs/IntakeSettings"},
         "license": {"$ref": "#/$defs/IntakeLicense"}
       }
     },

@@ -40,7 +40,7 @@ export function operation(method: string, path: string): string {
         if (method === "POST") return "submit";
     }
     if (path === "/intake/settings") {
-        if (method === "GET" || method === "PUT") return "settings";
+        if (method === "GET") return "settings";
     }
     if (path === "/intake/keys") {
         if (method === "GET" || method === "POST") return "settings";
@@ -97,34 +97,14 @@ export interface Caps {
     daily_token_cap: u32; requests_per_minute: u32; max_open_prs: u32;
     queue_backpressure_threshold: u32; storm_breaker_window_seconds: u32; storm_breaker_error_threshold: u32;
 }
-export interface SettingsInput { scoring_mode: string; pr_builder_mode: string; byok: Map<string,string>; caps: Caps; }
 export function validModes(scoring: string, builder: string): boolean {
     return (scoring === "deterministic_only" || scoring === "shortlist_ai") &&
         (builder === "core_managed" || builder === "byok");
 }
 
-export function settings(body: string): boolean {
-    if (const data: SettingsInput = JSON.parse(body)) {
-        if (!validModes(data.scoring_mode, data.pr_builder_mode)) return false;
-        if (data.caps.storm_breaker_window_seconds === 0 || data.caps.storm_breaker_error_threshold === 0) return false;
-        const key = data.byok;
-        if (data.pr_builder_mode === "core_managed") return key.size === 0;
-        if (!key.has("provider") || !key.has("model")) return false;
-        for (const field of key.keys()) {
-            const value = key.get(field) ?? "";
-            if (field !== "provider" && field !== "model" && field !== "api_key") return false;
-            if (value.trim() === "" || value.length > (field === "api_key" ? 4096 : 128)) return false;
-        }
-        return true;
-    } else {
-        return false;
-    }
-}
-
 export interface Edit { scope: string; target_repo: string; }
 export interface NewKey { label: string; }
 export function validBody(method: string, path: string, body: string): boolean {
-    if (method === "PUT") return settings(body);
     if (method === "PATCH") {
         if (const edit: Edit = JSON.parse(body)) {
             return repository(edit.target_repo) && edit.scope.trim() !== "" && edit.scope.length <= 4000;
@@ -188,7 +168,8 @@ export interface Settings {
     model: string; key_configured: boolean; caps: Caps;
 }
 export interface License { intake: boolean; auto_pr: boolean; }
-export interface Preferences { ok: boolean; tenant_id: string; settings: Settings; license: License; }
+export interface Preferences { ok: boolean; tenant_id: string; license: License; }
+export interface CorePreferences { ok: boolean; tenant_id: string; settings: Settings; license: License; }
 export interface MaskedKey { id: string; label: string; last4: string; }
 export interface Keys { ok: boolean; tenant_id: string; keys: MaskedKey[]; }
 export interface Issued { ok: boolean; tenant_id: string; secret: string; }
@@ -219,9 +200,13 @@ export function readReply(path: string, tenant: string, body: string): boolean {
     }
     if (path === "/intake/settings") {
         if (const data: Preferences = JSON.parse(body)) {
-            return data.ok && data.tenant_id === tenant && validModes(data.settings.scoring_mode, data.settings.pr_builder_mode);
+            return data.ok && data.tenant_id === tenant;
         } else {
-            return false;
+            if (const core: CorePreferences = JSON.parse(body)) {
+                return core.ok && core.tenant_id === tenant && validModes(core.settings.scoring_mode, core.settings.pr_builder_mode);
+            } else {
+                return false;
+            }
         }
     }
     if (path === "/intake/keys") {
@@ -267,7 +252,21 @@ export function intakeResponse(input: string): string {
         if (res.status >= 400 && res.status < 500) return refusal(res.status);
         if (res.status < 200 || res.status >= 300) return refusal(503);
         if (res.method === "GET") {
-            if (readReply(res.path, res.tenant, res.body)) return "pass";
+            if (readReply(res.path, res.tenant, res.body)) {
+                if (res.path === "/intake/settings") {
+                    if (const data: Preferences = JSON.parse(res.body)) {
+                        return JSON.stringify(data);
+                    } else {
+                        if (const core: CorePreferences = JSON.parse(res.body)) {
+                            const shown: Preferences = {ok: true, tenant_id: res.tenant, license: core.license};
+                            return JSON.stringify(shown);
+                        } else {
+                            return refusal(503);
+                        }
+                    }
+                }
+                return "pass";
+            }
         } else {
             if (writeReply(res.method, res.path, res.tenant, res.body)) return "pass";
         }

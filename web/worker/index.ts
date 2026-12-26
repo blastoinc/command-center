@@ -84,7 +84,9 @@ async function coreBridge(binding:Binding|undefined,request:Request,method:strin
     }
     const output=invoke('intake-response',JSON.stringify({method,path,tenant,status,body:masked(data),
       code:data.code??'',error:data.error??'',reason:data.reason??'',safe_response:data.safe_response??''}))
-    return output==='pass'?json(data):reply(output)
+    if(output==='pass') return json(data)
+    const answer=JSON.parse(output) as Reply
+    return answer.status?send(answer):json(answer)
   }catch{
     return reply(invoke('intake-response','{}'))
   }

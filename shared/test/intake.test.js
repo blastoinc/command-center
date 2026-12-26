@@ -20,15 +20,15 @@ test('Core grants map independently to intake operations, replacing role permiss
   }
   assert.throws(()=>fromCore(['intake:other']));
   const routes=api.routes.filter(r=>r.path.startsWith('/api/intake/'));
-  assert.equal(routes.length,14);
+  assert.equal(routes.length,13);
   for(const route of routes){
     assert.ok(Object.hasOwn(spec.intake.permissions,route.permission));
     assert.deepEqual(fromCore([route.permission]),[route.permission]);
   }
   assert.deepEqual(api.$defs.IntakeFeature.properties.state.enum,spec.intake.states);
-  assert.deepEqual(Object.keys(api.$defs.IntakeCaps.properties),spec.intake.limits);
-  assert.equal(api.$defs.IntakeBYOK.properties.api_key.writeOnly,true);
-  assert.equal(api.$defs.IntakeSettings.properties.api_key,undefined);
+  assert.deepEqual(api.$defs.IntakePreferences.required,['ok','tenant_id','license']);
+  assert.equal(api.$defs.IntakeSettings,undefined);
+  assert.equal(api.routes.some(route=>route.method==='PUT'&&route.path==='/api/intake/settings'),false);
 });
 
 test('intake grants preserve existing history and handoff keys without relaxing local scope or audit',()=>{

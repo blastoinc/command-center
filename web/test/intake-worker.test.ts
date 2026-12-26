@@ -5,10 +5,8 @@ import {invoke} from '../worker/blasto-runtime'
 import bridge from '../../shared/blasto.js'
 
 const ack={ok:true,tenant_id:'a'}
-const caps={daily_token_cap:0,requests_per_minute:45,max_open_prs:3,queue_backpressure_threshold:60,
-  storm_breaker_window_seconds:90,storm_breaker_error_threshold:10}
 const bug={title:'Un error',description:'No carga',target_repo:'owner/repo'}
-const settings={scoring_mode:'deterministic_only',pr_builder_mode:'core_managed',byok:{},caps}
+const license={intake:true,auto_pr:false}
 const url='https://example.test'
 async function setup(){
   const {sign,env,mockFetch,manifest}=await coreFixture('ES256')
@@ -97,20 +95,20 @@ it('validates queue envelopes, rejects foreign tenants and fails closed on outag
   expect((await send('GET','bugs')).status).toBe(503)
 })
 
-it('allows only masked keys on reads, one-time issue and rotation, and strict BYOK and cap input',async()=>{
+it('returns license status only, refuses settings writes, and keeps intake keys masked',async()=>{
   const {send,respond,calls}=await setup()
   const secret=crypto.randomUUID()
-  const update={...settings,scoring_mode:'shortlist_ai',pr_builder_mode:'byok',byok:{provider:'service',model:'fast',api_key:secret}}
-  expect((await send('PUT','settings',update)).status).toBe(200)
-  expect((await calls[0].json() as any).byok.api_key===secret).toBe(true)
-  for(const invalid of [{...settings,scoring_mode:'auto'},{...settings,byok:update.byok},{...update,tenant_id:'a'},
-    {...settings,caps:{...caps,max_open_prs:-1}},{...settings,caps:{...caps,requests_per_minute:1.2}}])
-    expect((await send('PUT','settings',invalid)).status).toBe(400)
-  const config={...ack,license:{intake:true,auto_pr:false},settings:{scoring_mode:'shortlist_ai',pr_builder_mode:'byok',
-    provider:'service',model:'fast',key_configured:true,caps}}
-  respond(()=>Response.json(config))
-  expect(await (await send('GET','settings')).json()).toEqual(config)
-  respond(()=>Response.json({...config,settings:{...config.settings,api_key:secret}}))
+  expect((await send('PUT','settings',{})).status).toBe(404)
+  expect(calls).toHaveLength(0)
+  const shown={...ack,license}
+  respond(()=>Response.json(shown))
+  expect(await (await send('GET','settings')).json()).toEqual(shown)
+  const core={...shown,settings:{scoring_mode:'shortlist_ai',pr_builder_mode:'byok',
+    provider:'service',model:'fast',key_configured:true,caps:{daily_token_cap:0,requests_per_minute:45,max_open_prs:3,
+      queue_backpressure_threshold:60,storm_breaker_window_seconds:90,storm_breaker_error_threshold:10}}}
+  respond(()=>Response.json(core))
+  expect(await (await send('GET','settings')).json()).toEqual(shown)
+  respond(()=>Response.json({...core,settings:{...core.settings,api_key:secret}}))
   expect((await send('GET','settings')).status).toBe(503)
   respond(()=>Response.json({...ack,secret}))
   expect((await send('GET','keys')).status).toBe(503)
@@ -166,15 +164,14 @@ it('gives the program no character of a key while Core and the caller still get 
   const issued=await send('POST','keys',{label:'CI'})
   expect(issued.status).toBe(200)
   expect(await issued.json()).toMatchObject({secret})
-  respond(()=>Response.json(ack))
-  const update={...settings,scoring_mode:'shortlist_ai',pr_builder_mode:'byok',byok:{provider:'service',model:'fast',api_key:key}}
-  expect((await send('PUT','settings',update)).status).toBe(200)
-  const sent=calls.at(-1)!
+  respond(()=>Response.json({...ack,license,settings:{scoring_mode:'deterministic_only',pr_builder_mode:'core_managed',
+    provider:'',model:'',key_configured:false,caps:{daily_token_cap:200,requests_per_minute:30,max_open_prs:5,
+      queue_backpressure_threshold:100,storm_breaker_window_seconds:60,storm_breaker_error_threshold:4},api_key:key}}))
+  expect((await send('GET','settings')).status).toBe(503)
   const seen=JSON.stringify(program.mock.calls.map(call=>call.slice(1)))
   program.mockRestore()
   expect(seen).toContain('intake-request')
   expect(seen).toContain('intake-response')
   expect(seen).not.toContain(key.slice(3))
   expect(seen).not.toContain(secret.slice(4))
-  expect(await sent.json()).toEqual(update)
 })
