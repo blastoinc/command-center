@@ -22,7 +22,8 @@ function bytes(value:string){
 }
 const graceOf=(env:LicenseEnv)=>Number(env.LICENSE_OFFLINE_GRACE_HOURS??72)
 type LicenseState='active'|'grace'|'suspended_unpaid'
-export type LicenseGrant={products:string[],instance_urls?:Record<string,string>}
+export type LicenseGrant={products:string[],instance_urls?:Record<string,string>,plan?:string,renewUrl?:string,
+  permanent?:boolean,billed_separately?:boolean,max_users?:number,max_active_projects?:number,max_workers?:number}
 export async function verify(env:LicenseEnv,tenant:string,signed:string){
   const parts=signed.split('.')
   if(parts.length!==2) throw Error()
@@ -33,9 +34,11 @@ export async function verify(env:LicenseEnv,tenant:string,signed:string){
   const {issuedAt,nextCheckInAt,expires_at}=m
   const facts={tenant,m,grace:graceOf(env),times:{issuedAt:Date.parse(issuedAt),nextCheckInAt:Date.parse(nextCheckInAt),
     expires_at:typeof expires_at==='string'?Date.parse(expires_at):undefined}}
-  const terms=decide<LicenseGrant&{renewUrl?:unknown}>('license.terms',facts)
+  const terms=decide<LicenseGrant>('license.terms',facts)
   const evaluate=(now:number)=>decide<LicenseState>('license.state',{...facts,now})
-  return Object.assign(evaluate,{renewUrl:terms.renewUrl,products:terms.products,instance_urls:terms.instance_urls})
+  return Object.assign(evaluate,{renewUrl:terms.renewUrl,products:terms.products,instance_urls:terms.instance_urls,
+    plan:terms.plan,permanent:terms.permanent,billed_separately:terms.billed_separately,max_users:terms.max_users,
+    max_active_projects:terms.max_active_projects,max_workers:terms.max_workers})
 }
 export type LicenseCache={get():string|undefined,set(value?:string):void|Promise<void>}
 export function localCache({sql}:StorageContext['storage']):LicenseCache{
@@ -53,8 +56,10 @@ export function localCache({sql}:StorageContext['storage']):LicenseCache{
 export async function check(env:LicenseEnv,cache:LicenseCache,tenant:string,force=false,
   accepted?:(grant:LicenseGrant)=>void){
   // Hand the request its own verified grant on fresh, cached and offline success.
-  function allow({products,instance_urls}:LicenseGrant):undefined {
-    accepted?.({products,instance_urls})
+  function allow(grant:LicenseGrant):undefined {
+    const {products,instance_urls,plan,renewUrl,permanent,billed_separately,max_users,max_active_projects,max_workers}=grant
+    accepted?.({products,instance_urls,...(plan?{plan}:{}),...(typeof renewUrl==='string'?{renewUrl}:{}),
+      ...(permanent?{permanent,billed_separately,max_users,max_active_projects,max_workers}:{})})
   }
   const configured=env.ADMIN_PUBLIC_URL
   const plan=decide<{checkin:string,renewUrl:string,tenant:string,offline:boolean}>('license.plan',{configured,

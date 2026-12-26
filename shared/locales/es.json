@@ -37,6 +37,8 @@
   "billingTitle": "Suscripción suspendida",
   "billingBody": "Sus datos se conservan. Renueve su suscripción para recuperar el acceso.",
   "billingRenew": "Renovar la suscripción",
+  "billingPlanFree": "Plan: Blasto Free · 1 proyecto activo · 1 worker",
+  "billingUpgrade": "Mejorar el plan",
   "chief": "Jefe de gabinete",
   "ask": "Consulte a su jefe de gabinete",
   "send": "Enviar",

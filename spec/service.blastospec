@@ -27,7 +27,7 @@
     "entitled_app":{"id":"Canonical app ID","name":"Canonical display name","icon_key":"Same as id","web_url":"Validated origin","uri_scheme":"Canonical scheme or null","sso_handoff":true},
     "additionalProperties":{"switcher":false,"entitled_app":false},
     "order":["command-center","core","vibe","pulse","bots","admin"],
-    "authorization":"Require entitlements:read. Match the verified Ed25519 license products including wildcard against product_scopes. Deny suspension with LICENSE_SUSPENDED (402).",
+    "authorization":"Require entitlements:read. Match the verified Ed25519 license products including wildcard against product_scopes. A free plan inherits Command Center. Deny suspension with LICENSE_SUSPENDED (402). Do not add plan status or upgrade rows to the switcher.",
     "admin":"Require an explicit Core permission of admin:read, admin:operate or admin:admin independently of tenant products and Command Center roles.",
     "origins":"Use signed instance_urls or tenant manifest instance_urls, then configured origins. HTTPS only except localhost or 127.0.0.1 HTTP with BLASTO_LOCAL_MODE=true. Omit invalid and placeholder URLs.",
     "env":["COMMAND_CENTER_URL","CORE_URL","CORE_SSO_URL","VIBE_URL","PULSE_URL","BOTS_URL","ADMIN_PUBLIC_URL","BLASTO_LOCAL_MODE"],
@@ -91,7 +91,7 @@
     "node":{"mysql":{"url":"DATABASE_URL"},"sqlite":{"path":"SQLITE_PATH"},"postgres":{"url":"DATABASE_URL"}},
     "existing":{"cloudflare":"Durable Object storage. Supported for current installations and not offered by setup."}
   },
-  "licensing": {"algorithm":"Ed25519","tenant":{"env":"LICENSE_TENANT_ID","default":"session tenant_id"},"offlineGraceHours":72,"maxFutureSkewMs":300000,"cacheScope":["checkin","license_key"],"outage":"Network failure, 3xx, 408, 429 or 5xx preserves the cache. Return 503 license_unavailable without a usable grant.","suspended":"suspended_unpaid","httpStatus":402,"contract":"contracts/api-v1.json#/$defs/LicenseSuspended"},
+  "licensing": {"algorithm":"Ed25519","tenant":{"env":"LICENSE_TENANT_ID","default":"session tenant_id"},"offlineGraceHours":72,"maxFutureSkewMs":300000,"cacheScope":["checkin","license_key"],"outage":"Network failure, 3xx, 408, 429 or 5xx preserves the cache. Return 503 license_unavailable without a usable grant.","suspended":"suspended_unpaid","httpStatus":402,"contract":"contracts/api-v1.json#/$defs/LicenseSuspended","pricing_version":3,"plans":["free","free_comp","trial","solo","pro","team","enterprise","base","full"],"free":{"plan":"free","permanent":true,"billed_separately":false,"max_users":1,"max_active_projects":1,"max_workers":1,"includes":["command-center"],"note":"Command Center inherits Blasto Free entitlements and is not charged separately. A signed free license stays active without a paid subscription."},"billing_ui":{"surface":"web/src/billing.tsx","free_status":"Plan: Blasto Free · 1 active project · 1 worker","upgrade":"Plain Upgrade link with no price","switcher":"Never show plan status, locked rows or upgrade links in the app switcher."}},
   "version": 5,
   "id": "command-center",
   "repository": "blastoinc/command-center",

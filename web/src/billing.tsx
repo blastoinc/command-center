@@ -4,11 +4,17 @@ import {AppSwitcher} from './switcher'
 import {TopBar} from './shell'
 
 const COPY = {
-  en: {"billingTitle":"Subscription suspended","billingBody":"Your data is saved. Renew your subscription to restore access.","billingRenew":"Renew subscription","retry":"Retry","billingStill":"The subscription is still suspended.","signOut":"Sign out"},
-  es: {"billingTitle":"Suscripción suspendida","billingBody":"Sus datos se conservan. Renueve su suscripción para recuperar el acceso.","billingRenew":"Renovar la suscripción","retry":"Volver a intentar","billingStill":"La suscripción sigue suspendida.","signOut":"Cerrar sesión"},
+  en: {"billingTitle":"Subscription suspended","billingBody":"Your data is saved. Renew your subscription to restore access.","billingRenew":"Renew subscription","retry":"Retry","billingStill":"The subscription is still suspended.","signOut":"Sign out","billingPlanFree":"Plan: Blasto Free · 1 active project · 1 worker","billingUpgrade":"Upgrade"},
+  es: {"billingTitle":"Suscripción suspendida","billingBody":"Sus datos se conservan. Renueve su suscripción para recuperar el acceso.","billingRenew":"Renovar la suscripción","retry":"Volver a intentar","billingStill":"La suscripción sigue suspendida.","signOut":"Cerrar sesión","billingPlanFree":"Plan: Blasto Free · 1 proyecto activo · 1 worker","billingUpgrade":"Mejorar el plan"},
 } as const
 
 type Props={url:string,lang:string,t?:Translate,check?:()=>Promise<boolean>,signOut?:()=>void}
+export function PlanStatus({plan,url,lang}:{plan?:string,url:string,lang:string}){
+  if(plan!=='free')return null
+  const t=lang==='es'?COPY.es:COPY.en
+  return <p className="billing-plan">{t.billingPlanFree}{' '}
+    <a href={url} rel="noreferrer">{t.billingUpgrade}</a></p>
+}
 export function Billing({url,lang,t:translate=key=>key,check=async()=>true,signOut}:Props){
   const t=lang==='es'?COPY.es:COPY.en
   async function retry(){

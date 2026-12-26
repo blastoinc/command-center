@@ -384,7 +384,7 @@ export class Tenant {
         if(!start.navigation) return
         const env=this.env
         navigation={
-          products:grant.products,operator:session.adminOperator===true,local:env.BLASTO_LOCAL_MODE,
+          products:grant.products,plan:grant.plan,renewUrl:grant.renewUrl,operator:session.adminOperator===true,local:env.BLASTO_LOCAL_MODE,
           instance_urls:{...manifest.instance_urls,...grant.instance_urls},
           urls:{'command-center':env.COMMAND_CENTER_URL,core:env.CORE_URL||env.CORE_SSO_URL,
             vibe:env.VIBE_URL,pulse:env.PULSE_URL,bots:env.BOTS_URL,admin:env.ADMIN_PUBLIC_URL}

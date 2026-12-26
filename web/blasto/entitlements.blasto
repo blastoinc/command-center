@@ -1,5 +1,20 @@
-import { Facts, among, count, defined, done, fact, fail, flag, isCount, isObject, item, listHas, object, pair, quote, raw, text, whole, wordList } from "./facts.blasto";
+import { Facts, among, count, defined, done, fact, fail, flag, isCount, isObject, item, listHas, object, pair, quote, raw, text, textPair, whole, wordList } from "./facts.blasto";
 import { areIds, canTouch, holds, isId } from "./access.blasto";
+
+// Blasto Free is a permanent commercial plan. Command Center inherits it and is not billed on its own.
+export function freePlan(plan: string): boolean { return plan === "free"; }
+export function inheritedPlan(f: Facts): string {
+    const license = text(f, "/plan");
+    return license === "" ? text(f, "/package_tier") : license;
+}
+export function planLimits(f: Facts): string {
+    const plan = inheritedPlan(f);
+    if (freePlan(plan)) {
+        return done(object([textPair("plan", "free"), pair("permanent", "true"), pair("billed_separately", "false"),
+            pair("max_users", "1"), pair("max_active_projects", "1"), pair("max_workers", "1")]));
+    }
+    return done(object([plan === "" ? "" : textPair("plan", plan), pair("permanent", "false"), pair("billed_separately", "false")]));
+}
 
 export function manifestOk(f: Facts, m: string): boolean {
     if (!isObject(f, m) || !isId(f, m + "/tenant_id") || !isId(f, m + "/package_tier") || !areIds(f, m + "/products") ||

@@ -1006,6 +1006,15 @@
       "type": "object", "required": ["package_tier", "api_version", "switcher"],
       "properties": {
         "package_tier": {"$ref": "#/$defs/Id"}, "api_version": {"const": "1"},
+        "plan": {"$ref": "#/$defs/Id"},
+        "upgrade_url": {"type": "string"},
+        "permanent": {"type": "boolean"},
+        "billed_separately": {"type": "boolean"},
+        "limits": {"type": "object", "properties": {
+          "max_users": {"type": "integer", "minimum": 1},
+          "max_active_projects": {"type": "integer", "minimum": 1},
+          "max_workers": {"type": "integer", "minimum": 1}
+        }},
         "switcher": {"$ref": "#/$defs/Switcher"}
       }
     },

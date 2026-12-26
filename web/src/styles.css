@@ -52,6 +52,8 @@ pre{margin:8px 0;padding:12px;white-space:pre-wrap;overflow:auto;max-height:18re
 .signin-error[role=alert] p{margin:6px 0 0;font-size:16px;font-weight:700;line-height:1.4}
 .signin-error-icon{flex:none;display:grid;place-items:center;width:34px;height:34px;border-radius:50%;background:var(--blasto-on-danger);color:var(--blasto-danger-solid);font-size:20px;font-weight:800;line-height:1}
 .billing{margin:6vh 0 32px}
+.billing-plan{margin:8px 0 0;color:var(--blasto-muted);font-size:var(--blasto-text-sm)}
+.billing-plan a{color:inherit}
 
 /* Drawers. On a phone they fill the page below the top bar. */
 aside{

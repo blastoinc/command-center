@@ -309,8 +309,14 @@ class ControlPlane {
           const block=await trust.available(core,p).catch(()=>null);
           return {...modules,tools,model_id:catalog().model,...(block?{trust_guardrails:block}:{})};
         }
-        case 'entitlements':
-          return {...modules,package_tier:s.manifest.package_tier,api_version:'1',switcher:switcher(p,navigation)};
+        case 'entitlements':{
+          const limits=decide('entitlements.limits',{plan:navigation?.plan,package_tier:s.manifest.package_tier});
+          return {...modules,package_tier:s.manifest.package_tier,plan:limits.plan??s.manifest.package_tier,
+            upgrade_url:navigation?.renewUrl,permanent:limits.permanent,billed_separately:limits.billed_separately,
+            ...(limits.max_users===undefined?{}:{limits:{max_users:limits.max_users,
+              max_active_projects:limits.max_active_projects,max_workers:limits.max_workers}}),
+            api_version:'1',switcher:switcher(p,navigation)};
+        }
         case 'bots':return board(s.bots).rows;
         case 'standards':return board(s.standards).rows;
         case 'attention':return attention();

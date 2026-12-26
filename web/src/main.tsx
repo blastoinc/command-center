@@ -2,7 +2,7 @@ import './blasto-ui/blasto-ui.css'
 import './blasto-ui/blasto-ui.js'
 import {AppSwitcher,type SwitcherState} from './switcher'
 import {Intake,type Kind} from './intake'
-import {Billing} from './billing'
+import {Billing,PlanStatus} from './billing'
 import {useEffect,useRef,useState} from 'react'
 import {createRoot} from 'react-dom/client'
 import en from '../../shared/locales/en.json'
@@ -65,6 +65,11 @@ async function loadSwitcher():Promise<SwitcherState|null>{
     !Number.isInteger(switcher.revision)||switcher.revision<0||!Array.isArray(switcher.entitled_apps))return null
   return switcher
 }
+const billingPlan=async()=>{
+  const body=await request('GET','/entitlements') as {plan?:string,package_tier?:string,upgrade_url?:string}
+  return {plan:body.plan||body.package_tier,url:typeof body.upgrade_url==='string'&&body.upgrade_url.startsWith('https://')?
+    body.upgrade_url:'https://admin.blasto.dev/billing'}
+}
 function App(){
   const [home,setHome]=useState<Home|null>(null)
   const [failed,setFailed]=useState<boolean|'license_unavailable'>(false)
@@ -78,6 +83,8 @@ function App(){
   const [updated,setUpdated]=useState(0)
   const [live,setLive]=useState(true)
   const [leaving,setLeaving]=useState(false)
+  const [plan,setPlan]=useState<string>()
+  const [upgrade,setUpgrade]=useState('https://admin.blasto.dev/billing')
   const current=useRef<Home|null>(null)
   const drawer=useRef<HTMLElement>(null)
   const panels=useRef<Panels|null>(null)
@@ -109,6 +116,10 @@ function App(){
       } else h.trust=current.current?.trust
       current.current=h
       setHome(h);setFailed(false);setAuth(null);setSignInError('');setUpdated(Date.now())
+      void billingPlan().then(status=>{
+        if(id!==sequence.current)return
+        setPlan(status.plan);setUpgrade(status.url)
+      }).catch(()=>undefined)
       void request('GET','/capabilities').then(discoverTrust).catch(()=>undefined).then(trust=>{
         if(id!==sequence.current||JSON.stringify(trust)===JSON.stringify(h.trust))return
         setScreen(null)
@@ -212,6 +223,7 @@ function App(){
       switcher={<AppSwitcher key={JSON.stringify(home?.me)} session={home?.modules??null} load={loadSwitcher} t={t}/>}
       account={<AccountMenu t={t}>
         {home&&<p className="scopes">{[t(home.me.role),...home.me.store_ids,...home.me.team_ids].join(' · ')}</p>}
+        {home&&<PlanStatus plan={plan} url={upgrade} lang={lang}/>}
         <button type="button" className="nav-item" onClick={go(()=>panels.current?.help(guide))}>{t('help')}</button>
         {utilities}
       </AccountMenu>}/>
@@ -245,6 +257,7 @@ function App(){
         <StatusStrip kind={live?'success':'warning'} label={t(live?'live':'reconnecting')} summary={t('updatedAt')}
           at={updated} lang={lang}><ActionButton className="btn-ghost" action={check} pending={t('refreshing')}>{t('refresh')}</ActionButton>
         </StatusStrip>
+        <PlanStatus plan={plan} url={upgrade} lang={lang}/>
       </section>
       {home.modules.chief&&<form className="chief card" onSubmit={e=>{
         e.preventDefault()

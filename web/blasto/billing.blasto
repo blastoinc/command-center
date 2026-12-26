@@ -1,4 +1,4 @@
-import { Facts, among, copyPair, done, fact, fail, flag, isList, isNumber, isTrue, listHas, number, object, pair, present, reply, text, textPair, tidy, truthy, whole } from "./facts.blasto";
+import { Facts, among, copyPair, done, fact, fail, flag, isList, isNumber, isTrue, listHas, number, object, pair, present, raw, reply, text, textPair, tidy, truthy, whole } from "./facts.blasto";
 
 export function digits(value: string): boolean {
     for (let i = 0; i < value.length; i++) {
@@ -12,16 +12,28 @@ export function dated(f: Facts, name: string): boolean {
     return digits(value.slice(0, 4)) && value.slice(4, 5) === "-" && digits(value.slice(5, 7)) && value.slice(7, 8) === "-" &&
         digits(value.slice(8, 10)) && value.slice(10, 11) === "T" && value.slice(8, 10).length === 2 && isNumber(f, "/times/" + name);
 }
+// A Free license includes Command Center. Other plans still need command-center or *.
+export function grantedProducts(f: Facts): string {
+    const path = "/m/entitlements/products";
+    const signed = raw(f, path);
+    if (text(f, "/m/plan") !== "free" || listHas(f, path, "command-center") || listHas(f, path, "*")) return signed;
+    return signed === "[]" || signed === "" ? "[\"command-center\"]" : signed.stripSuffix("]") + ",\"command-center\"]";
+}
 // Read a license whose Ed25519 signature the host has verified. The tenant must match,
-// and the license must cover Command Center.
+// and the license must cover Command Center. Plan free is permanent and inherits Command Center.
 export function licenseTerms(f: Facts): string {
     const products = "/m/entitlements/products";
+    const plan = text(f, "/m/plan");
+    const covered = listHas(f, products, "command-center") || listHas(f, products, "*") || plan === "free";
     if ((text(f, "/tenant") !== "" && fact(f, "/m/tenant_id") !== fact(f, "/tenant")) || !isList(f, products) ||
-        (!listHas(f, products, "command-center") && !listHas(f, products, "*")) ||
+        !covered ||
         !isNumber(f, "/m/offlineGraceHours") || number(f, "/m/offlineGraceHours") < 0.0 || !dated(f, "issuedAt") || !dated(f, "nextCheckInAt") ||
         (fact(f, "/m/expires_at") !== "z" && !dated(f, "expires_at"))) return fail(400);
     const urls = present(f, "/m/instance_urls") ? "/m/instance_urls" : "/m/entitlements/instance_urls";
-    return done(object([copyPair(f, "products", products), copyPair(f, "instance_urls", urls), copyPair(f, "renewUrl", "/m/renewUrl")]));
+    const free = plan === "free";
+    return done(object([pair("products", grantedProducts(f)), copyPair(f, "instance_urls", urls), copyPair(f, "renewUrl", "/m/renewUrl"),
+        copyPair(f, "plan", "/m/plan"), free ? pair("permanent", "true") : "", free ? pair("billed_separately", "false") : "",
+        free ? pair("max_users", "1") : "", free ? pair("max_active_projects", "1") : "", free ? pair("max_workers", "1") : ""]));
 }
 export function graceHours(f: Facts): float {
     if (!isNumber(f, "/grace")) return -1.0;
@@ -32,7 +44,7 @@ export function graceHours(f: Facts): float {
 export function licenseState(f: Facts): string {
     const now = number(f, "/now");
     const due = number(f, "/times/nextCheckInAt");
-    const ended = isNumber(f, "/times/expires_at") && now >= number(f, "/times/expires_at");
+    const ended = text(f, "/m/plan") !== "free" && isNumber(f, "/times/expires_at") && now >= number(f, "/times/expires_at");
     if (text(f, "/m/access") !== "active" || !among("active grace", text(f, "/m/state")) || number(f, "/times/issuedAt") > now + 300000.0 ||
         ended || !isNumber(f, "/grace") || now >= due + graceHours(f) * 3600000.0) return done('"suspended_unpaid"');
     return done(now < due ? '"active"' : '"grace"');

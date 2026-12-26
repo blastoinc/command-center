@@ -56,6 +56,7 @@ const answers={
     entitled_apps:list(shape({id:filled,name:filled,web_url:filled,uri_scheme:either(none,filled)}))}),
   'access.rule':step({match:shape({patterns}),verdict:shape({ok:flag,fields:list(object)})}),
 
+  'entitlements.limits':shape({permanent:flag,billed_separately:flag},{plan:filled,max_users:count,max_active_projects:count,max_workers:count}),
   'plane.manifest':yes,
   'plane.open':principal,
   'plane.session':shape({key:filled,modules:shape({included:yes,products:texts,standards:texts,bots:flag,chief:flag}),
@@ -134,7 +135,8 @@ const answers={
   'identity.backchannel':reply,
 
   'license.plan':shape({checkin:filled,renewUrl:filled,tenant:text,offline:flag}),
-  'license.terms':shape({products:list(any)}),
+  'license.terms':shape({products:list(any)},{plan:filled,renewUrl:text,instance_urls:object,permanent:flag,
+    billed_separately:flag,max_users:count,max_active_projects:count,max_workers:count}),
   'license.state':word('active','grace','suspended_unpaid'),
   'license.fresh':flag,
   'license.outage':either(word('read','previous'),shape({status:word(503),body:shape({error:word('license_unavailable')})})),

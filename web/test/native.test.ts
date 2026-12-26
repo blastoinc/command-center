@@ -78,6 +78,11 @@ it('rejects tampered, unentitled or cross-tenant grants',async()=>{
   const [payload,sig]=grant.signed.split('.')
   await expect(verify(env,'a',payload+'.'+(sig[0]==='A'?'B':'A')+sig.slice(1))).rejects.toThrow()
   await expect(verify(env,'a',signed({entitlements:{products:['core']}}).signed)).rejects.toThrow()
+  const free=await verify(env,'a',signed({plan:'free',entitlements:{products:['core']}}).signed)
+  expect(free(Date.now())).toBe('active')
+  expect(free.plan).toBe('free')
+  expect(free.products).toEqual(['core','command-center'])
+  expect(free.max_workers).toBe(1)
   const now=Date.now()
   for(const fields of [{expires_at:new Date(now).toISOString()},{access:'suspended_unpaid'},
     {state:'revoked'},{issuedAt:new Date(now+300001).toISOString()}]){
@@ -106,7 +111,7 @@ it('exposes the same verified switcher grant online, cached and offline, then cl
   for(const force of [true,false,true]){
     accepted.mockClear()
     expect(await check(env,cache,'a',force,accepted)).toBeUndefined()
-    expect(accepted.mock.calls).toEqual([[{products,instance_urls}]])
+    expect(accepted.mock.calls).toEqual([[{products,instance_urls,plan:'base',renewUrl:'https://admin.blasto.dev/billing'}]])
   }
   expect(fetchLicense).toHaveBeenCalledTimes(2)
   accepted.mockClear()

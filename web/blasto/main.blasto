@@ -3,7 +3,7 @@ import { intakeRequest, intakeResponse } from "./intake.blasto";
 import { createBody, created, githubRequest, githubResponse, readRepos } from "./github.blasto";
 import { Facts, allow, among, done, fail, flag, object, pair, quote, whole, wordList } from "./facts.blasto";
 import { accessCatalog, canDo, contextAnswer, coreGrant, fromCore, principal, roleGrants } from "./access.blasto";
-import { manifestOk, provision } from "./entitlements.blasto";
+import { manifestOk, planLimits, provision } from "./entitlements.blasto";
 import { botCatalog, ingestBot } from "./bots.blasto";
 import { ruleCatalog, ruleVerdict } from "./rules.blasto";
 import { attentionOrder, boardRows, consume, deskPin, homeExtras, notifies, openPins, openSession, planCommand, planRemediation, planRoute, planUndo, resolveItem, sessionFacts, surfaceNames, unpin, visibleRows } from "./plane.blasto";
@@ -95,6 +95,7 @@ function catalog(): string {
 }
 
 function planeDecision(op: string, f: Facts): string {
+    if (op === "entitlements.limits") return planLimits(f);
     if (op === "plane.manifest") return allow(manifestOk(f, "/m"), 400);
     if (op === "plane.open") return openSession(f);
     if (op === "plane.session") return sessionFacts(f);
@@ -228,7 +229,7 @@ function adapterDecision(op: string, f: Facts): string {
 function decide(op: string, input: string): string {
     if (op === "catalog") return catalog();
     if (const f: Facts = JSON.parse(input)) {
-        if (op.startsWith("plane.")) return planeDecision(op, f);
+        if (op.startsWith("plane.") || op.startsWith("entitlements.")) return planeDecision(op, f);
         if (op.startsWith("gateway.")) return gatewayDecision(op, f);
         if (op.startsWith("trust.")) return trustDecision(op, f);
         if (op.startsWith("access.")) return accessDecision(op, f);
@@ -306,6 +307,14 @@ test(ask("license.state", license("999", "a")) === '{"ok":"active"}');
 test(ask("license.state", license("1000", "a")) === '{"ok":"grace"}');
 test(ask("license.state", license("3601000", "a")) === '{"ok":"suspended_unpaid"}');
 test(refused("license.terms", license("1", "b")) === true);
+function freeTerms(): string {
+    return '{"/tenant":"sa","/m/tenant_id":"sa","/m/plan":"sfree","/m/offlineGraceHours":"n1","/m/issuedAt":"s2026-12-26T00:00:00Z","/m/nextCheckInAt":"s2026-12-26T01:00:00Z","/times/issuedAt":"n0","/times/nextCheckInAt":"n1","/m/expires_at":"z","/m/entitlements/products":"a1[\\"core\\"]"}';
+}
+test(ask("license.terms", freeTerms()).includes("free") === true);
+test(ask("license.terms", freeTerms()).includes("command-center") === true);
+test(ask("license.state", '{"/m/plan":"sfree","/m/access":"sactive","/m/state":"sactive","/grace":"n72","/m/offlineGraceHours":"n1","/times/issuedAt":"n0","/times/nextCheckInAt":"n1000","/times/expires_at":"n1","/now":"n999"}') === '{"ok":"active"}');
+test(ask("entitlements.limits", '{"/plan":"sfree"}').includes("max_workers") === true);
+test(ask("plane.manifest", '{"/m":"o","/m/tenant_id":"sa","/m/package_tier":"sfree","/m/products":"a0","/m/bots":"a0","/m/standards":"a0","/m/policy":"sfair_use_pause","/m/revision":"n1","/m/monthly_allowance":"n1","/m/rpm":"n1","/m/tpm":"n1"}') === '{"ok":true}');
 test(ask("license.state", license("-1", "a")) === '{"ok":"active"}');
 test(ask("license.state", license("-60000", "a")) === '{"ok":"active"}');
 test(ask("license.state", license("-300000", "a")) === '{"ok":"active"}');
