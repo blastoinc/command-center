@@ -226,7 +226,7 @@
       "storage":{
         "user":"One personal store per verified tenant_id and Core subject. No member, including an owner or admin, may select another person's store.",
         "global":"One company store per tenant. The server sets org_id to tenant_id and updated_by to the actor. Audit company changes by actor, action, ID and time.",
-        "capacity":"Each tier reserves up to 3900 facts and 210000 UTF-16 code units of encoded keys and values so the two local stores and a peer snapshot fit together. A write that adds text must leave 40 facts and 1500 units, plus 60 units per personal entry or 160 per company entry, for the metadata of later clears. Reject it with 413 otherwise. Clearing and forgetting may use that room, so an accepted store can always be cleared. Check only the tiers a change touches. A learning batch keeps one entry for repeated category and content.",
+        "capacity":"Each tier reserves up to 3900 facts and 210000 UTF-16 code units of encoded keys and values, and up to 245000 bytes of them as UTF-8 JSON, so the two local stores and a peer snapshot fit together. A write that adds text must leave 40 facts and 1500 units and bytes, plus 60 per personal entry or 160 per company entry, for the metadata of later clears. Reject it with 413 otherwise. Clearing and forgetting may use that room, so an accepted store can always be cleared. Check only the tiers a change touches. A learning batch keeps one entry for repeated category and content.",
         "epochs":"Personal clear_epoch and cleared_at advance independently of global_clear_epoch and global_cleared_at. Each store has its own revision."
       },
       "rbac":{

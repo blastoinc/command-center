@@ -117,8 +117,9 @@ function facts(value,measure=false) {
     }
   }
   walk('',value,0);
-  if(measure) return {facts:used,size};
-  return JSON.stringify(Object.fromEntries(maps.map((map,i)=>[String.fromCharCode(97+i),map])));
+  const input=JSON.stringify(Object.fromEntries(maps.map((map,i)=>[String.fromCharCode(97+i),map])));
+  // The program reads up to 1 MiB of this text, so characters outside ASCII and escapes count for more.
+  return measure?{facts:used,size,bytes:new TextEncoder().encode(input).length}:input;
 }
 
 // Facades register the error classes that callers test for.

@@ -368,8 +368,10 @@ export function memoryCapacity(f: Facts): string {
         // Only a change that memoryChange found to add no text may use the room kept for a clear.
         const grows = fact(f, prefix + "/grows") !== "b0";
         const facts = grows ? 3860 : 3900;
-        const size = 210000 - (grows ? memoryReserve(tier, whole(f, prefix + "/entries", 0)) : 0);
-        if (whole(f, prefix + "/facts", 0) > facts || whole(f, prefix + "/size", 0) > size) return reply(413, "{}");
+        const reserve = grows ? memoryReserve(tier, whole(f, prefix + "/entries", 0)) : 0;
+        // Four tiers fit in the 900000 units the host allows and in the 1 MiB of UTF-8 this program reads.
+        if (whole(f, prefix + "/facts", 0) > facts || whole(f, prefix + "/size", 0) > 210000 - reserve ||
+            whole(f, prefix + "/bytes", 0) > 245000 - reserve) return reply(413, "{}");
     }
     return done("null");
 }

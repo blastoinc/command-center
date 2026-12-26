@@ -478,6 +478,14 @@ test(fits("user", "205801", "b1") === false);
 test(fits("user", "210000", "b0") === true);
 test(fits("user", "210001", "b0") === false);
 test(fits("user", "209990", "z") === false);
+// Text outside ASCII takes more bytes than units.
+function fitsBytes(bytes: string, grows: string): boolean {
+    return ask("memory.capacity", '{"/user/size":"n90000","/user/bytes":"n' + bytes + '","/user/facts":"n700","/user/entries":"n22","/user/grows":"' + grows + '"}') === '{"ok":null}';
+}
+test(fitsBytes("245000", "b0") === true);
+test(fitsBytes("245001", "b0") === false);
+test(fitsBytes("242180", "b1") === true);
+test(fitsBytes("242181", "b1") === false);
 function learned(second: string): string {
     return ask("memory.change", '{"/plan/action":"slearn","/plan/scope":"suser","/uuid":"su","/now":"s2026-01-01T00:00:00Z","/body":"o[]",' +
         '"/body/entries":"a2","/body/entries/0":"o[]","/body/entries/0/content":"sUse tabs","/body/entries/1":"o[]","/body/entries/1/content":"s' + second + '"}');

@@ -307,6 +307,26 @@ it('refuses an oversized store atomically and leaves the previous snapshot usabl
   expect(await owner('/clear',{confirm:'CLEAR'})).toMatchObject({cleared_count:1})
 })
 
+it('answers every write it saves when the text is not ASCII',async()=>{
+  const {owner}=await setup()
+  // Fill both stores until each refuses, then use them.
+  for(const scope of ['user','global']){
+    let refused=0
+    for(let i=0;i<40&&!refused;i++){
+      const before=(await owner('?scope='+scope)).entries.length
+      const content=i+' '+'界'.repeat(4000)
+      try{await owner('/learn',{scope,content})}catch{
+        await owner('/learn',{scope,content},413)
+        expect((await owner('?scope='+scope)).entries).toHaveLength(before)
+        refused=before
+      }
+    }
+    expect(refused).toBeGreaterThan(10)
+  }
+  expect((await owner('?scope=all')).entries.length).toBeGreaterThan(20)
+  for(const scope of ['user','global'])expect((await owner('/clear',{scope,confirm:'CLEAR'})).cleared_count).toBeGreaterThan(10)
+},120000)
+
 it.each(['user','global'])('can always clear a full %s store, also with a longer actor',async scope=>{
   const {session,owner}=await setup()
   const add=async(content:string)=>{
