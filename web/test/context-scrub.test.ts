@@ -21,3 +21,11 @@ it('keeps surrounding text and passes only card length and checksum to the progr
   expect(scrub(input,false)).toBe('Keep this. [REDACTED]. Card [REDACTED]. Keep that.')
   expect(invoke.mock.calls.filter(([op])=>op==='memory.card')).toEqual([['memory.card',{size:16,sum:30}]])
 })
+
+it('masks entire PEM assignments, service-specific keys and short auth values',()=>{
+  for(const input of [
+    'private_key='+vectors.secret[0], 'clientSecret=test-only', 'appAccessToken: test-only',
+    'session_id=test-only', 'DB_PASSWORD=test-only', 'Basic '+btoa('a:b'), 'sk-test'
+  ])expect(scrub(input,false)).toBe('[REDACTED]')
+  expect(scrub('Use Basic Auth with TLS',false)).toBe('Use Basic Auth with TLS')
+})

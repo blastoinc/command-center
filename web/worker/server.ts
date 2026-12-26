@@ -41,7 +41,7 @@ const server=createServer(async(req,res)=>{
     const headers=new Headers()
     for(const [name,value] of Object.entries(req.headers)) if(value) headers.set(name,String(value))
     const response=await worker.fetch(new Request(url,{headers,method:req.method,
-      body:size?Buffer.concat(chunks).toString():undefined}),env)
+      body:size?Buffer.concat(chunks):undefined}),env)
     response.headers.forEach((value,key)=>res.setHeader(key,value))
     if(response.headers.has('set-cookie')) res.setHeader('set-cookie',response.headers.getSetCookie())
     res.writeHead(response.status)

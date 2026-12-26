@@ -12,7 +12,7 @@ const apps=['core','vibe','bots','pulse']
 const own={id:'also',category:'interest',content:'New projects',source_service:'core',source_ref:'',
   confidence:1,pinned:true,active:true,version:1,updated_at:'2026-12-22T00:00:00Z'}
 const global={...own,scope:'global',content:'Use metric units',required:true}
-afterEach(()=>{vi.unstubAllGlobals();vi.restoreAllMocks()})
+afterEach(()=>{vi.unstubAllGlobals();vi.restoreAllMocks();vi.useRealTimers()})
 
 async function setup(){
   const fixture=await coreFixture('ES256')
@@ -45,7 +45,7 @@ async function setup(){
     manifest:{...manifest,tenant_id},store_ids:['4']}))
   const owner=await session('alice','owner')
   const connect=()=>owner('/settings',{peers,peer_tokens:tokens},200,'PUT')
-  return {env,send,session,owner,connect,posted,reply,tokens,peers,use:(next:Env)=>{binding=next}}
+  return {env,send,sign,manifest,session,owner,connect,posted,reply,tokens,peers,use:(next:Env)=>{binding=next}}
 }
 
 it('persists each personal store and company separately across native SQLite restarts',async()=>{
@@ -58,6 +58,7 @@ it('persists each personal store and company separately across native SQLite res
     await send('')('',undefined,401)
     await owner('/learn',{id:'one',content:'Alice only'})
     await owner('/learn',{scope:'global',id:'two',content:'For the team'})
+    const {preview_id}=await owner('/import/preview',{text:'Another personal note'})
     await state.close()
     state=await open()
     use(state.bind(env))
@@ -68,11 +69,68 @@ it('persists each personal store and company separately across native SQLite res
     expect((await admin('?scope=all&user_ref=alice&user_id=alice')).entries).toMatchObject([{content:'For the team'}])
     expect((await admin('/sync',{entries:[],user_ref:'alice'})).entries).toEqual([])
     expect((await admin('/export?scope=all&user_id=alice')).entries).toHaveLength(1)
+    const selection={preview_id,items:[{index:0}],user_ref:'alice',user_id:'alice',tenant_id:'a'}
+    for(const caller of [admin,elsewhere]){
+      expect((await caller('/import/commit',selection,404)).error).toBe('not_found')
+    }
     await admin('/one',{user_id:'alice',content:'Changed'},404,'PATCH')
     await admin('/clear',{confirm:'CLEAR',user_ref:'alice'})
     expect((await owner()).entries[0].content).toBe('Alice only')
+    expect(await owner('/import/commit',selection)).toMatchObject({imported_count:1,revision:2})
+    await owner('/import/commit',selection,404)
     await owner('/learn',{content:'Cross-site'},403,'POST',{origin:'https://another.test'})
   }finally{await state.close();rmSync(dir,{recursive:true,force:true})}
+})
+
+it('expires previews after 30 minutes without writing any entries',async()=>{
+  vi.useFakeTimers({toFake:['Date']})
+  const start=Date.now()
+  const {sign,send}=await setup()
+  const api=send(await sign({sub:'alice',exp:Math.floor(start/1000)+3600}))
+  const {preview_id,expires_at}=await api('/import/preview',{text:'Keep only if reviewed'})
+  expect(Date.parse(expires_at)).toBe(start+30*60*1000)
+  vi.setSystemTime(Date.parse(expires_at))
+  expect((await api('/import/commit',{preview_id,items:[{index:0}]},404)).error).toBe('not_found')
+  expect(await api()).toMatchObject({entries:[],revision:0})
+})
+
+it('checks company access again on commit and syncs only the selected scope for the verified identity',async()=>{
+  const {owner,session,connect,posted,peers}=await setup()
+  await connect()
+  const bob=await session('bob')
+  const admin=await session('bob','admin')
+  const company=await admin('/import/preview',{scope:'global',text:'We use spaces'})
+  const selection={scope:'global',preview_id:company.preview_id,items:[{index:0}],org_id:'other',updated_by:'other'}
+  expect((await bob('/import/commit',selection,403)).error).toBe('forbidden')
+  await admin('/import/commit',{...selection,scope:'user'},404)
+  await owner('/import/commit',selection,404)
+  const personal=await bob('/import/preview',{text:'My goal is to write a book'})
+  expect(posted).toHaveLength(0)
+  const saved=await bob('/import/commit',{preview_id:personal.preview_id,user_ref:'alice',items:[{index:0}]})
+  expect(saved).toMatchObject({scope:'user',revision:1,imported_count:1,merged_count:0,skipped_count:0,
+    results:apps.map(app=>({app,ok:true}))})
+  expect(posted).toHaveLength(apps.length)
+  for(const {body} of posted){
+    expect(body).toMatchObject({user_ref:'bob',org_id:'a',entries:[{category:'goal',scope:'user'}]})
+    expect(body).not.toHaveProperty('global_entries')
+  }
+  expect((await owner()).entries).toEqual([])
+  posted.length=0
+  const changes={auto_learn:false,global_auto_learn:true,peers:{core_url:'https://other.test'},peer_tokens:{bots_token:''}}
+  const team=await admin('/import/commit',{...selection,...changes})
+  expect(team).toMatchObject({scope:'global',revision:1,imported_count:1,results:apps.map(app=>({app,ok:true}))})
+  expect(posted).toHaveLength(apps.length)
+  for(const {body} of posted){
+    expect(body).toMatchObject({org_id:'a',global_entries:[{scope:'global',content:'We use spaces',status:'approved'}]})
+    expect(body).not.toHaveProperty('entries')
+    expect(body).not.toHaveProperty('user_ref')
+  }
+  expect((await owner('?scope=global')).entries).toMatchObject([{org_id:'a',updated_by:'bob'}])
+  expect((await bob('?scope=global')).entries).toMatchObject([{content:'We use spaces'}])
+  const {preview_id}=await bob('/import/preview',{text:'I prefer brief answers'})
+  await bob('/import/commit',{preview_id,items:[{index:0}],sync:false})
+  expect(posted).toHaveLength(apps.length)
+  expect(await admin('/settings')).toMatchObject({auto_learn:true,global_auto_learn:false,peers,peer_auth:{bots:true}})
 })
 
 it('accepts tenant-bound pushes only for the configured peer and never offers personal reads by token',async()=>{
@@ -203,7 +261,9 @@ it('tracks incoming watermarks and will not revive old entries after an offline 
   expect((await owner()).entries).toHaveLength(0)
   await owner('/learn',{content:'  ORIGINAL  ',explicit:false})
   expect((await owner()).entries).toHaveLength(0)
-  await owner('/import/commit',{entries:[{content:'Original'}]})
+  const {preview_id,items}=await owner('/import/preview',{text:'Original'})
+  expect(items).toMatchObject([{status:'forgotten_before',selected:false}])
+  await owner('/import/commit',{preview_id,items:[{index:0}],sync:false})
   expect((await owner()).entries).toMatchObject([{active:true,version:7,clear_epoch:3}])
   const after=new Date(Date.parse(cleared_at)+1000).toISOString()
   await owner('/sync',{entries:[{...old[1],version:3,updated_at:after}]})
@@ -229,4 +289,46 @@ it('refuses an oversized store atomically and leaves the previous snapshot usabl
   await owner('/learn',{entries},413)
   expect((await owner()).entries).toMatchObject([{content:'Keep this'}])
   expect(await owner('/clear',{confirm:'CLEAR'})).toMatchObject({cleared_count:1})
+})
+
+it('reports the tab flags using verified membership or observed people, without exposing other users',async()=>{
+  const {owner,send,sign,session,manifest}=await setup()
+  expect(await owner('?member_count=4')).toMatchObject({multi_user:false,has_global:false})
+  const known=send(await sign({sub:'alice',manifest:{...manifest,member_count:3}}))
+  expect(await known()).toMatchObject({multi_user:true,has_global:false})
+  await owner('/learn',{scope:'global',content:'Shared with the team'})
+  expect(await owner()).toMatchObject({multi_user:false,has_global:true,entries:[]})
+  const viewer=await session('bea')
+  expect(await viewer()).toMatchObject({multi_user:true,has_global:true,entries:[]})
+  expect(await owner()).toMatchObject({multi_user:true,has_global:true,entries:[]})
+  const elsewhere=await session('bea','owner','b')
+  expect(await elsewhere()).toMatchObject({multi_user:false,has_global:false})
+})
+
+it('schedules deletion of scrubbed previews even when the tenant has no other pending work',async()=>{
+  vi.useFakeTimers({toFake:['Date']})
+  const {request,sign,mockFetch,alarms,tenants}=await coreFixture('ES256')
+  vi.stubGlobal('fetch',mockFetch)
+  const token=await sign()
+  const create=async(text:string)=>{
+    const res=await request(token,'context/system/import/preview',{text})
+    expect(res.status).toBe(200)
+    return Date.parse((await res.json() as {expires_at:string}).expires_at)
+  }
+  const first=await create('Use tables. OTP: 654321')
+  vi.setSystemTime(Date.now()+1000)
+  const second=await create('Prefer numbered lists')
+  const tenant=tenants.get('a')!
+  const saved=()=>JSON.stringify(tenant['memory'].previews??{})
+  expect(saved()).not.toContain('654321')
+  expect(saved()).toContain('Use tables. [REDACTED]')
+  expect(alarms.at(-1)).toBe(first)
+  vi.setSystemTime(first)
+  await tenant.alarm()
+  expect(saved()).not.toContain('Use tables')
+  expect(saved()).toContain('Prefer numbered lists')
+  expect(alarms.at(-1)).toBe(second)
+  vi.setSystemTime(second)
+  await tenant.alarm()
+  expect(saved()).toBe('{}')
 })

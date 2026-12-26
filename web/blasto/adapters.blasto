@@ -74,6 +74,8 @@ export function contentType(extension: string): string {
 export function nativeRoute(f: Facts): string {
     const path = text(f, "/path");
     if (path === "/healthz") return done('{"do":"health"}');
+    // The preview decoder bounds the file separately from its multipart envelope.
+    if (path === "/api/context/system/import/preview") return done('{"do":"api","limit":22020096}');
     // Allow up to three UTF-8 bytes per UTF-16 unit. The Worker checks
     // the decoded System Context request against the same limit on both hosts.
     if (path.startsWith("/api/context/system/")) return done('{"do":"api","limit":1572864}');

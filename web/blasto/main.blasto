@@ -1,3 +1,5 @@
+import { importRules, importSource, importRows } from "./import-formats.blasto";
+import { importPreview, importCommit, expireImports, credentialOnly } from "./import.blasto";
 import { memoryCapabilities, memoryCapacity, memoryReply, memoryAck, memoryOutbound, memoryAudit, memoryChange, memoryOpen, memoryHint } from "./system-context.blasto";
 import { contextPatterns, contextCard, contextConflict, contextEntry, contextNewer, contextNormalize, contextSource, contextTopic, contextUtc, globalContextAdmin, systemContextRoute } from "./memory.blasto";
 import { authRoute, isBackchannel } from "./auth.blasto";
@@ -231,6 +233,12 @@ function adapterDecision(op: string, f: Facts): string {
 function decide(op: string, input: string): string {
     if (op === "catalog") return catalog();
     if (const f: Facts = JSON.parse(input)) {
+        if (op === "memory.import.rules") return importRules(f);
+        if (op === "memory.import.source") return importSource(f);
+        if (op === "memory.import.rows") return importRows(f);
+        if (op === "memory.preview") return importPreview(f);
+        if (op === "memory.commit") return importCommit(f);
+        if (op === "memory.expire") return expireImports(f);
         if (op === "memory.patterns") return contextPatterns();
         if (op === "memory.card") return contextCard(f);
         if (op === "memory.hint") return memoryHint(f);
@@ -338,8 +346,8 @@ test(ask("license.answer", '{"/status":"n403","/state":"sactive"}') === '{"ok":{
 test(refused("license.plan", '{"/configured":"shttp://admin.test","/admin/protocol":"shttp:","/admin/open":"b1"}') === true);
 
 // Requests. Another site cannot send writes, and HTTPS pages always get Secure cookies.
-test(ask("edge.open", '{"/method":"sPOST","/type":"sapplication/json","/source":"shttps://evil.test","/url/origin":"shttps://a.test"}') === '{"ok":{"mode":"POST-json-cross","preflight":false}}');
-test(ask("edge.open", '{"/method":"sGET"}') === '{"ok":{"mode":"GET-public","preflight":false}}');
+test(ask("edge.open", '{"/method":"sPOST","/type":"sapplication/json","/source":"shttps://evil.test","/url/origin":"shttps://a.test"}') === '{"ok":{"mode":"POST-json-cross","preview":false,"preflight":false}}');
+test(ask("edge.open", '{"/method":"sGET"}') === '{"ok":{"mode":"GET-public","preview":false,"preflight":false}}');
 test(ask("edge.local", '{"/url/hostname":"sa.test","/url/protocol":"shttp:","/local":"strue"}') === '{"ok":{"local":false,"secure":true}}');
 test(ask("tenant.alarm", '{"/event":"ssuspended"}') === '{"ok":60000}');
 
@@ -422,6 +430,8 @@ test(systemContextRoute("GET", "/context/system/") === "list");
 test(systemContextRoute("POST", "/context/system/abc/pin") === "pin");
 test(systemContextRoute("POST", "/context/system/global/approve") === "approve");
 test(systemContextRoute("POST", "/context/system/import/preview") === "preview");
+test(systemContextRoute("POST", "/context/system/import/commit") === "commit");
+test(systemContextRoute("GET", "/context/system/import/commit") === "missing");
 test(systemContextRoute("GET", "/context/system/sync-status") === "sync-status");
 test(systemContextRoute("DELETE", "/context/system/sync-status") === "missing");
 test(systemContextRoute("PATCH", "/context/system/global") === "missing");
@@ -437,3 +447,6 @@ test(contextConflict("preference", "I prefer tabs", "preference", "Use tabs", fa
 test(contextConflict("goal", "Use tabs", "convention", "Use tabs", true) === "both");
 test(contextConflict("preference", "I prefer tabs", "convention", "Use spaces", true) === "both");
 test(contextConflict("preference", "Unclear", "convention", "Unclear", true) === "both");
+
+test(credentialOnly("Card: [REDACTED]") === true);
+test(credentialOnly("Use a shared calendar. [REDACTED]") === false);

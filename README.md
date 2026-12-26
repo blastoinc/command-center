@@ -62,13 +62,19 @@ npx wrangler dev --local
 
 ### Memory
 
-Open **Memory** to manage your personal entries and read approved company entries. Each tenant has a separate company store. Owners and admins can manage, import and export company entries and approve suggestions. They have no access to anyone else's personal store. **Clear All** affects only the selected scope. Open **Sync status** to see pending clears and retry a sync with one app or all connected apps.
+Open **Memory** to turn automatic learning on or off, add a note, edit it in place or confirm that Blasto should forget it. Personal memory is private. The Company tab appears for teams and workspaces with company entries. Everyone can read and export approved company memories. Owners and admins can also manage them. **Clear all** applies only to the current scope.
+
+Open **Advanced** for filters, pins, forgotten memories, JSON or Markdown exports, and sync status for Core, Vibe, Bots and Pulse. Admins can configure peers here and manage required rules, automatic company learning and suggestions in Company memory.
 
 The [System Context API](contracts/api-v1.json) uses `api_version` `2026-12-22`. `GET /api/context/system` defaults to personal entries. Use `?scope=global` for company entries or `?scope=all` for both. To connect Core as the hub, an owner or admin sets `peers.core_url` and `peer_tokens.core_token` with `PUT /api/context/system/settings`. Vibe, Bots and Pulse use the same key pattern. `GET /api/context/system/settings` returns token presence in `peer_auth`. Send an empty token to remove it.
 
 Use separate peer credentials for each tenant. Outbound sync requires HTTPS and a token. Set `CORE_URL`, `VIBE_URL`, `BOTS_URL` and `PULSE_URL` in the deployment to restrict each destination to a trusted origin. A signed-in user's `POST /api/context/system/sync` with `{"peer":"all"}` sends both scopes. An incoming peer token can push updates for a Core subject but cannot retrieve that person's entries. Send `org_id` to address the receiving tenant, including for personal pushes to tenants other than `default`.
 
-Import up to 128 items per request. Command Center reserves enough space in the Wasm bridge to compare the two local stores with an incoming snapshot. A write that would exceed the store budget returns HTTP 413 before it saves any entries.
+Choose **Import** to paste memories or upload text, Markdown, JSON, Cursor rules or a ChatGPT or Claude export. Review the categories and check the entries to keep. The preview expires after 30 minutes. Blasto screens each entry again after editing. The importer skips credentials, leaves duplicate and forgotten entries unchecked and flags contact details in Company imports.
+
+Clients call `POST /api/context/system/import/preview` with JSON text (up to 1 MiB) or a multipart file (up to 20 MiB). A ZIP may contain up to 2,000 entries and 50 MiB unpacked. Send the returned `preview_id`, matching `scope` and checked `items` to `POST /api/context/system/import/commit`. Each item identifies its zero-based `index` or `candidate_id` and may include revised `content` and `category`. Successful commits consume the preview and sync that scope unless `sync` is false. Previews can contain up to 512 candidates within the program budget.
+
+Command Center reserves enough space in the Wasm bridge to compare the two local stores with an incoming snapshot. A write that would exceed the store budget returns HTTP 413 before it saves any entries.
 
 ## Worker configuration
 

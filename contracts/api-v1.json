@@ -15,7 +15,7 @@
     "id": "command-center.context.v1",
     "api_version": "2026-12-22",
     "discovery": "GET /api/capabilities returns context. GET /api/context/system returns capabilities and can_edit_global.",
-    "access": "A missing scope selects the signed-in user's personal store. Everyone may read approved company entries. Only owners and admins may review suggestions, write, clear, import or export company entries or change peer settings. This includes combined exports.",
+    "access": "A missing scope selects the signed-in user's personal store. Everyone may read and export approved company entries. Only owners and admins may review suggestions, write, clear or import company entries or change peer settings.",
     "errors": "Return forbidden (403) for a denied operation, secret_detected (400) for a company entry containing secrets, confirmation_required (400) for an unconfirmed clear and user_required (400) when personal peer sync lacks a user."
   },
   "intake": {
@@ -33,13 +33,13 @@
   },
   "headers": {
     "type": "object",
-    "description": "For authenticated native clients, including stream connections. Browser sessions use the cc_session cookie. Send application/json for POST, PUT, PATCH and DELETE, including empty objects. If supplied, Origin must match the request origin. The Worker limits body text to 65536 UTF-16 code units except intake submissions (786432) and System Context (524288).",
+    "description": "For authenticated native clients, including stream connections. Browser sessions use the cc_session cookie. Send application/json for POST, PUT, PATCH and DELETE, including empty objects. If supplied, Origin must match the request origin. The Worker limits body text to 65536 UTF-16 code units except intake submissions (786432) and System Context (524288). Import preview also accepts multipart/form-data with a boundary. Preview limits are 1 MiB pasted text, 20 MiB per upload and 21 MiB for the entire request.",
     "required": ["Authorization", "Accept-Language"],
     "properties": {
       "Authorization": {"type": "string", "pattern": "^Bearer .+$", "description": "Blasto Core bearer token, or a custom IDENTITY session when SSO is disabled. POST /api/context/system/sync also accepts a peer token."},
       "X-Surface": {"$ref": "#/$defs/Surface", "deprecated": true, "description": "Ignored. Only a trusted session can bind the surface."},
       "Accept-Language": {"type": "string", "description": "A value starting with es selects Spanish. Other values select English.", "examples": ["en-US", "es-ES"]},
-      "Content-Type": {"const": "application/json"}
+      "Content-Type": {"anyOf": [{"const": "application/json"}, {"type": "string", "pattern": "^multipart/form-data;.*boundary=", "description": "Only for import preview."}]}
     }
   },
   "errors": {
@@ -47,9 +47,9 @@
     "400": {"oneOf": [{"$ref": "#/$defs/RequestFailed"}, {"$ref": "#/$defs/TrustFailure"}, {"$ref": "#/$defs/ContextFailure"}], "description": "Invalid JSON or invalid request."},
     "401": {"oneOf": [{"$ref": "#/$defs/Empty"}, {"$ref": "#/$defs/TrustFailure"}, {"$ref": "#/$defs/ContextFailure"}], "description": "Session or peer rejected."},
     "403": {"oneOf": [{"$ref": "#/$defs/Empty"}, {"$ref": "#/$defs/RequestFailed"}, {"$ref": "#/$defs/SurfaceRequired"}, {"$ref": "#/$defs/TrustFailure"}, {"$ref": "#/$defs/ContextFailure"}], "description": "Missing session surface or failed origin, media type, identity, scope, permission or consent check."},
-    "404": {"oneOf": [{"$ref": "#/$defs/RequestFailed"}, {"$ref": "#/$defs/TrustFailure"}, {"$ref": "#/$defs/ContextFailure"}], "description": "Unknown API route or memory entry."},
+    "404": {"oneOf": [{"$ref": "#/$defs/RequestFailed"}, {"$ref": "#/$defs/TrustFailure"}, {"$ref": "#/$defs/ContextFailure"}], "description": "Unknown API route, memory entry, or unavailable import preview."},
     "409": {"oneOf": [{"$ref": "#/$defs/Empty"}, {"$ref": "#/$defs/RequestFailed"}, {"$ref": "#/$defs/TrustFailure"}], "description": "Stale manifest, revision conflict or invalid resource state. Refresh before retrying."},
-    "413": {"$ref": "#/$defs/Empty", "description": "Request body or resulting System Context store exceeds the program budget."},
+    "413": {"anyOf": [{"$ref": "#/$defs/Empty"}, {"$ref": "#/$defs/ContextFailure"}], "description": "Request body, archive, preview or resulting System Context store exceeds its limit."},
     "429": {"$ref": "#/$defs/TrustFailure"},
     "503": {"oneOf": [{"type": "object", "required": ["error"], "properties": {"error": {"enum": ["model_unavailable", "storage_unavailable", "license_unavailable"]}}}, {"$ref": "#/$defs/TrustFailure"}], "description": "license_unavailable means Admin could not confirm access and no cached grant was usable. storage_unavailable means that the tenant database could not confirm the request. Refresh before retrying a write."}
   },
@@ -160,7 +160,7 @@
     },
     {
       "method": "GET", "path": "/api/context/system/export",
-      "description": "Redact secrets and omit peer credentials. format=markdown returns text/markdown. The global and all scopes require an owner or admin.",
+      "description": "Redact secrets and omit peer credentials. format=markdown returns text/markdown. Members may export approved company entries in global and all scopes.",
       "query": {"$ref": "#/$defs/ContextExportQuery"},
       "request": null, "response": {"$ref": "#/$defs/ContextExport"}
     },
@@ -171,18 +171,18 @@
     },
     {
       "method": "POST", "path": "/api/context/system/import/preview",
-      "description": "Screen entries or text for the chosen scope and return candidates without saving.",
+      "description": "Accept JSON or multipart/form-data. Screen candidates without saving memories. A Company preview requires an owner or admin. Discard raw input and retain only screened candidates for 30 minutes.",
       "request": {"$ref": "#/$defs/ContextImport"}, "response": {"$ref": "#/$defs/ContextPreview"}
     },
     {
       "method": "POST", "path": "/api/context/system/import/commit",
-      "description": "Recheck the submitted candidates and save entries to one scope. Company imports require an owner or admin.",
-      "request": {"$ref": "#/$defs/ContextImport"}, "response": {"$ref": "#/$defs/ContextChange"}
+      "description": "Recheck the current role and save only selected, screened candidates. Company imports require an owner or admin. A preview outside the caller, tenant, scope or lifetime, including a consumed preview, returns 404 not_found. Unknown or repeated candidate references return 400. Sync this scope by default.",
+      "request": {"$ref": "#/$defs/ContextCommitInput"}, "response": {"$ref": "#/$defs/ContextCommit"}
     },
     {
       "method": "POST", "path": "/api/context/system/import",
       "description": "Alias for POST /api/context/system/import/commit.",
-      "request": {"$ref": "#/$defs/ContextImport"}, "response": {"$ref": "#/$defs/ContextChange"}
+      "request": {"$ref": "#/$defs/ContextCommitInput"}, "response": {"$ref": "#/$defs/ContextCommit"}
     },
     {
       "method": "GET", "path": "/api/home",
@@ -759,7 +759,7 @@
       "type": "object", "required": ["ok", "api_version", "error"],
       "properties": {
         "ok": {"const": false}, "api_version": {"const": "2026-12-22"},
-        "error": {"enum": ["invalid_request", "confirmation_required", "user_required", "secret_detected", "unauthorized", "forbidden", "not_found"]}
+        "error": {"enum": ["invalid_request", "confirmation_required", "user_required", "secret_detected", "unauthorized", "forbidden", "not_found", "payload_too_large"]}
       }
     },
     "ContextCapabilities": {
@@ -793,7 +793,7 @@
     },
     "ContextExportQuery": {
       "allOf": [{"$ref": "#/$defs/ContextQuery"}],
-      "properties": {"format": {"enum": ["json", "markdown"], "default": "json", "description": "Markdown always exports active, approved entries in the selected scope. Additional filters apply to JSON."}}
+      "properties": {"format": {"enum": ["json", "markdown"], "default": "json", "description": "Both formats omit forgotten entries unless include_forgotten or include_inactive is true. Additional filters apply to JSON."}}
     },
     "ContextEdit": {
       "type": "object",
@@ -842,11 +842,48 @@
       "type": "object", "required": ["ids"],
       "properties": {"ids": {"type": "array", "items": {"$ref": "#/$defs/ContextId"}}}
     },
+    "ContextImportFormat": {"enum": ["chatgpt_export", "chatgpt_memory", "claude", "cursor", "blasto", "text", "markdown", "json"]},
+    "ContextImportSource": {"enum": ["chatgpt", "claude", "cursor", "blasto", "generic"]},
     "ContextImport": {
-      "type": "object", "anyOf": [{"required": ["entries"]}, {"required": ["text"]}],
+      "type": "object", "anyOf": [{"required": ["entries"]}, {"required": ["text"]}, {"required": ["file"]}],
       "properties": {
-        "scope": {"$ref": "#/$defs/ContextScope"}, "text": {"type": "string", "description": "Up to 128 lines. Blank lines and headings are skipped."},
-        "entries": {"type": "array", "minItems": 1, "maxItems": 128, "items": {"$ref": "#/$defs/ContextInput"}}
+        "scope": {"$ref": "#/$defs/ContextScope"},
+        "format": {"anyOf": [{"const": "auto"}, {"$ref": "#/$defs/ContextImportFormat"}], "default": "auto"},
+        "source": {"anyOf": [{"const": "auto"}, {"$ref": "#/$defs/ContextImportSource"}], "description": "Source alias used when format is absent."},
+        "text": {"type": "string", "description": "Up to 1 MiB of UTF-8 text, Markdown or JSON."},
+        "file": {"type": "string", "format": "binary", "description": "Multipart only. One .txt, .md, .json, .zip, .cursorrules or .mdc up to 20 MiB. A ZIP can contain up to 2000 entries totaling 50 MiB unpacked. Read conversations.json, .cursorrules and .cursor/rules/*.mdc only. Ignore unsafe paths and reject nested archives."},
+        "entries": {"type": "array", "items": {"$ref": "#/$defs/ContextInput"}, "description": "Existing Blasto entries. The explicit destination controls the scope."}
+      }
+    },
+    "ContextCandidate": {
+      "type": "object",
+      "required": ["index", "candidate_id", "category", "content", "status", "selected", "pinned", "confidence", "duplicate_of", "redactions"],
+      "properties": {
+        "index": {"$ref": "#/$defs/ContextCount", "description": "Zero-based within this preview."},
+        "candidate_id": {"type": "string", "pattern": "^c[1-9][0-9]*$"},
+        "category": {"$ref": "#/$defs/ContextCategory"}, "content": {"type": "string", "maxLength": 500},
+        "status": {"enum": ["new", "duplicate", "forgotten_before", "secret_removed", "dropped_secret"]},
+        "selected": {"type": "boolean", "description": "Defaults off for duplicates, forgotten entries and Company contacts. Dropped secrets cannot be selected."},
+        "pinned": {"type": "boolean"}, "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+        "duplicate_of": {"type": ["string", "null"]}, "redactions": {"type": "array", "items": {"enum": ["secret", "contact"]}},
+        "note": {"const": "personal_copy", "description": "A member is importing a Company entry into their own personal store."}
+      }
+    },
+    "ContextCommitInput": {
+      "type": "object", "required": ["preview_id"], "anyOf": [{"required": ["items"]}, {"required": ["selected_indices"]}, {"required": ["indices"]}],
+      "properties": {
+        "preview_id": {"type": "string", "pattern": "^imp_"}, "scope": {"$ref": "#/$defs/ContextScope"}, "sync": {"type": "boolean", "default": true},
+        "items": {"type": "array", "minItems": 1, "description": "Submit only checked candidates. Optional content and category replace the preview values. Unchecked and credential-only items are skipped.",
+          "items": {"anyOf": [
+            {"$ref": "#/$defs/ContextCount"}, {"type": "string", "pattern": "^c[1-9][0-9]*$"},
+            {"type": "object", "anyOf": [{"required": ["index"]}, {"required": ["candidate_id"]}],
+             "properties": {
+               "index": {"$ref": "#/$defs/ContextCount"}, "candidate_id": {"type": "string", "pattern": "^c[1-9][0-9]*$"},
+               "category": {"$ref": "#/$defs/ContextCategory"}, "content": {"type": "string"}, "selected": {"type": "boolean", "default": true}
+             }}
+          ]}},
+        "selected_indices": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/ContextCount"}},
+        "indices": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/ContextCount"}}
       }
     },
     "ContextPeers": {
@@ -901,8 +938,12 @@
     },
     "ContextList": {
       "allOf": [{"$ref": "#/$defs/ContextSettings"}],
-      "required": ["entries"],
-      "properties": {"entries": {"$ref": "#/$defs/ContextEntries"}}
+      "required": ["entries", "multi_user", "has_global"],
+      "properties": {
+        "entries": {"$ref": "#/$defs/ContextEntries"},
+        "multi_user": {"type": "boolean", "description": "Membership from the signed manifest or distinct observed tenant users."},
+        "has_global": {"type": "boolean", "description": "The caller has Company memory available. Either flag enables the scope tabs."}
+      }
     },
     "ContextChange": {
       "allOf": [{"$ref": "#/$defs/ContextResponse"}], "required": ["entries"],
@@ -913,12 +954,32 @@
       }
     },
     "ContextPreview": {
-      "allOf": [{"$ref": "#/$defs/ContextResponse"}], "required": ["entries"],
+      "allOf": [{"$ref": "#/$defs/ContextResponse"}],
+      "required": ["preview_id", "expires_at", "scope", "source", "format_detected", "counts", "items", "candidates", "entries"],
       "properties": {
+        "preview_id": {"type": "string", "pattern": "^imp_"}, "expires_at": {"type": "string", "format": "date-time"},
+        "scope": {"$ref": "#/$defs/ContextScope"}, "source": {"$ref": "#/$defs/ContextImportSource"},
+        "format_detected": {"$ref": "#/$defs/ContextImportFormat"},
+        "counts": {"type": "object", "required": ["new", "duplicate", "forgotten_before", "secret_removed", "dropped_secret", "skipped"],
+          "additionalProperties": {"$ref": "#/$defs/ContextCount"},
+          "description": "Counts by status and skipped input. previously_forgotten and redacted alias forgotten_before and secret_removed."},
+        "items": {"type": "array", "maxItems": 512, "items": {"$ref": "#/$defs/ContextCandidate"}},
+        "candidates": {"type": "array", "items": {"$ref": "#/$defs/ContextCandidate"}, "description": "Alias of items."},
         "entries": {"type": "array", "items": {"$ref": "#/$defs/ContextInput"}},
         "dropped_secret": {"$ref": "#/$defs/ContextCount"},
         "skipped": {"type": "array", "items": {"type": "object", "required": ["index", "status", "selected"],
           "properties": {"index": {"$ref": "#/$defs/ContextCount"}, "status": {"enum": ["dropped_secret", "secret_removed"]}, "selected": {"const": false}}}}
+      }
+    },
+    "ContextCommit": {
+      "allOf": [{"$ref": "#/$defs/ContextChange"}],
+      "required": ["imported_count", "merged_count", "skipped_count", "revision", "scope", "peers", "results"],
+      "properties": {
+        "scope": {"$ref": "#/$defs/ContextScope"},
+        "imported_count": {"$ref": "#/$defs/ContextCount", "description": "New and explicitly revived entries."},
+        "merged_count": {"$ref": "#/$defs/ContextCount", "description": "Existing active entries updated."},
+        "skipped_count": {"$ref": "#/$defs/ContextCount"},
+        "peers": {"$ref": "#/$defs/ContextPeerResults"}, "results": {"$ref": "#/$defs/ContextPeerResults"}
       }
     },
     "ContextExport": {

@@ -90,3 +90,14 @@ test('refuses incomplete memory snapshots, malformed status rows and credentials
   const payload={source_service:'command-center',scope:'all',org_id:'a',revision:0};
   refuses(JSON.stringify({ok:{requests:[{app:'core',url:'https://core.test'}],payload}})+'\n','memory.outbound');
 });
+
+test('refuses incomplete import or cleanup decisions before the host can apply them',()=>{
+  for(const [op,value] of [
+    ['memory.import.rules',{request:1024,patterns:{}}],
+    ['memory.import.source',{source:'claude',format:'claude',decoder:'unknown'}],
+    ['memory.import.rows',{entries:[{content:'Missing fields'}],skipped:0}],
+    ['memory.preview',{status:200,body:{preview_id:'imp_1',items:[]}}],
+    ['memory.commit',{explicit:true,entries:[{content:'Missing fields'}],submitted:1,dropped_secret:0}],
+    ['memory.expire',{remove:[-1],next:''}]
+  ])refuses(JSON.stringify({ok:value})+'\n',op);
+});
