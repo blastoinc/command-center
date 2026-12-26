@@ -316,6 +316,14 @@ it('Link labels can hold brackets',()=>{
   expect(renderMarkdown('[a [b](https://e.test/)')).toBe('<p>[a '+'<a href="https://e.test/" target="_blank" rel="noopener noreferrer">b</a></p>')
 })
 
+it('accepts blockquote markers without a following space',()=>{
+  expect(renderMarkdown('>quoted')).toBe('<blockquote><p>quoted</p></blockquote>')
+  expect(renderMarkdown('>> nested')).toBe('<blockquote><blockquote><p>nested</p></blockquote></blockquote>')
+  expect(renderMarkdown('>quoted\n>still')).toBe('<blockquote><p>quoted still</p></blockquote>')
+  expect(hasMarkdown('>quoted')).toBe(true)
+  expect(hasMarkdown('>> nested')).toBe(true)
+})
+
 it('A new block ends a table',()=>{
   const table='Name | Value\n--- | ---\na | b\n'
   const html='<table><thead><tr><th>Name</th><th>Value</th></tr></thead><tbody><tr><td>a</td><td>b</td></tr></tbody></table>'

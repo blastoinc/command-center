@@ -45,8 +45,8 @@ function heading(line){
 }
 
 function quote(line){
-  const match=/^ {0,3}&gt;(?: (.*)|$)/.exec(line);
-  return match?match[1]??'':null;
+  const match=/^ {0,3}&gt; ?(.*)$/.exec(line);
+  return match?match[1]:null;
 }
 
 function bullet(line){
@@ -530,7 +530,7 @@ export function renderMarkdown(source){
 
 export function hasMarkdown(source){
   const text=String(source??'');
-  return /(^|\n) {0,3}(#{1,6}\s|[-*+]\s|\d{1,9}\.\s|>\s|```|~~~|\|.+\|)/.test(text)||
+  return /(^|\n) {0,3}(#{1,6}\s|[-*+]\s|\d{1,9}\.\s|>|```|~~~|\|.+\|)/.test(text)||
     /(^|\n)[^\n]*\|[^\n]*\n[ \t]*\|?[ \t]*:?-+:?[ \t]*(\||\n|$)/.test(text)||
     /\S( {2,}|\\)\n[ \t]*\S|\\[*_`~#[]/.test(text)||
     /(\*\*|__|~~|`|\[[^\]]+\]\([^)]+\)|https?:\/\/|mailto:)/i.test(text)||
