@@ -16,6 +16,7 @@ import {SignIn,SignInErrorBanner,clearSignedOut,markSignedOut,shouldAutoSignIn,s
 import {ActionButton,StatusStrip,SubmitButton,ThemeControl,explain,kit,mayLeave,submitForm} from './ui'
 import {AccountMenu,MenuButton,NavSheet,TopBar} from './shell'
 import {themeSync} from './theme'
+import {TICK,freshness} from './live'
 import './panels.js'
 import './styles.css'
 
@@ -77,6 +78,7 @@ function App(){
   const [section,setSection]=useState<string|null>(null)
   const [updated,setUpdated]=useState(0)
   const [live,setLive]=useState(true)
+  const [visible,setVisible]=useState(()=>!document.hidden)
   const [leaving,setLeaving]=useState(false)
   const current=useRef<Home|null>(null)
   const drawer=useRef<HTMLElement>(null)
@@ -84,6 +86,8 @@ function App(){
   const sequence=useRef(0)
   const latest=useRef<Promise<boolean>>(Promise.resolve(false))
   const ready=useRef(false)
+  const streaming=useRef(true)
+  const [updates]=useState(()=>freshness(early=>latest.current=load(early)))
   function open(screen:Screen|null){
     if(screen) panels.current?.close()
     setScreen(screen)
@@ -95,11 +99,13 @@ function App(){
     setHome(null)
   }
   /** Resolves after the newest home has loaded, even if another refresh started meanwhile. */
-  function refresh(){return latest.current=load()}
-  async function load():Promise<boolean>{
+  function refresh(early?:Promise<unknown>){return updates.now(early)}
+  /** early is a home request that is already on its way. */
+  async function load(early?:Promise<unknown>):Promise<boolean>{
     const id=++sequence.current
+    const capabilities=request('GET','/capabilities').then(discoverTrust).catch(()=>undefined)
     try{
-      const h=await request('GET','/home') as Home
+      const h=await (early??request('GET','/home')) as Home
       if(id!==sequence.current)return latest.current
       if(JSON.stringify(current.current?.me)!==JSON.stringify(h.me)||
         JSON.stringify(current.current?.modules)!==JSON.stringify(h.modules)) {
@@ -109,7 +115,7 @@ function App(){
       } else h.trust=current.current?.trust
       current.current=h
       setHome(h);setFailed(false);setAuth(null);setSignInError('');setUpdated(Date.now())
-      void request('GET','/capabilities').then(discoverTrust).catch(()=>undefined).then(trust=>{
+      void capabilities.then(trust=>{
         if(id!==sequence.current||JSON.stringify(trust)===JSON.stringify(h.trust))return
         setScreen(null)
         current.current={...h,trust}
@@ -152,11 +158,14 @@ function App(){
     location.assign(logout.logout_url)
   }
   async function boot(){
+    // Most visits are signed in, so the home does not wait for the session answer. Signed out, it is a plain 401.
+    const early=request('GET','/home')
+    early.catch(()=>{})
     try{
       const me=await request('GET','/auth/session') as Auth
       if(me.authenticated){
         clearSignedOut()
-        await refresh()
+        await refresh(early)
         return
       }
       if(shouldAutoSignIn({sso_silent_check:me.sso_silent_check,signInError,silentChecked,signedOut:wasSignedOut()})){
@@ -169,32 +178,47 @@ function App(){
         return
       }
     }catch{}
-    await refresh()
+    await refresh(early)
   }
   // Leaving a changed form asks first.
   const go=(next:()=>void)=>()=>{if(mayLeave(t))next()}
   useEffect(()=>{
     kit().initTheme({onChange:theme.save})
-    panels.current=factory(drawer.current!,request,refresh,()=>current.current,t,open,
+    panels.current=factory(drawer.current!,request,()=>refresh(),()=>current.current,t,open,
       {explain:error=>explain(error,t),mayLeave:()=>mayLeave(t),onSection:setSection})
     void boot().finally(()=>{ready.current=true})
-    const timer=setInterval(()=>{if(ready.current)void refresh()},30000)
-    return ()=>clearInterval(timer)
+    const timer=setInterval(()=>{if(ready.current)updates.tick(streaming.current&&current.current!==null)},TICK)
+    function look(){
+      setVisible(!document.hidden)
+      if(ready.current&&!document.hidden)updates.signal()
+    }
+    document.addEventListener('visibilitychange',look)
+    return ()=>{
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange',look)
+    }
   },[])
   const signedIn=home!==null
   const user=home?home.me.tenant_id+'/'+home.me.user_id:''
   useEffect(()=>{void theme.signedIn(user)},[user])
   useEffect(()=>{
-    // A stream that receives 401 never reconnects, so open one per signed-in period.
-    if(!signedIn)return
+    // A stream that receives 401 never reconnects, so open one per signed-in period. A hidden tab needs none.
+    if(!signedIn||!visible)return
     const stream=new EventSource('/api/sync/stream')
-    let lost=0
-    stream.onmessage=refresh
-    stream.onopen=()=>{clearTimeout(lost);setLive(true)}
+    let lost=0,first=true
+    const report=(on:boolean)=>{streaming.current=on;setLive(on)}
+    // Each connection starts with a signal. The first one follows the load that opened this stream.
+    // Later ones follow a gap, so they always count.
+    stream.onmessage=()=>{
+      if(first)updates.greeting()
+      else updates.signal()
+      first=false
+    }
+    stream.onopen=()=>{clearTimeout(lost);report(true)}
     // The server ends each stream after 55 seconds. Report only a gap that lasts.
-    stream.onerror=()=>{clearTimeout(lost);lost=window.setTimeout(()=>setLive(false),8000)}
+    stream.onerror=()=>{clearTimeout(lost);lost=window.setTimeout(()=>report(false),8000)}
     return ()=>{clearTimeout(lost);stream.close()}
-  },[signedIn])
+  },[signedIn,visible])
   const page=screen?'trust':section??(home?'home':auth?'signIn':'')
   const pageLink=(name:string,action:()=>void)=><button type="button" key={name} className="nav-item"
     aria-current={page===name?'page':undefined} onClick={go(action)}>{t(name)}</button>
@@ -232,6 +256,7 @@ function App(){
     </NavSheet>
     <main>
     {leaving&&<StatusStrip kind="info" label={t('signingOut')} lang={lang} progress/>}
+    {!home&&!auth&&!failed&&!leaving&&<StatusStrip kind="info" label={t('loading')} lang={lang} progress/>}
     {failed&&<section className="signin card">
       {failed==='license_unavailable'?<p role="alert">{t(failed)}</p>:
         <SignInErrorBanner error={signInError||'network'} t={t}/>}

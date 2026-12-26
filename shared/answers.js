@@ -168,7 +168,8 @@ const answers={
   'adapter.smtp':setting({tls:flag,port:count,starttls:flag}),
   'adapter.identity':setting(),
   'adapter.open':yes,
-  'adapter.route':step({health:any,missing:any,api:shape({limit:count}),file:shape({path:filled,type:filled})})
+  'adapter.reply':step({send:any,unchanged:any}),
+  'adapter.route':step({health:any,missing:any,api:shape({limit:count}),file:shape({path:filled,type:filled,cache:filled})})
 };
 
 const json=value=>{try{return JSON.parse(value);}catch{return undefined;}};

@@ -89,7 +89,9 @@ globalThis.createPanels = function createPanels(root,call,refresh,getHome,transl
         btn('cancel',()=>back?back():close())));
   }
   async function finish(reply,retry,force) {
-    await refresh();
+    // An answer does not depend on the home, so it shows while the home loads.
+    const loaded=refresh();
+    if(!reply.text) await loaded;
     // The session ended or changed, which closed this drawer.
     if(!getHome()) return;
     if(reply.text) {

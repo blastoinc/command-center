@@ -38,6 +38,23 @@
     "web_list":"Always show all six apps in the order above, signed in or out. Use a web_url from GET /api/entitlements when there is one. Fill every other app from BlastoUI.getDefaultApps: *.dev.blasto.dev on development hosts and *.blasto.dev everywhere else. On localhost Command Center keeps its own origin. A missing session, 401, network error or empty list shows the full public list. The list grants no access, because each app checks its own session.",
     "tests":["shared/test/app-switcher.test.js","web/test/switcher.test.tsx","web/test/app.test.tsx","web/test/billing.test.tsx","web/test/sso.test.ts","web/test/native.test.ts"]
   },
+  "delivery":{
+    "rule":"web/blasto/adapters.blasto fileCache and fileReply",
+    "hosts":{"cloudflare":"web/public/_headers","node":"web/worker/server.ts"},
+    "assets":{"path":"/assets/*","cache_control":"public, max-age=31536000, immutable","rule":"Holds only files that the build names after their content. Never put an unhashed file there."},
+    "icons":{"path":"/repo-icons/*","cache_control":"public, max-age=300, stale-while-revalidate=86400","rule":"Send an ETag and answer 304 for an unchanged file."},
+    "never_stored":"Pages, API answers, missing files and every other path: no-store.",
+    "tests":["web/test/delivery.test.ts"]
+  },
+  "live_updates":{
+    "source":["web/src/live.ts","web/src/main.tsx","web/src/trust.tsx","web/src/panels.js"],
+    "start":"Request the home beside GET /api/auth/session and use it only after the session answer. Show a loading status until the home, the sign-in card or an error is ready.",
+    "signals":"Signals never overlap. Those that arrive during a load share one more load after it. An action reads at once. The greeting of a newly opened stream is skipped beside a load that runs or ended less than two seconds ago. The greeting after a reconnect always counts.",
+    "poll_seconds":{"with_stream":90,"without_stream":30,"trust_drawer":15},
+    "hidden_tab":"Close the stream and stop polling. Read again at once when the tab is shown.",
+    "answers":"Show a Chief of Staff answer before the home loads again. Close it if that load ends the session or changes the principal or modules.",
+    "tests":["web/test/live.test.tsx","web/test/app.test.tsx"]
+  },
   "ui":{
     "kit":{
       "source":"blastoinc/branding/ui","version":"2.1.0","path":"web/src/blasto-ui",
