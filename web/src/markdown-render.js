@@ -152,6 +152,7 @@ function parseBlocks(lines,depth=0){
         const text=[next.text];
         i++;
         while(i<lines.length&&lines[i].trim()&&!isBlockStart(lines[i],lines[i+1])&&
+          !fence(lines[i].trimStart())&&
           !(bullet(lines[i])||numbered(lines[i]))){
           text.push(lines[i]);
           i++;

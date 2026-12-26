@@ -237,6 +237,8 @@ it('keeps code blocks inside the list item they belong to',()=>{
     expect(box.querySelector('li pre code')!.textContent).toBe(code)
   }
   expect(renderMarkdown('- Run\n  ```\n  a')).toBe('<ul><li>Run<pre><code>a</code></pre></li></ul>')
+  expect(renderMarkdown('- Run:\n    ```sh\n    echo one\n    echo two\n    ```')).toBe(
+    '<ul><li>Run:<pre><code>echo one\necho two</code></pre></li></ul>')
   expect(renderMarkdown('- One\n\nText')).toBe('<ul><li>One</li></ul><p>Text</p>')
 })
 
