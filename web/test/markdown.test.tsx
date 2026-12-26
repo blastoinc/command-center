@@ -347,3 +347,16 @@ it('Code can open right after a list marker',()=>{
 it('The indentation of a code fence is not part of the code',()=>{
   expect(renderMarkdown('  ```sh\n  npm ci\n    npm test\n  ```')).toBe('<pre><code>npm ci\n  npm test</code></pre>')
 })
+
+it('Code left open in a list item ends with the item',()=>{
+  expect(renderMarkdown('- Run:\n  ```\n  echo one\n- Verify')).toBe('<ul><li>Run:<pre><code>echo one</code></pre></li><li>Verify</li></ul>')
+  expect(renderMarkdown('- ```\n  a\n\n  b\n\n# Next')).toBe('<ul><li><pre><code>a\n\nb</code></pre></li></ul><h1>Next</h1>')
+  expect(renderMarkdown('- a\n  - b\n    ```\n    x\n  - c\n- d')).toBe('<ul><li>a<ul><li>b<pre><code>x</code></pre></li><li>c</li></ul></li><li>d</li></ul>')
+})
+
+it('Marks inside a link do not close emphasis around it',()=>{
+  const link=(href: string,label: string)=>'<a href="'+href+'" target="_blank" rel="noopener noreferrer">'+label+'</a>'
+  expect(renderMarkdown('_Get [build](https://e.test/release_) here_')).toBe('<p><em>Get '+link('https://e.test/release_','build')+' here</em></p>')
+  expect(renderMarkdown('~~a [b](https://e.test/ "t~~") c~~')).toBe('<p><del>a '+link('https://e.test/','b')+' c</del></p>')
+  expect(renderMarkdown('**a [b**](https://e.test/x) c**')).toBe('<p><strong>a '+link('https://e.test/x','b**')+' c</strong></p>')
+})

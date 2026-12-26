@@ -153,14 +153,16 @@ function parseBlocks(lines,depth=0){
         const code=fence(next.text);
         const text=code?[]:[next.text];
         const nested=code?[' '.repeat(lines[i].length-next.text.length)+next.text]:[];
-        // Code keeps its blank lines and its own indentation until the fence closes.
+        // Code keeps its blank lines and its own indentation until the fence closes or the item ends.
         const takeCode=open=>{
           while(i<lines.length){
             const close=closes(lines[i].trimStart(),open);
+            if(!close&&lines[i].trim()&&indentOf(lines[i])<=next.indent) break;
             nested.push(lines[i]);
             i++;
-            if(close) break;
+            if(close) return;
           }
+          while(!nested[nested.length-1].trim()){nested.pop();i--;}
         };
         i++;
         if(code) takeCode(code);
@@ -269,10 +271,10 @@ function ticks(source,i){
   return size;
 }
 
-function takeUntil(source,start,mark){
+function takeUntil(source,start,mark,links){
   let i=start;
   while(i<source.length){
-    const after=Math.max(skipEscape(source,i),skipCode(source,i));
+    const after=Math.max(skipEscape(source,i),skipCode(source,i),skipLink(links,i));
     if(after>i){i=after;continue;}
     if(source.startsWith(mark,i)) return i;
     i++;
@@ -280,7 +282,6 @@ function takeUntil(source,start,mark){
   return null;
 }
 
-/** The length of a run of marks. Emphasis never needs more than three, so counting stops there. */
 /** Pairs each [ with its own ], so a label can hold brackets. A link inside a label wins over the outer one. */
 function bracketEnds(source){
   const ends=new Map();
@@ -298,6 +299,38 @@ function bracketEnds(source){
   return ends;
 }
 
+/** Pairs each ( with its own ). A backslash hides the next character. */
+function parenEnds(source){
+  const ends=new Map();
+  const open=[];
+  for(let i=0;i<source.length;i++){
+    if(source[i]==='\\') i++;
+    else if(source[i]==='(') open.push(i);
+    else if(source[i]===')'&&open.length) ends.set(open.pop(),i);
+  }
+  return ends;
+}
+
+/** Each [label](address) by where it starts. An address that is not safe has no href. */
+function findLinks(source){
+  const links=new Map();
+  if(!source.includes('](')) return links;
+  const parens=parenEnds(source);
+  for(const [start,labelEnd] of bracketEnds(source)){
+    if(labelEnd===start+1||source[labelEnd+1]!=='(') continue;
+    const end=parens.get(labelEnd+1);
+    if(end>labelEnd+2) links.set(start,{labelEnd,end,href:safeHref(linkDestination(source.slice(labelEnd+2,end)))});
+  }
+  return links;
+}
+
+/** The end of the link at i, or -1. Marks inside a link never close emphasis outside it. */
+function skipLink(links,i){
+  const link=links.get(i);
+  return link?.href?link.end+1:-1;
+}
+
+/** The length of a run of marks. Emphasis never needs more than three, so counting stops there. */
 function delimRun(source,i,ch){
   let n=0;
   while(n<3&&source[i+n]===ch) n++;
@@ -320,26 +353,26 @@ function canClose(source,i,run){
 const MAX_EMPHASIS=12;
 
 // found remembers each search of one text. Without it, unclosed marks repeat the same searches until the page freezes.
-function findClose(source,start,ch,need,found,depth=0){
+function findClose(source,start,ch,need,found,links,depth=0){
   if(depth>MAX_EMPHASIS) return null;
   const key=start+ch+need;
-  if(!found.has(key)) found.set(key,searchClose(source,start,ch,need,found,depth));
+  if(!found.has(key)) found.set(key,searchClose(source,start,ch,need,found,links,depth));
   return found.get(key);
 }
 
-function searchClose(source,start,ch,need,found,depth){
+function searchClose(source,start,ch,need,found,links,depth){
   let i=start;
   // Marks still open inside this text. Too many ends the search, so unclosed marks cannot each scan the whole text.
   let opened=0,others=0;
   while(i<source.length){
-    const after=Math.max(skipEscape(source,i),skipCode(source,i));
+    const after=Math.max(skipEscape(source,i),skipCode(source,i),skipLink(links,i));
     if(after>i){i=after;continue;}
     if(source[i]!==ch){i++;continue;}
     const run=delimRun(source,i,ch);
     const innerNeed=run>=3?3:run>=2?2:1;
     const opens=canOpen(source,i,run);
     if(innerNeed!==need&&opens){
-      const inner=findClose(source,i+innerNeed,ch,innerNeed,found,depth+1);
+      const inner=findClose(source,i+innerNeed,ch,innerNeed,found,links,depth+1);
       if(inner!=null&&inner>i+innerNeed){
         i=inner+innerNeed;
         continue;
@@ -357,19 +390,6 @@ function searchClose(source,start,ch,need,found,depth){
     i+=run;
   }
   return null;
-}
-
-function closeParen(source,start){
-  let depth=0;
-  for(let i=start;i<source.length;i++){
-    if(source[i]==='\\'){i++;continue;}
-    if(source[i]==='(') depth++;
-    else if(source[i]===')'){
-      if(depth===0) return i;
-      depth--;
-    }
-  }
-  return -1;
 }
 
 function linkDestination(raw){
@@ -400,7 +420,7 @@ function trimAddress(value){
 function parseInline(source,allowLinks=true){
   const nodes=[];
   let i=0;
-  let brackets=null;
+  const links=allowLinks?findLinks(source):new Map();
   const found=new Map();
   const pushText=text=>{
     if(!text) return;
@@ -429,7 +449,7 @@ function parseInline(source,allowLinks=true){
       continue;
     }
     if(source.startsWith('~~',i)){
-      const end=takeUntil(source,i+2,'~~');
+      const end=takeUntil(source,i+2,'~~',links);
       if(end!=null&&end>i+2){
         nodes.push({type:'del',children:parseInline(source.slice(i+2,end),allowLinks)});
         i=end+2;
@@ -446,7 +466,7 @@ function parseInline(source,allowLinks=true){
       }
       const open=(need,kind)=>{
         if(run<need) return false;
-        const end=findClose(source,i+need,ch,need,found);
+        const end=findClose(source,i+need,ch,need,found,links);
         if(end==null||end<=i+need) return false;
         const child=parseInline(source.slice(i+need,end),allowLinks);
         if(kind==='both') nodes.push({type:'em',children:[{type:'strong',children:child}]});
@@ -456,24 +476,12 @@ function parseInline(source,allowLinks=true){
       };
       if(open(3,'both')||open(2,'strong')||open(1,'em')) continue;
     }
-    if(allowLinks&&source[i]==='['){
-      brackets??=bracketEnds(source);
-      const labelEnd=brackets.get(i);
-      if(labelEnd!=null&&labelEnd>i+1&&source[labelEnd+1]==='('){
-        const hrefEnd=closeParen(source,labelEnd+2);
-        if(hrefEnd>labelEnd+2){
-          const href=safeHref(linkDestination(source.slice(labelEnd+2,hrefEnd)));
-          const label=source.slice(i+1,labelEnd);
-          if(href){
-            nodes.push({type:'link',href,children:parseInline(label,false)});
-            i=hrefEnd+1;
-            continue;
-          }
-          pushText(source.slice(i,hrefEnd+1));
-          i=hrefEnd+1;
-          continue;
-        }
-      }
+    const link=links.get(i);
+    if(link){
+      if(link.href) nodes.push({type:'link',href:link.href,children:parseInline(source.slice(i+1,link.labelEnd),false)});
+      else pushText(source.slice(i,link.end+1));
+      i=link.end+1;
+      continue;
     }
     const auto=allowLinks?/^(https?:\/\/[^\s<]+|mailto:[^\s<]+)/i.exec(source.slice(i)):null;
     if(auto&&(i===0||/[\s(]/.test(source[i-1]))){
