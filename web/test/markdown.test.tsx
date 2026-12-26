@@ -127,6 +127,11 @@ it('does not treat Markdown markers inside code as markup',()=>{
 it('detects Markdown and leaves plain descriptions unchanged',()=>{
   expect(hasMarkdown('Export CSV')).toBe(false)
   expect(hasMarkdown('**Export** CSV')).toBe(true)
+  expect(hasMarkdown('This is *important*')).toBe(true)
+  expect(hasMarkdown('This is _important_')).toBe(true)
+  expect(hasMarkdown('file_name stays plain')).toBe(false)
+  act(()=>root.render(<MarkdownBody text="This is *important*"/>))
+  expect(find('#root em').textContent).toBe('important')
   act(()=>root.render(<MarkdownBody text="Export CSV"/>))
   expect(find('#root p').textContent).toBe('Export CSV')
   expect(find('#root .markdown')).toBeNull()
@@ -188,6 +193,25 @@ it('renders Markdown in bug and feature descriptions and keeps unsafe HTML inert
   expect(find('#root .markdown code').textContent).toBe('code')
   expect(find('#root a')).toBeNull()
   expect(find('#root').textContent).toContain('[CSV](javascript:alert(1))')
+})
+
+it('keeps emphasis around code spans, angled destinations and nested list continuations',()=>{
+  const html=renderMarkdown([
+    '**Run `a**b` now**',
+    '',
+    '[docs](<https://example.com/guide>)',
+    '',
+    '- Parent',
+    '  - Child A',
+    '    still A',
+    '  - Child B'
+  ].join('\n'))
+  expect(html).toContain('<strong>Run <code>a**b</code> now</strong>')
+  expect(html).toContain('href="https://example.com/guide"')
+  expect(html).toContain('>docs</a>')
+  expect(html).toContain('<li>Child A still A</li>')
+  expect(html).toContain('<li>Child B</li>')
+  expect(html).not.toContain('<p>still A</p>')
 })
 
 it('keeps very deep quotes as text instead of failing',()=>{
