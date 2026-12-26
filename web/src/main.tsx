@@ -11,8 +11,8 @@ import helpEn from '../docs/en.md?raw'
 import helpEs from '../docs/es.md?raw'
 import {preferredLanguage} from './locale'
 import {Guardrails,discoverTrust,type Flags,type Screen} from './trust'
-import {SignIn,SignInErrorBanner,clearSignInGuards,markSignedOut,markSsoAttempted,shouldAutoSignIn,silentLoginUrl,
-  takeSignInError,takeSilentCheck,wasSignedOut,wasSsoAttempted,type Auth} from './signin'
+import {SignIn,SignInErrorBanner,clearSignedOut,markSignedOut,shouldAutoSignIn,silentLoginUrl,
+  takeSignInError,takeSilentCheck,wasSignedOut,type Auth} from './signin'
 import {ActionButton,StatusStrip,SubmitButton,ThemeControl,explain,kit,mayLeave,submitForm} from './ui'
 import {AccountMenu,MenuButton,NavSheet,TopBar} from './shell'
 import {themeSync} from './theme'
@@ -75,7 +75,6 @@ function App(){
   const [prompt,setPrompt]=useState('')
   const [screen,setScreen]=useState<Screen|null>(null)
   const [section,setSection]=useState<string|null>(null)
-  const [apps,setApps]=useState<SwitcherState['entitled_apps']>([])
   const [updated,setUpdated]=useState(0)
   const [live,setLive]=useState(true)
   const [leaving,setLeaving]=useState(false)
@@ -156,13 +155,11 @@ function App(){
     try{
       const me=await request('GET','/auth/session') as Auth
       if(me.authenticated){
-        clearSignInGuards()
+        clearSignedOut()
         await refresh()
         return
       }
-      if(shouldAutoSignIn({authenticated:me.authenticated,sso_enabled:me.sso_enabled,signInError,
-        silentChecked,signedOut:wasSignedOut(),attempted:wasSsoAttempted()})){
-        markSsoAttempted()
+      if(shouldAutoSignIn({sso_silent_check:me.sso_silent_check,signInError,silentChecked,signedOut:wasSignedOut()})){
         location.assign(silentLoginUrl(me.sso_login_url))
         return
       }
@@ -211,18 +208,14 @@ function App(){
   const reportIssue=()=>setReport('bugs')
   const guide=lang==='es'?helpEs:helpEn
   return <>
-    <TopBar t={t} signedIn={!!home} signOut={signOut}
-      switcher={<AppSwitcher key={JSON.stringify(home?.me)} session={home?.modules??null} load={loadSwitcher} t={t} onApps={setApps}/>}
-      nav={<>
-        <span className="topbar-title"><span className="topbar-module">Command Center{page&&' · '}</span>{t(page)}</span>
-        <MenuButton t={t}/>
-        <AccountMenu t={t}>
-          {home&&<p className="scopes">{[t(home.me.role),...home.me.store_ids,...home.me.team_ids].join(' · ')}</p>}
-          <button type="button" className="nav-item" onClick={go(()=>panels.current?.help(guide))}>{t('help')}</button>
-          {utilities}
-        </AccountMenu>
-      </>}/>
-    <NavSheet apps={home?apps:[]} t={t}>
+    <TopBar t={t} menu={<MenuButton t={t}/>} title={t(page)} signOut={home?signOut:undefined}
+      switcher={<AppSwitcher key={JSON.stringify(home?.me)} session={home?.modules??null} load={loadSwitcher} t={t}/>}
+      account={<AccountMenu t={t}>
+        {home&&<p className="scopes">{[t(home.me.role),...home.me.store_ids,...home.me.team_ids].join(' · ')}</p>}
+        <button type="button" className="nav-item" onClick={go(()=>panels.current?.help(guide))}>{t('help')}</button>
+        {utilities}
+      </AccountMenu>}/>
+    <NavSheet t={t}>
       <nav aria-label={t('pages')}>
         <p className="eyebrow">{t('pages')}</p>
         {home&&<>

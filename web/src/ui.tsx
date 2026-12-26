@@ -10,6 +10,10 @@ type ActionOptions={
   pendingLabel?:string,successLabel?:string,toast?:boolean|string,
   onSuccess?:(value:unknown)=>void,onError?:(error:unknown)=>void
 }
+export type SwitcherApp={
+  id:string,name:string,icon_key:string,web_url:string,uri_scheme:string|null,sso_handoff:boolean,description:string
+}
+export type SwitcherControl={close():void,destroy():void}
 type Kit={
   runAction(button:HTMLButtonElement,task:()=>unknown,opts?:ActionOptions):Promise<{ok:boolean}>
   toast(message:string,opts?:{kind?:'success'|'info'|'warning'|'error',durationMs?:number}):{dismiss():void}
@@ -17,6 +21,8 @@ type Kit={
   hasUnsavedChanges():boolean
   initNavSheet(sheet:HTMLElement):void
   closeNavSheet():void
+  getDefaultApps(opts?:{hostname?:string}):SwitcherApp[]
+  initAppSwitcher(opts:{trigger:HTMLElement,currentApp:string,apps:SwitcherApp[]}):SwitcherControl
   setPreference(pref:Theme,opts?:{notify:boolean}):Theme
   initTheme(opts:{onChange:(pref:Theme)=>void}):Theme
   syncThemeControls():void

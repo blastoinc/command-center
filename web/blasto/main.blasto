@@ -284,10 +284,16 @@ test(refused("identity.header", '{"/header/alg":"sRS256","/header/kid":"sk","/he
 test(refused("identity.issuer", '{"/env/CORE_SSO_URL":"shttp://core.test","/url/protocol":"shttp:","/url/plain":"b1"}') === true);
 test(ask("identity.authorize", '{"/env/CORE_SSO_URL":"shttps://core.test","/origin":"shttps://command.test","/state":"sstate","/nonce":"snonce","/code_challenge":"schallenge","/prompt":"snone"}').includes("prompt=none") === true);
 test(ask("identity.authorize", '{"/env/CORE_SSO_URL":"shttps://core.test","/origin":"shttps://command.test","/state":"sstate","/nonce":"snonce","/code_challenge":"schallenge","/prompt":"slogin"}').includes("prompt=login") === false);
-test(ask("identity.silent", '{"/state":"b1","/error":"slogin_required"}') === '{"ok":{"location":"/?sso=checked"}}');
-test(ask("identity.silent", '{"/state":"b1","/error":"sinteraction_required"}') === '{"ok":{"location":"/?sso=checked"}}');
+test(ask("identity.silent", '{"/state":"b1","/error":"slogin_required"}') === '{"ok":{"location":"/?sso=checked","cooldown":true}}');
+test(ask("identity.silent", '{"/state":"b1","/error":"sinteraction_required"}') === '{"ok":{"location":"/?sso=checked","cooldown":true}}');
 test(ask("identity.silent", '{"/state":"b1","/error":"saccess_denied"}') === '{"ok":null}');
 test(ask("identity.silent", '{"/state":"b0","/error":"slogin_required"}') === '{"ok":null}');
+test(ask("identity.cookie", '{"/name":"scooldown"}') === '{"ok":{"name":"blasto_sso_cooldown","attributes":"; Path=/; HttpOnly; SameSite=Lax; Max-Age=90"}}');
+test(ask("identity.cookie", '{"/name":"scooldown","/clear":"b1"}').includes("Max-Age=0") === true);
+test(ask("identity.session", '{"/enabled":"b1"}').includes('"sso_silent_check":true') === true);
+test(ask("identity.session", '{"/enabled":"b1","/cooldown":"b1"}').includes('"sso_silent_check":false') === true);
+test(ask("identity.session", '{"/enabled":"b0"}').includes('"sso_silent_check":false') === true);
+test(ask("identity.session", '{"/enabled":"b1","/claims":"o"}').includes('"sso_silent_check":false') === true);
 test(refused("identity.discovery", '{"/env/CORE_SSO_URL":"shttps://core.test","/discovery/issuer":"shttps://core.test","/discovery/jwks_uri":"shttps://evil.test/keys"}') === true);
 
 // Licenses. Suspend at the deadline and trust a signature only for its own tenant.

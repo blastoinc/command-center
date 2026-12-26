@@ -58,7 +58,7 @@
     },
     {
       "method": "GET", "path": "/api/auth/sso/callback", "public": true,
-      "description": "Redirect URI to register in Core. Sets the cc_session cookie and returns 302 to /. A silent check that Core cannot complete returns 302 to /?sso=checked. Returns 403 access_denied without access to Command Center. Browser navigations that fail redirect to /?signin_error= with a public error code. Other clients receive AuthFailed.",
+      "description": "Redirect URI to register in Core. Sets the cc_session cookie and returns 302 to /. A silent check that Core cannot complete sets the 90-second blasto_sso_cooldown cookie and returns 302 to /?sso=checked. A successful sign-in clears that cookie. Returns 403 access_denied without access to Command Center. Browser navigations that fail redirect to /?signin_error= with a public error code. Other clients receive AuthFailed.",
       "request": null, "response": {"$ref": "#/$defs/Empty"}
     },
     {
@@ -385,10 +385,11 @@
       }
     },
     "AuthState": {
-      "type": "object", "required": ["authenticated", "sso_enabled", "sso_login_url", "user"],
+      "type": "object", "required": ["authenticated", "sso_enabled", "sso_login_url", "sso_silent_check", "user"],
       "properties": {
         "authenticated": {"type": "boolean"}, "sso_enabled": {"type": "boolean"},
         "sso_login_url": {"const": "/api/auth/sso/login"},
+        "sso_silent_check": {"type": "boolean", "description": "Whether a browser may start a silent Core check now. False with a session, without Core sign-in and for 90 seconds after a silent check found no Core session. Native apps can ignore it."},
         "user": {"oneOf": [{"$ref": "#/$defs/AuthUser"}, {"type": "null"}]}
       }
     },

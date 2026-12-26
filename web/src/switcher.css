@@ -1,75 +1,31 @@
-/* App switcher, page title, menu and account in the shared top bar. Colors come from blasto-ui.css. */
+/* Quick jump, menu extras and account on top of the shared top bar. Bar, switcher and app rows are styled by blasto-ui.css. */
 .app-header{font:var(--blasto-text-base)/20px var(--blasto-font-body)}
-.app-header>.app-switcher{position:relative;flex:none;min-width:44px}
-.blasto-topbar-nav{display:flex;align-items:center;gap:8px;flex:1 1 auto;min-width:0}
-.blasto-topbar-nav .topbar-title{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
-.blasto-topbar-signout{margin-left:auto;flex:none;min-height:44px;padding:0 12px;white-space:nowrap}
-.app-option img,.nav-item img{flex:none;border-radius:var(--blasto-radius-tile)}
-.app-header button.app-grid{
-  display:inline-grid;place-items:center;flex:none;width:44px;height:44px;min-width:44px;min-height:44px;padding:0;
-  border:1px solid transparent;border-radius:var(--blasto-radius-md);background:transparent;color:var(--blasto-ink);cursor:pointer
-}
-.app-header button.app-grid:hover{background:var(--blasto-surface-hover)}
-.app-header button.app-grid[aria-expanded=true]{background:var(--blasto-module-soft);border-color:var(--blasto-module-border);color:var(--blasto-module-accent-text)}
-.app-grid-icon{display:block}
-.app-menu,.account-menu,.app-header dialog{
+.account-menu,.app-header dialog{
   background:var(--blasto-surface-raised);color:var(--blasto-ink);border:1px solid var(--blasto-line-strong);
   box-shadow:var(--blasto-shadow-overlay);overflow:auto;max-height:calc(100dvh - 72px)
 }
-.app-menu,.account-menu{position:absolute;top:calc(100% + 6px);z-index:1000;border-radius:var(--blasto-radius-card);padding:6px}
-.app-menu{left:0;width:min(320px,calc(100vw - 24px))}
-.app-caption{font:600 var(--blasto-text-eyebrow)/16px var(--blasto-font-body);text-transform:uppercase;letter-spacing:var(--blasto-tracking-eyebrow);color:var(--blasto-muted);padding:6px 10px 4px}
-.app-header .app-option{
-  display:flex;align-items:center;gap:10px;width:100%;min-height:52px;padding:8px 10px;border:0;border-radius:var(--blasto-radius-md);
-  background:transparent;color:var(--blasto-ink);font:inherit;font-weight:500;text-align:left;cursor:pointer
-}
-.app-option+.app-option{margin-top:2px}
-.app-header .app-option:hover{background:var(--blasto-surface-hover)}
-.app-header .app-option:active{background:var(--blasto-bg-sunken)}
-.app-header .app-option:is([aria-current],[aria-selected=true]){background:var(--blasto-module-soft)}
-.app-header .app-option[aria-current]{font-weight:600}
-.app-copy{display:grid;gap:2px;min-width:0;flex:1 1 auto}
-.app-copy strong{font:inherit;font-weight:600}
-.app-copy small,.nav-item small{color:var(--blasto-muted);font-size:var(--blasto-text-xs);font-weight:500;line-height:1.3}
-.app-option span[role=img]{margin-left:auto;color:var(--blasto-module-accent-text);font-size:16px}
-.app-header .app-option:focus-visible,.app-option[aria-selected=true]{outline:2px solid var(--blasto-focus);outline-offset:-2px}
-.app-menu footer{display:flex;justify-content:space-between;border-top:1px solid var(--blasto-line);padding:8px 10px 2px;margin-top:6px;font-size:var(--blasto-text-xs);color:var(--blasto-muted)}
-.app-header kbd{font:11px/16px var(--blasto-font-mono);border:1px solid var(--blasto-line-strong);border-radius:4px;padding:1px 5px;color:var(--blasto-muted)}
 .app-header dialog{width:480px;max-width:calc(100vw - 32px);margin:max(48px,12vh) auto 0;max-height:calc(88dvh - 48px);border-radius:var(--blasto-radius-lg);padding:0}
 .app-header dialog::backdrop{background:rgba(20,19,24,.55)}
+.app-header kbd{font:11px/16px var(--blasto-font-mono);border:1px solid var(--blasto-line-strong);border-radius:4px;padding:1px 5px;color:var(--blasto-muted)}
 .app-search{display:flex;align-items:center;gap:10px;height:52px;padding:0 16px;border-bottom:1px solid var(--blasto-line)}
 .app-search:focus-within{box-shadow:inset 0 -2px var(--blasto-focus)}
 .app-search input{background:transparent;flex:1;min-width:0;border:0;padding:0}
 .app-search input:focus-visible{outline:none}
 .app-header [role=listbox]{padding:6px}
+.blasto-app-item[aria-selected=true]{background:var(--blasto-module-soft);outline:2px solid var(--blasto-focus);outline-offset:-2px}
 .app-header dialog [role=status]{padding:16px;text-align:center;color:var(--blasto-muted)}
-.nav-item .app-copy{flex:1 1 auto}
 
-.app-menu-button{display:none}
-.topbar-module{display:none}
 .account{position:relative}
-.account-menu{right:0;width:min(320px,calc(100vw - 24px));padding:12px}
+.account-menu{position:absolute;top:calc(100% + 6px);right:0;z-index:1000;width:min(320px,calc(100vw - 24px));padding:12px;border-radius:var(--blasto-radius-card);white-space:normal}
 .scopes{margin:0;padding:4px 14px 10px;color:var(--blasto-muted);font-size:var(--blasto-text-sm)}
 .appearance{display:grid;gap:6px;padding:12px 14px;margin:8px 0;border-block:1px solid var(--blasto-line)}
 .appearance .theme-segmented{display:flex}
 .appearance .theme-segmented>button{padding:0 8px;min-width:0}
 .sheet-head{display:flex;align-items:center;justify-content:space-between}
-.blasto-nav-sheet nav+nav{margin-top:12px}
 .blasto-nav-sheet .eyebrow{margin:8px 14px}
 .blasto-nav-sheet .appearance .eyebrow{margin:0}
-@media(max-width:767px){
-  .blasto-topbar-signout{padding:0 8px}
-  .app-menu footer{display:none}
-  .app-header .app-menu-button{display:inline-grid}
-  .topbar-module{display:inline}
-  .app-header>.app-switcher,.app-header button.app-grid{display:inline-grid}
-}
-@media(max-width:430px){
-  .app-menu{width:min(320px,calc(100vw - 16px))}
-  .blasto-topbar-signout{padding:0 6px;font-size:var(--blasto-text-sm)}
-}
 @media(prefers-reduced-motion:no-preference){
-  .app-menu,.account-menu{animation:show-apps 120ms cubic-bezier(.2,0,0,1)}
+  .account-menu{animation:show-apps 120ms cubic-bezier(.2,0,0,1)}
   .app-header dialog[open]{animation:show-jump 140ms ease-out}
 }
 @keyframes show-apps{from{opacity:0;transform:translateY(-4px)}}

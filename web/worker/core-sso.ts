@@ -36,7 +36,7 @@ function redirect(location:string) {
   return new Response(null,{status:302,headers:{Location:location,'Cache-Control':'no-store','Referrer-Policy':'no-referrer'}})
 }
 // The Worker adds Secure to every cookie except on local HTTP.
-function setCookie(name:'session'|'state',value:string,facts:object) {
+function setCookie(name:'session'|'state'|'cooldown',value:string,facts:object) {
   const rule=decide<{name:string,attributes:string}>('identity.cookie',{name,...facts})
   return rule.name+'='+value+rule.attributes
 }
@@ -64,6 +64,10 @@ async function sessionCookie(env:SsoConfig,{sid,exp}:Claims) {
   const value=sid+'.'+exp
   const signature=await crypto.subtle.sign('HMAC',await hmacKey(env),signedText(value))
   return setCookie('session',value+'.'+encode(new Uint8Array(signature)),{exp,now:Math.floor(Date.now()/1000)})
+}
+/** Starts the browser session and ends any silent sign-in cooldown. */
+async function signedIn(env:SsoConfig,claims:Claims,cookies:string[]) {
+  cookies.push(await sessionCookie(env,claims),setCookie('cooldown','',{clear:true}))
 }
 async function cookieSid(request:Request,env:SsoConfig) {
   const [sid,exp,signature,extra]=readCookie(request,names().identity.session_cookie).split('.')
@@ -129,9 +133,12 @@ async function callback(request:Request,url:URL,env:SsoConfig,cookies:string[]) 
   cookies.push(setCookie('state','',{clear:true}))
   const code=url.searchParams.get('code')
   const matched=Boolean(verifier)&&url.searchParams.get('state')===state
-  const silent=decide<Reply|{location:string}|null>('identity.silent',{state:matched,error:url.searchParams.get('error')})
+  const silent=decide<Reply|{location:string,cooldown:boolean}|null>('identity.silent',{state:matched,error:url.searchParams.get('error')})
   if(isReply(silent)) return send(silent)
-  if(silent) return redirect(silent.location)
+  if(silent) {
+    if(silent.cooldown) cookies.push(setCookie('cooldown','1',{}))
+    return redirect(silent.location)
+  }
   const refused=decide<Step>('identity.callback',{state:matched,error:url.searchParams.get('error'),code:Boolean(code)})
   if(refused) return send(refused)
   const response=await post(env,'/token',{grant_type:'authorization_code',code:code!,code_verifier:verifier,
@@ -144,7 +151,7 @@ async function callback(request:Request,url:URL,env:SsoConfig,cookies:string[]) 
   const claims=await introspect(env,sid as string)
   const denied=decide<Step>('identity.admitted',{known:claims!==null,same:claims?.sub===sub})
   if(denied) return send(denied)
-  cookies.push(await sessionCookie(env,claims!))
+  await signedIn(env,claims!,cookies)
   return redirect('/')
 }
 
@@ -179,7 +186,7 @@ async function login(request:Request,url:URL,env:SsoConfig,cookies:string[]) {
     return reason('access_denied')
   }
   const {cookie,body:reply}=decide<{cookie:boolean,body:object}>('identity.signedin',{surface,claims:personFacts(claims)})
-  if(cookie) cookies.push(await sessionCookie(env,claims))
+  if(cookie) await signedIn(env,claims,cookies)
   return json({...reply,token:access_token})
 }
 async function logout(request:Request,url:URL,env:SsoConfig,cookies:string[]) {
@@ -254,7 +261,8 @@ export async function handleAuth(route:AuthRoute,request:Request,url:URL,env:Sso
     if(route==='session') {
       const session=enabled?null:await legacy()
       const claims=enabled?await callerClaims(request,env):session&&{...session.identity,sub:session.identity.user_id}
-      return send(decide<Reply>('identity.session',{enabled,claims:claims&&personFacts(claims)}))
+      return send(decide<Reply>('identity.session',{enabled,claims:claims&&personFacts(claims),
+        cooldown:readCookie(request,names().identity.cooldown_cookie)!==''}))
     }
     if(!enabled) return await browserAuthFailure(request,reason('sso_not_configured'))
     if(route==='start') return await browserAuthFailure(request,await start(url,env,cookies))
