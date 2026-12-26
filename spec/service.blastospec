@@ -71,7 +71,7 @@
     "theme":{
       "setting":"theme_preference","values":["system","light","dark"],"default":"system",
       "light":"06 Iridescent Horizon","dark":"03 Dusk Atelier",
-      "control":"Appearance, Theme in the account menu and the navigation sheet. Three segments. System shows the theme the operating system resolves to.",
+      "control":"Appearance and language preferences are in the account menu on all screen sizes. Three segments. System shows the theme the operating system resolves to.",
       "head":"web/index.html runs the exact theme-head-snippet.html first in <head>, before any stylesheet.",
       "cache":{"cookie":"blasto_theme_preference","domain":".blasto.dev on blasto.dev hosts","localStorage":"blasto.theme_preference","tabs":"storage event"},
       "profile":["GET /api/profile/theme","PUT /api/profile/theme"],
