@@ -285,6 +285,28 @@ it('detects a table without outer pipes',()=>{
 
 it('stays fast when emphasis never closes',()=>{
   const started=performance.now()
-  for(const text of ['***a *b **c ','*a ***b **c ','_a ___b __c ','a'+'*'.repeat(100)]) expect(renderMarkdown(text.repeat(300))).toContain('a')
+  for(const text of ['***a *b **c ','*a ***b **c ','_a ___b __c ','**a ','*a* *b ','a'+'*'.repeat(100)]) expect(renderMarkdown(text.repeat(300))).toContain('a')
   expect(performance.now()-started).toBeLessThan(2000)
+})
+
+it('keeps signs between spaces and underscores inside words',()=>{
+  for(const text of ['x * y * z','2 ** 3 ** 4','file_name and other_','a__b_ c'])
+    expect(renderMarkdown(text)).toBe('<p>'+text+'</p>')
+  expect(renderMarkdown('*a *b* c*')).toBe('<p><em>a <em>b</em> c</em></p>')
+  expect(renderMarkdown('*open *b*')).toBe('<p>*open <em>b</em></p>')
+  expect(renderMarkdown('_snake_case_')).toBe('<p><em>snake_case</em></p>')
+})
+
+it('keeps items with blank lines between them in one list',()=>{
+  expect(renderMarkdown('1. First\n\n1. Second\n\n1. Third'))
+    .toBe('<ol><li>First</li><li>Second</li><li>Third</li></ol>')
+  expect(renderMarkdown('- A\n\n  - B\n\n- C\n\nText'))
+    .toBe('<ul><li>A<ul><li>B</li></ul></li><li>C</li></ul><p>Text</p>')
+  expect(renderMarkdown('- A\n\n1. B')).toBe('<ul><li>A</li></ul><ol><li>B</li></ol>')
+})
+
+it('closes a code span only with a run of the same length',()=>{
+  expect(renderMarkdown('Use `a `` b` here')).toBe('<p>Use <code>a `` b</code> here</p>')
+  expect(renderMarkdown('Use ``a ` b`` here')).toBe('<p>Use <code>a ` b</code> here</p>')
+  expect(renderMarkdown('Use ``a` here')).toBe('<p>Use ``a` here</p>')
 })

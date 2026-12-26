@@ -181,6 +181,10 @@ function parseBlocks(lines,depth=0){
           }
         }
         items.push({text:joinLines(text),blocks:nested.length?parseBlocks(dedent(nested),depth):[]});
+        // Blank lines between two items keep them in one list, so the numbering continues.
+        let after=i;
+        while(after<lines.length&&!lines[after].trim()) after++;
+        if(bullet(lines[after]||'')||numbered(lines[after]||'')) i=after;
       }
       blocks.push({type:'list',ordered,start,items});
       continue;
@@ -240,14 +244,23 @@ function skipEscape(source,i){
   return mark?i+1+mark[0].length:-1;
 }
 
+/** The end of the code span at i, the end of the backtick run when no run of the same length closes it, or -1. */
 function skipCode(source,i){
-  if(source[i]!=='`') return -1;
-  let size=1;
+  const size=ticks(source,i);
+  if(!size) return -1;
+  let at=source.indexOf('`',i+size);
+  while(at>=0){
+    const run=ticks(source,at);
+    if(run===size) return at+size;
+    at=source.indexOf('`',at+run);
+  }
+  return i+size;
+}
+
+function ticks(source,i){
+  let size=0;
   while(source[i+size]==='`') size++;
-  const close=source.indexOf('`'.repeat(size),i+size);
-  if(close>i+size-1&&source.slice(close,close+size)==='`'.repeat(size)&&source[close+size]!=='`')
-    return close+size;
-  return -1;
+  return size;
 }
 
 function takeUntil(source,start,mark){
@@ -268,6 +281,18 @@ function delimRun(source,i,ch){
   return n;
 }
 
+const WORD=/[\p{L}\p{N}]/u;
+
+/** Marks open emphasis only before text, so x * y * z keeps its signs. An underscore inside a word never opens. */
+function canOpen(source,i,run){
+  return /\S/.test(source[i+run]||'')&&!(source[i]==='_'&&WORD.test(source[i-1]||''));
+}
+
+/** Marks close emphasis only after text. */
+function canClose(source,i,run){
+  return /\S/.test(source[i-1]||'')&&!(source[i]==='_'&&WORD.test(source[i+run]||''));
+}
+
 // Nested emphasis stays bounded so a hostile reply cannot exhaust the stack.
 const MAX_EMPHASIS=12;
 
@@ -281,23 +306,30 @@ function findClose(source,start,ch,need,found,depth=0){
 
 function searchClose(source,start,ch,need,found,depth){
   let i=start;
+  // Marks still open inside this text. Too many ends the search, so unclosed marks cannot each scan the whole text.
+  let opened=0,others=0;
   while(i<source.length){
     const after=Math.max(skipEscape(source,i),skipCode(source,i));
     if(after>i){i=after;continue;}
     if(source[i]!==ch){i++;continue;}
     const run=delimRun(source,i,ch);
     const innerNeed=run>=3?3:run>=2?2:1;
-    if(innerNeed!==need){
+    const opens=canOpen(source,i,run);
+    if(innerNeed!==need&&opens){
       const inner=findClose(source,i+innerNeed,ch,innerNeed,found,depth+1);
       if(inner!=null&&inner>i+innerNeed){
         i=inner+innerNeed;
         continue;
       }
+      if(++others>MAX_EMPHASIS) return null;
     }
     if(run>=need){
       // A double delimiter is strong, so italic does not close inside it.
       if(need===1&&run===2){i+=run;continue;}
-      return i;
+      if(canClose(source,i,run)){
+        if(!opened) return i;
+        opened--;
+      }else if(opens&&innerNeed===need&&++opened>MAX_EMPHASIS) return null;
     }
     i+=run;
   }
@@ -367,9 +399,9 @@ function parseInline(source,allowLinks=true){
     }
     const codeEnd=skipCode(source,i);
     if(codeEnd>i){
-      let size=1;
-      while(source[i+size]==='`') size++;
-      nodes.push({type:'code',text:source.slice(i+size,codeEnd-size)});
+      const size=ticks(source,i);
+      if(codeEnd===i+size) pushText(source.slice(i,codeEnd));
+      else nodes.push({type:'code',text:source.slice(i+size,codeEnd-size)});
       i=codeEnd;
       continue;
     }
@@ -384,14 +416,15 @@ function parseInline(source,allowLinks=true){
     if(source[i]==='*'||source[i]==='_'){
       const ch=source[i];
       const run=delimRun(source,i,ch);
+      if(!canOpen(source,i,run)){
+        pushText(source.slice(i,i+run));
+        i+=run;
+        continue;
+      }
       const open=(need,kind)=>{
         if(run<need) return false;
         const end=findClose(source,i+need,ch,need,found);
         if(end==null||end<=i+need) return false;
-        const before=source[i-1]||'';
-        const after=source[end+need]||'';
-        const word=/[A-Za-z0-9]/;
-        if(need===1&&ch==='_'&&word.test(before)&&word.test(after)) return false;
         const child=parseInline(source.slice(i+need,end),allowLinks);
         if(kind==='both') nodes.push({type:'em',children:[{type:'strong',children:child}]});
         else nodes.push({type:kind,children:child});
