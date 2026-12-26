@@ -91,7 +91,11 @@
     "node":{"mysql":{"url":"DATABASE_URL"},"sqlite":{"path":"SQLITE_PATH"},"postgres":{"url":"DATABASE_URL"}},
     "existing":{"cloudflare":"Durable Object storage. Supported for current installations and not offered by setup."}
   },
-  "licensing": {"algorithm":"Ed25519","tenant":{"env":"LICENSE_TENANT_ID","default":"session tenant_id"},"offlineGraceHours":72,"maxFutureSkewMs":300000,"cacheScope":["checkin","license_key"],"outage":"Network failure, 3xx, 408, 429 or 5xx preserves the cache. Return 503 license_unavailable without a usable grant.","suspended":"suspended_unpaid","httpStatus":402,"contract":"contracts/api-v1.json#/$defs/LicenseSuspended"},
+  "native_server": {
+    "source":["web/worker/server.ts","web/blasto/adapters.blasto"],
+    "liveness":"GET /healthz returns 200 with the text ok. It reports process liveness only and needs no session or license."
+  },
+  "licensing": {"algorithm":"Ed25519","checkin":{"request":"POST /api/v1/licenses/checkin","service":"Blasto Admin","origin_env":"ADMIN_PUBLIC_URL","default_origin":"https://admin.blasto.dev"},"tenant":{"env":"LICENSE_TENANT_ID","default":"session tenant_id"},"offlineGraceHours":72,"maxFutureSkewMs":300000,"cacheScope":["checkin","license_key"],"outage":"Network failure, 3xx, 408, 429 or 5xx preserves the cache. Return 503 license_unavailable without a usable grant.","suspended":"suspended_unpaid","httpStatus":402,"contract":"contracts/api-v1.json#/$defs/LicenseSuspended"},
   "version": 5,
   "id": "command-center",
   "repository": "blastoinc/command-center",
@@ -118,6 +122,7 @@
     "browser_resume":"GET /api/auth/session runs before the sign-in card. A valid cc_session loads the app. Without a local session, Command Center Web starts a GET /api/auth/sso/login?prompt=none check when sso_silent_check is true. Core login_required, interaction_required or consent_required returns to /?sso=checked. Explicit sign-out, a sign-in error, a check that just returned or an active cooldown shows the Sign in with Blasto Core card without a redirect.",
     "silent_cooldown":{"cookie":"blasto_sso_cooldown","seconds":90,"set":"Only when the callback returns from a silent check without a Core session. Never before or during the check, and never in browser storage.","effect":"sso_silent_check is false in GET /api/auth/session.","clear":"Every sign-in that sets cc_session."},
     "binding":"CORE","cookie":"cc_session","introspection_cache_seconds":15,
+    "state_cookie":{"name":"blasto_sso_state","cookie_path":"/api/auth/sso","max_age_seconds":600},
     "turnstile":{
       "optional":true,
       "env":{"site_key":"TURNSTILE_SITE_KEY","secret_key":"TURNSTILE_SECRET_KEY","required":"TURNSTILE_REQUIRED"},
