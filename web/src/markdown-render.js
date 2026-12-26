@@ -119,7 +119,7 @@ function parseBlocks(lines,depth=0){
       i++;
       while(i<lines.length){
         if(closes(lines[i],open)){i++;break;}
-        body.push(lines[i]);
+        body.push(lines[i].slice(Math.min(indentOf(line),indentOf(lines[i]))));
         i++;
       }
       blocks.push({type:'code',text:body.join('\n')});
@@ -149,15 +149,27 @@ function parseBlocks(lines,depth=0){
         const next=bullet(lines[i])||numbered(lines[i]);
         if(!next||next.ordered!==ordered||next.indent>item.indent+1) break;
         if(next.indent<item.indent) break;
-        const text=[next.text];
+        // Code can open right after the marker. It then belongs to the item like any indented block.
+        const code=fence(next.text);
+        const text=code?[]:[next.text];
+        const nested=code?[' '.repeat(lines[i].length-next.text.length)+next.text]:[];
+        // Code keeps its blank lines and its own indentation until the fence closes.
+        const takeCode=open=>{
+          while(i<lines.length){
+            const close=closes(lines[i].trimStart(),open);
+            nested.push(lines[i]);
+            i++;
+            if(close) break;
+          }
+        };
         i++;
-        while(i<lines.length&&lines[i].trim()&&!isBlockStart(lines[i],lines[i+1])&&
+        if(code) takeCode(code);
+        while(!code&&i<lines.length&&lines[i].trim()&&!isBlockStart(lines[i],lines[i+1])&&
           !fence(lines[i].trimStart())&&
           !(bullet(lines[i])||numbered(lines[i]))){
           text.push(lines[i]);
           i++;
         }
-        const nested=[];
         while(i<lines.length){
           const line=lines[i];
           if(!line.trim()){
@@ -172,13 +184,7 @@ function parseBlocks(lines,depth=0){
           const open=fence(line.trimStart());
           nested.push(line);
           i++;
-          // Code keeps its blank lines and its own indentation until the fence closes.
-          while(open&&i<lines.length){
-            const close=closes(lines[i].trimStart(),open);
-            nested.push(lines[i]);
-            i++;
-            if(close) break;
-          }
+          if(open) takeCode(open);
         }
         items.push({text:joinLines(text),blocks:nested.length?parseBlocks(dedent(nested),depth):[]});
         // Blank lines between two items keep them in one list, so the numbering continues.
@@ -223,7 +229,7 @@ function closes(line,open){
 function joinLines(lines){
   return lines.map((line,i)=>{
     if(i===lines.length-1) return line.trim();
-    return / {2,}$/.test(line)?line.trim()+'\n':/(^|[^\\])(\\\\)*\\$/.test(line)?line.trim().slice(0,-1)+'\n':line.trim()+' ';
+    return line.endsWith('  ')?line.trim()+'\n':/(^|[^\\])(\\\\)*\\$/.test(line)?line.trim().slice(0,-1)+'\n':line.trim()+' ';
   }).join('');
 }
 

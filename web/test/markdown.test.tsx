@@ -338,3 +338,12 @@ it('reads a table whose divider has single dashes',()=>{
   expect(hasMarkdown('|a|b|\n|-|-|\n|1|2|')).toBe(true)
   expect(renderMarkdown('a\n- b')).toBe('<p>a</p><ul><li>b</li></ul>')
 })
+
+it('Code can open right after a list marker',()=>{
+  expect(renderMarkdown('- ```sh\n  echo first\n  ```\n- Next')).toBe('<ul><li><pre><code>echo first</code></pre></li><li>Next</li></ul>')
+  expect(renderMarkdown('1. ~~~\n   x\n\n     y\n   ~~~\n   more\n2. Next')).toBe('<ol><li><pre><code>x\n\n  y</code></pre><p>more</p></li><li>Next</li></ol>')
+})
+
+it('The indentation of a code fence is not part of the code',()=>{
+  expect(renderMarkdown('  ```sh\n  npm ci\n    npm test\n  ```')).toBe('<pre><code>npm ci\n  npm test</code></pre>')
+})
