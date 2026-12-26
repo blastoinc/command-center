@@ -261,6 +261,21 @@ it('shows escaped Markdown characters as plain text',()=>{
   expect(hasMarkdown('\\\\server\\share')).toBe(false)
 })
 
+it('keeps nested emphasis and does not nest links inside a label',()=>{
+  expect(renderMarkdown('**bold and *italic***')).toBe('<p><strong>bold and <em>italic</em></strong></p>')
+  expect(renderMarkdown('*a **bold** word*')).toBe('<p><em>a <strong>bold</strong> word</em></p>')
+  expect(renderMarkdown('***both***')).toBe('<p><em><strong>both</strong></em></p>')
+  expect(renderMarkdown('**bold** and *italic*')).toBe('<p><strong>bold</strong> and <em>italic</em></p>')
+  const nested=renderMarkdown('[https://example.com](https://example.com/docs)')
+  expect(nested).toBe('<p><a href="https://example.com/docs" target="_blank" rel="noopener noreferrer">https://example.com</a></p>')
+  expect(nested.match(/<a /g)).toHaveLength(1)
+  expect(renderMarkdown('[**docs**](https://example.com/docs)')).toContain('<strong>docs</strong>')
+  const box=markdownElement('[https://example.com](https://example.com/docs)','')
+  expect(box.querySelectorAll('a')).toHaveLength(1)
+  expect(box.querySelector('a')!.getAttribute('href')).toBe('https://example.com/docs')
+  expect(box.querySelector('a a')).toBeNull()
+})
+
 it('detects a table without outer pipes',()=>{
   const table='Name | State\n--- | :---:\nAda | done'
   expect(hasMarkdown(table)).toBe(true)

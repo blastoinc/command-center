@@ -261,6 +261,41 @@ function takeUntil(source,start,mark){
   return null;
 }
 
+function delimRun(source,i,ch){
+  let n=0;
+  while(source[i+n]===ch) n++;
+  return n;
+}
+
+// Nested emphasis stays bounded so a hostile reply cannot exhaust the stack.
+const MAX_EMPHASIS=12;
+
+function findClose(source,start,ch,need,depth=0){
+  if(depth>MAX_EMPHASIS) return null;
+  let i=start;
+  while(i<source.length){
+    const after=Math.max(skipEscape(source,i),skipCode(source,i));
+    if(after>i){i=after;continue;}
+    if(source[i]!==ch){i++;continue;}
+    const run=delimRun(source,i,ch);
+    const innerNeed=run>=3?3:run>=2?2:1;
+    if(innerNeed!==need){
+      const inner=findClose(source,i+innerNeed,ch,innerNeed,depth+1);
+      if(inner!=null&&inner>i+innerNeed){
+        i=inner+innerNeed;
+        continue;
+      }
+    }
+    if(run>=need){
+      // A double delimiter is strong, so italic does not close inside it.
+      if(need===1&&run===2){i+=run;continue;}
+      return i;
+    }
+    i+=run;
+  }
+  return null;
+}
+
 function closeParen(source,start){
   let depth=0;
   for(let i=start;i<source.length;i++){
@@ -299,7 +334,7 @@ function trimAddress(value){
   return value.slice(0,end);
 }
 
-function parseInline(source){
+function parseInline(source,allowLinks=true){
   const nodes=[];
   let i=0;
   let brackets=true;
@@ -332,35 +367,31 @@ function parseInline(source){
     if(source.startsWith('~~',i)){
       const end=takeUntil(source,i+2,'~~');
       if(end!=null&&end>i+2){
-        nodes.push({type:'del',children:parseInline(source.slice(i+2,end))});
+        nodes.push({type:'del',children:parseInline(source.slice(i+2,end),allowLinks)});
         i=end+2;
         continue;
       }
     }
-    const strong=source.startsWith('**',i)?'**':source.startsWith('__',i)?'__':null;
-    if(strong){
-      const end=takeUntil(source,i+2,strong);
-      if(end!=null&&end>i+2){
-        nodes.push({type:'strong',children:parseInline(source.slice(i+2,end))});
-        i=end+2;
-        continue;
-      }
-    }
-    if((source[i]==='*'||source[i]==='_')&&source[i+1]!==source[i]){
-      const mark=source[i];
-      const end=takeUntil(source,i+1,mark);
-      if(end!=null&&end>i+1&&source[end+1]!==mark){
+    if(source[i]==='*'||source[i]==='_'){
+      const ch=source[i];
+      const run=delimRun(source,i,ch);
+      const open=(need,kind)=>{
+        if(run<need) return false;
+        const end=findClose(source,i+need,ch,need);
+        if(end==null||end<=i+need) return false;
         const before=source[i-1]||'';
-        const after=source[end+1]||'';
+        const after=source[end+need]||'';
         const word=/[A-Za-z0-9]/;
-        if(!(mark==='_'&&word.test(before)&&word.test(after))){
-          nodes.push({type:'em',children:parseInline(source.slice(i+1,end))});
-          i=end+1;
-          continue;
-        }
-      }
+        if(need===1&&ch==='_'&&word.test(before)&&word.test(after)) return false;
+        const child=parseInline(source.slice(i+need,end),allowLinks);
+        if(kind==='both') nodes.push({type:'em',children:[{type:'strong',children:child}]});
+        else nodes.push({type:kind,children:child});
+        i=end+need;
+        return true;
+      };
+      if(open(3,'both')||open(2,'strong')||open(1,'em')) continue;
     }
-    if(source[i]==='['&&brackets){
+    if(allowLinks&&source[i]==='['&&brackets){
       const labelEnd=takeUntil(source,i+1,']');
       // Without a closing bracket ahead, later opening brackets need no search either.
       brackets=labelEnd!=null;
@@ -370,7 +401,7 @@ function parseInline(source){
           const href=safeHref(linkDestination(source.slice(labelEnd+2,hrefEnd)));
           const label=source.slice(i+1,labelEnd);
           if(href){
-            nodes.push({type:'link',href,children:parseInline(label)});
+            nodes.push({type:'link',href,children:parseInline(label,false)});
             i=hrefEnd+1;
             continue;
           }
@@ -380,7 +411,7 @@ function parseInline(source){
         }
       }
     }
-    const auto=/^(https?:\/\/[^\s<]+|mailto:[^\s<]+)/i.exec(source.slice(i));
+    const auto=allowLinks?/^(https?:\/\/[^\s<]+|mailto:[^\s<]+)/i.exec(source.slice(i)):null;
     if(auto&&(i===0||/[\s(]/.test(source[i-1]))){
       const shown=trimAddress(auto[1]);
       const href=safeHref(shown);
