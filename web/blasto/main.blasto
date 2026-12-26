@@ -340,7 +340,11 @@ test(ask("adapter.smtp", '{"/host":"b1"}') === '{"ok":{"tls":false,"port":587,"s
 test(ask("adapter.smtp", '{"/host":"b1","/secure":"strue","/user":"b1"}') === '{"ok":{"tls":true,"port":465,"starttls":false}}');
 test(ask("adapter.smtp", '{"/host":"b1","/port":"n25"}') === '{"ok":{"tls":false,"port":587,"starttls":false}}');
 test(refused("adapter.open", '{"/host":"sa/b","/target":"s/"}') === true);
-test(ask("adapter.route", '{"/path":"s/settings","/extension":"s"}') === '{"ok":{"do":"file","path":"/index.html","type":"text/html"}}');
+test(ask("adapter.route", '{"/path":"s/settings","/extension":"s"}') === '{"ok":{"do":"file","path":"/index.html","type":"text/html","cache":"no-store"}}');
+test(ask("adapter.route", '{"/path":"s/assets/index-Bli9A4EV.js","/extension":"s.js"}').includes('"cache":"public, max-age=31536000, immutable"') === true);
+test(ask("adapter.route", '{"/path":"s/repo-icons/core.svg","/extension":"s.svg"}').includes('"cache":"public, max-age=300, stale-while-revalidate=86400"') === true);
+test(ask("adapter.route", '{"/path":"s/assets/page","/extension":"s"}').includes('"cache":"no-store"') === true);
+test(ask("adapter.route", '{"/path":"s/settings.js","/extension":"s.js"}').includes('"cache":"no-store"') === true);
 test(ask("adapter.route", '{"/path":"s/server.map","/extension":"s.map"}') === '{"ok":{"do":"missing"}}');
 test(refused("edge.mail", '{"/from":"sa@b.test","/to":"sc@d.test","/subject":"sx\\nBcc: y","/text":"s"}') === true);
 

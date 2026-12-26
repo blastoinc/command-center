@@ -1,4 +1,5 @@
 import {createContext,useContext,useEffect,useState} from 'react'
+import {later} from './live'
 import {ActionButton,StatusStrip,SubmitButton,explain,mayLeave,submitForm} from './ui'
 
 const tabs=['approvals','kill_switch'] as const
@@ -58,16 +59,16 @@ function useRead<T>(path:string,interval=0){
   const [state,setState]=useState<{path:string,data?:T,at?:number,error?:Failure}>({path})
   useEffect(()=>{
     let closed=false
-    let timer:number
+    let stop=()=>{}
     async function read(){
       try{
         const data=await call('GET',path)
         if(!closed) setState({path,data,at:Date.now()})
       }catch(error){if(!closed)setState({path,error:error as Failure||{}})}
-      if(!closed&&interval) timer=window.setTimeout(read,interval)
+      if(!closed&&interval) stop=later(read,interval)
     }
     void read()
-    return ()=>{closed=true;clearTimeout(timer)}
+    return ()=>{closed=true;stop()}
   },[path,revision,interval])
   return state.path===path?state:{path}
 }
