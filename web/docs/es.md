@@ -12,7 +12,7 @@ Abra Lista de bots desde el Menú y seleccione un bot para ver su tarea actual y
 
 ## Defina una norma
 
-Abra un producto desde el Menú y luego Crear borrador. Elija a quién se aplica la regla, introduzca los nombres y escriba cada regla como una frase. Puede partir de un ejemplo. Al guardar el borrador, la norma actual sigue vigente. Seleccione Publicar para revisar los cambios.
+Abra un producto desde el Menú y luego Crear borrador. Elija a quién se aplica la regla, introduzca los nombres y escriba cada regla como una frase. Puede partir de un ejemplo. Si una norma ya usa una regla anidada, al guardar otros cambios se conserva esa regla. Al guardar el borrador, la norma actual sigue vigente. Seleccione Publicar para revisar los cambios.
 
 ## Revise un cambio
 
@@ -40,7 +40,7 @@ Seleccione Informar de un error o solicitar una función en el Menú. Seleccione
 
 ## Revisar los informes
 
-Abra Cola de errores para filtrar los informes por estado, repositorio u origen. Compruebe los pasos para reproducir el error y el área afectada antes de solicitar una corrección automática. Abra Cola de solicitudes de funciones para consultar la puntuación combinada y la información que falta. Primero guarde los cambios de detalles o de repositorio de destino. Cuando se aprueba una solicitud, Command Center abre la pull request de forma automática.
+Abra Cola de errores para filtrar los informes por estado, repositorio u origen. Compruebe los pasos para reproducir el error y el área afectada antes de solicitar una corrección automática. Abra Cola de solicitudes de funciones para consultar la puntuación combinada y la información que falta. Primero guarde los cambios de detalles o de repositorio de destino. Cuando se aprueba una solicitud, Command Center abre la pull request de forma automática. Si Core bloquea esa solicitud, el motivo y cualquier mensaje de apoyo aparecen en la solicitud.
 
 ## Gestionar las claves de recepción
 

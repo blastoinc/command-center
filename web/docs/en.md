@@ -12,7 +12,7 @@ Open Bot Roster from the Menu and select a bot to see its current task and any b
 
 ## Set a standard
 
-Open a product from the Menu, then Create draft. Choose who the rule applies to, enter the names and write each rule as a sentence. You can start from an example. Saving a draft leaves the current rule in place. Select Publish to review the changes.
+Open a product from the Menu, then Create draft. Choose who the rule applies to, enter the names and write each rule as a sentence. You can start from an example. If a standard already uses a nested rule, saving other changes keeps that rule. Saving a draft leaves the current rule in place. Select Publish to review the changes.
 
 ## Review a change
 
@@ -40,7 +40,7 @@ Select Report a bug or request a feature in the Menu. Choose the type, describe 
 
 ## Review intake
 
-Open Bug Queue to filter reports by status, repository or source. Check the reproduction steps and affected area before requesting an auto-fix. Open Feature Request Queue to review the combined score and missing details. Save any changes to the details or target repository first. After a request is approved, Command Center opens the pull request automatically.
+Open Bug Queue to filter reports by status, repository or source. Check the reproduction steps and affected area before requesting an auto-fix. Open Feature Request Queue to review the combined score and missing details. Save any changes to the details or target repository first. After a request is approved, Command Center opens the pull request automatically. If Core blocks that request, the reason and any support message appear on the request.
 
 ## Manage intake keys
 

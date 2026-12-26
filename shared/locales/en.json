@@ -126,6 +126,8 @@
   "op_contains": "contains",
   "op_regex": "matches",
   "op_exists": "is present",
+  "absent": "is missing",
+  "keptRules": "This standard keeps its current rules.",
   "op_range": "is between",
   "mode": "Enforcement",
   "preset": "Use example",

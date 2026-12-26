@@ -33,6 +33,14 @@ const useTools=()=>useContext(Context)
 const id=encodeURIComponent
 const fields=(form:HTMLFormElement)=>Object.fromEntries([...new FormData(form)].filter(([,value])=>value!=='')) as Record<string,string>
 
+function safeCore(url:unknown){
+  if(typeof url!=='string') return
+  try{
+    const parsed=new URL(url)
+    if(parsed.protocol==='https:'||(parsed.protocol==='http:'&&(parsed.hostname==='localhost'||parsed.hostname==='127.0.0.1')))
+      return parsed.origin
+  }catch{}
+}
 function coreHref(){
   if(typeof location==='undefined') return 'https://core.blasto.dev'
   const domain=/(^|\.)dev\.blasto\.dev$/.test(location.hostname)?'dev.blasto.dev':'blasto.dev'
@@ -80,6 +88,15 @@ function Drawer(props:Props&{screen:Screen,tab?:Tab}){
   const {t,flags,lang,request,screen,tab,open}=props
   const [result,setResult]=useState<{text:string,at:number}|null>(null)
   const [revision,refresh]=useState(0)
+  const [coreUrl,setCoreUrl]=useState(coreHref)
+  useEffect(()=>{
+    let closed=false
+    void request('GET','/entitlements').then(reply=>{
+      const url=safeCore(reply?.switcher?.entitled_apps?.find((app:{id:string})=>app.id==='core')?.web_url)
+      if(!closed&&url) setCoreUrl(url)
+    }).catch(()=>undefined)
+    return ()=>{closed=true}
+  },[request])
   const locale=lang==='es'?'es-ES':'en-US'
   const number=(n:number)=>n.toLocaleString(locale,{maximumFractionDigits:6})
   const date=(instant:string|number)=>new Date(instant).toLocaleString(locale)
@@ -104,7 +121,7 @@ function Drawer(props:Props&{screen:Screen,tab?:Tab}){
       <button type="button" className="btn btn-ghost" autoFocus onClick={()=>leave(null)}>{t('close')}</button>
       <h2>{t('trust')}</h2>
       {flags.secret_redaction&&<span className="pill pill-success">{t('redaction')}</span>}
-      <p><a href={coreHref()} target="_blank" rel="noopener noreferrer">{t('trustCore')}</a></p>
+      <p><a href={coreUrl} target="_blank" rel="noopener noreferrer">{t('trustCore')}</a></p>
       {!screen.approval&&visible.length>0&&<nav aria-label={t('trust')}>{visible.map(key=>
         <button type="button" key={key} className={'btn '+(key==='kill_switch'?'btn-danger':'btn-secondary')} aria-pressed={tab===key}
           onClick={()=>leave({tab:key})}>{t(key)}</button>)}</nav>}

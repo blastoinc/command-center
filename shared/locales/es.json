@@ -126,6 +126,8 @@
   "op_contains": "contiene",
   "op_regex": "coincide con",
   "op_exists": "está presente",
+  "absent": "no está presente",
+  "keptRules": "Esta norma conserva sus reglas actuales.",
   "op_range": "está entre",
   "mode": "Aplicación",
   "preset": "Usar ejemplo",

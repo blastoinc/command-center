@@ -133,7 +133,7 @@ function BugCard({item:b,t,manage,number,write}:ItemTools&{item:Bug}){
   </article>
 }
 
-function FeatureCard({item:f,t,manage,number,write,request,failed}:ItemTools&{item:Feature,failed?:boolean}){
+function FeatureCard({item:f,t,manage,number,write,request,failed}:ItemTools&{item:Feature,failed?:Failure}){
   const [scope,setScope]=useState(f.scope)
   const [repo,setRepo]=useState(f.target_repo)
   const dirty=scope!==f.scope||repo!==f.target_repo
@@ -165,8 +165,10 @@ function FeatureCard({item:f,t,manage,number,write,request,failed}:ItemTools&{it
         </form>
       </details>
       {f.state==='approved_for_pr'&&<small>{t(dirty?'intake_unsaved':'intake_manual')}</small>}
-      {failed&&f.state==='approved_for_pr'&&!dirty&&
-        <ActionButton className="btn-primary" action={()=>write('POST',path+'/build-pr')}>{t('retry')}</ActionButton>}
+      {failed&&f.state==='approved_for_pr'&&<>
+        <p role="alert">{failureMessage(t,failed)}</p>
+        {!dirty&&<ActionButton className="btn-primary" action={()=>write('POST',path+'/build-pr')}>{t('retry')}</ActionButton>}
+      </>}
     </>}
     {prLink(f.pr_url,t)}
   </article>
@@ -188,7 +190,7 @@ function Queue(props:QueueProps&{kind:Kind}){
     reload()
   })}
   const started=useRef(new Set<string>())
-  const [failed,setFailed]=useState<string[]>([])
+  const [failed,setFailed]=useState<Record<string,Failure>>({})
   const reloadRef=useRef(reload)
   reloadRef.current=reload
   useEffect(()=>{
@@ -197,22 +199,22 @@ function Queue(props:QueueProps&{kind:Kind}){
     if(!pending.length)return
     let closed=false
     void (async()=>{
-      const missed:string[]=[]
+      const missed:Record<string,Failure>={}
       for(const item of pending){
+        if(closed||started.current.has(item.id)) continue
         started.current.add(item.id)
         try{await request('POST','/intake/feature-requests/'+encodeURIComponent(item.id)+'/build-pr',{})}
-        catch{missed.push(item.id)}
+        catch(error){missed[item.id]=error as Failure||{}}
       }
-      if(closed)return
-      if(missed.length)setFailed(list=>[...new Set([...list,...missed])])
-      else reloadRef.current()
+      if(Object.keys(missed).length)setFailed(list=>({...list,...missed}))
+      else if(!closed) reloadRef.current()
     })()
     return ()=>{closed=true}
   },[data,kind,manage,request])
   const rows=kind==='bugs'?bugs.filter(b=>(!status||status===b.status)&&(!repo||repo===b.repo)&&(!source||source===b.source))
     .sort((a,b)=>order*(a.severity-b.severity)).map(item=><BugCard {...tools} key={item.id} item={item}/>):
     features.filter(f=>!status||status===f.state).sort((a,b)=>order*(a.score-b.score))
-      .map(item=><FeatureCard {...tools} key={item.id} item={item} failed={failed.includes(item.id)}/>)
+      .map(item=><FeatureCard {...tools} key={item.id} item={item} failed={failed[item.id]}/>)
   return <>
     <div className="intake-heading">
       <h2>{t('intake_'+kind)}</h2>

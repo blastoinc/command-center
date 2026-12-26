@@ -121,6 +121,35 @@ it('opens a pull request automatically after approval and retries only on reques
   expect(button(en.retry)).toBeUndefined()
 })
 
+it('shows the safety reason and support text when an automatic pull request is blocked',async()=>{
+  request.mockImplementation(async(method)=>{
+    if(method==='POST')throw {code:'safety_blocked',error:'safety_blocked',reason:'Blocked for safety',
+      safe_response:'Support is available\nCall local services'}
+    return {feature_requests:[{...feature,state:'approved_for_pr'}]}
+  })
+  await render(<FeatureRequestQueue {...props}/>)
+  await act(async()=>{await vi.waitFor(()=>expect(find('p[role=alert]').textContent).toContain('Blocked for safety'))})
+  expect(find('p[role=alert]').textContent).toContain('Support is available\nCall local services')
+  expect(find('p[role=alert]').textContent).not.toContain('safety_blocked')
+})
+
+it('does not start the same automatic build twice after a refresh',async()=>{
+  let release=()=>{}
+  const pending=new Promise<void>(resolve=>{release=resolve})
+  const approved=[{...feature,id:'a',state:'approved_for_pr'},{...feature,id:'b',title:'Second',state:'approved_for_pr'}]
+  request.mockImplementation(async(method,path)=>{
+    if(method==='POST'&&String(path).includes('/a/')) await pending
+    if(method==='POST') return {ok:true}
+    return {feature_requests:approved}
+  })
+  await render(<FeatureRequestQueue {...props}/>)
+  await act(async()=>{await vi.waitFor(()=>expect(request.mock.calls.some(([,path])=>String(path).includes('/a/build-pr'))).toBe(true))})
+  await click(en.intake_refresh)
+  release()
+  await act(async()=>{await vi.waitFor(()=>expect(request.mock.calls.filter(([,path])=>String(path).includes('/b/build-pr'))).toHaveLength(1))})
+  expect(request.mock.calls.filter(([,path])=>String(path).includes('/a/build-pr'))).toHaveLength(1)
+})
+
 it('hides tenant-wide controls for scoped users and prevents actions for readers',async()=>{
   const me={account:true,permissions:['intake:read'],store_ids:[],team_ids:[]}
   request.mockResolvedValue({bugs:[bug]})

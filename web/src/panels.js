@@ -207,50 +207,89 @@ globalThis.createPanels = function createPanels(root,call,refresh,getHome,transl
     const value=String(text??'').trim();
     if(value==='true') return true;
     if(value==='false') return false;
-    if(/^-?\d+(\.\d+)?$/.test(value)) return Number(value);
+    if(/^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(value)) return Number(value);
     return value;
-  }
-  function parseValue(op,text) {
-    if(op==='exists') return true;
-    if(op==='in'||op==='not_in') return String(text).split(',').map(part=>coerce(part)).filter(part=>part!=='');
-    if(op==='range') {
-      const parts=String(text).split(/\s*(?:,|to)\s*/i);
-      return [Number(parts[0]),Number(parts[1])];
-    }
-    return coerce(text);
   }
   function formatValue(value) {
     if(Array.isArray(value)) return value.join(', ');
     if(value===undefined||value===null) return '';
     return String(value);
   }
-  function leaves(node) {
-    if(!node||typeof node!=='object') return [];
-    if(node.field) return [node];
-    if(Array.isArray(node.all)) return node.all.flatMap(leaves);
-    if(Array.isArray(node.any)) return node.any.flatMap(leaves);
-    if(node.not) return leaves(node.not).map(item=>item.op==='eq'?{...item,op:'neq'}:item.op==='neq'?{...item,op:'eq'}:item);
-    return [];
+  function parseValue(op,text,original) {
+    if(op==='in'||op==='not_in') {
+      if(original&&Array.isArray(original.value)&&formatValue(original.value)===String(text??'').trim()) return original.value;
+      return String(text).split(',').map(part=>part.trim()).filter(Boolean).map((part,i)=>{
+        const prior=Array.isArray(original?.value)?original.value[i]:undefined;
+        if(typeof prior==='string') return part;
+        if(typeof prior==='number'){const n=Number(part);return Number.isFinite(n)?n:part;}
+        if(typeof prior==='boolean') return part==='true';
+        return coerce(part);
+      });
+    }
+    if(op==='range') {
+      if(original&&Array.isArray(original.value)&&formatValue(original.value)===String(text??'').trim()) return original.value;
+      const parts=String(text).split(/\s*(?:,|to)\s*/i);
+      return [Number(parts[0]),Number(parts[1])];
+    }
+    if(original&&formatValue(original.value)===String(text??'').trim()&&original.op===op) return original.value;
+    if(typeof original?.value==='string') return String(text??'').trim();
+    if(typeof original?.value==='number'){const n=Number(String(text??'').trim());return Number.isFinite(n)?n:String(text??'').trim();}
+    if(typeof original?.value==='boolean') return String(text??'').trim()==='true';
+    return coerce(text);
+  }
+  function leaf(node) {
+    return !!node&&typeof node==='object'&&typeof node.field==='string'&&!!node.op;
+  }
+  function plain(node) {
+    if(!node||typeof node!=='object') return true;
+    if(leaf(node)) return true;
+    if(node.not||node.field) return false;
+    const group=Array.isArray(node.all)?node.all:Array.isArray(node.any)?node.any:null;
+    return !!group&&group.length>0&&group.every(leaf);
   }
   function sentence(schema,node={}) {
+    const original=leaf(node)?node:null;
     const box=el('div',null,{className:'rule-sentence'});
     const field=el('input',null,{value:node.field||''});
     const op=el('select');
     for(const value of schema.operators) op.append(el('option',t('op_'+value),{value,selected:value===(node.op||'eq')}));
     const value=el('input',null,{value:formatValue(node.value??'')});
-    const sync=()=>{value.hidden=op.value==='exists';};
+    const present=el('select');
+    present.append(el('option',t('op_exists'),{value:'true',selected:node.value!==false}),
+      el('option',t('absent'),{value:'false',selected:node.value===false}));
+    const sync=()=>{
+      const exists=op.value==='exists';
+      value.hidden=exists;
+      present.hidden=!exists;
+    };
     op.onchange=sync;
     sync();
-    box.append(el('span',t('when')),label('field',field),op,label('value',value));
-    return {box,read:()=>({field:field.value.trim(),op:op.value,value:parseValue(op.value,value.value)})};
+    box.append(el('span',t('when')),label('field',field),op,label('value',value),label('value',present));
+    return {box,read:()=>{
+      const next={field:field.value.trim(),op:op.value};
+      if(op.value==='exists'){
+        const wanted=present.value==='false'?false:true;
+        if(original&&original.field===next.field&&original.op==='exists'&&(original.value===false)===(wanted===false))
+          return original;
+        return {...next,value:wanted};
+      }
+      if(original&&original.field===next.field&&original.op===next.op&&formatValue(original.value)===value.value)
+        return original;
+      return {...next,value:parseValue(op.value,value.value,original&&original.op===next.op?original:null)};
+    }};
   }
   function condition(schema,node={}) {
     const box=el('fieldset');
+    box.append(el('legend',t('conditions')));
+    if(node&&Object.keys(node).length&&!plain(node)){
+      box.append(el('p',t('keptRules')));
+      return {box,read:()=>node};
+    }
     const rows=[];
     const mode=el('select');
     mode.append(el('option',t('matchAll'),{value:'all',selected:!node.any}),el('option',t('matchAny'),{value:'any',selected:!!node.any}));
     const body=el('div');
-    box.append(el('legend',t('conditions')),label('match',mode),body);
+    box.append(label('match',mode),body);
     function add(child={}) {
       const item=sentence(schema,child);
       rows.push(item);
@@ -260,7 +299,7 @@ globalThis.createPanels = function createPanels(root,call,refresh,getHome,transl
         item.box.remove();
       },'ghost'));
     }
-    const start=leaves(node);
+    const start=leaf(node)?[node]:Array.isArray(node.all)?node.all:Array.isArray(node.any)?node.any:[];
     (start.length?start:[{}]).forEach(add);
     body.append(btn('add',()=>add({})));
     return {box,read:()=>{
