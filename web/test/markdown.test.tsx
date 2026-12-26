@@ -310,3 +310,16 @@ it('closes a code span only with a run of the same length',()=>{
   expect(renderMarkdown('Use ``a ` b`` here')).toBe('<p>Use <code>a ` b</code> here</p>')
   expect(renderMarkdown('Use ``a` here')).toBe('<p>Use ``a` here</p>')
 })
+
+it('Link labels can hold brackets',()=>{
+  expect(renderMarkdown('[Read [v2] docs](https://e.test/)')).toBe('<p>'+'<a href="https://e.test/" target="_blank" rel="noopener noreferrer">Read [v2] docs</a></p>')
+  expect(renderMarkdown('[a [b](https://e.test/)')).toBe('<p>[a '+'<a href="https://e.test/" target="_blank" rel="noopener noreferrer">b</a></p>')
+})
+
+it('A new block ends a table',()=>{
+  const table='Name | Value\n--- | ---\na | b\n'
+  const html='<table><thead><tr><th>Name</th><th>Value</th></tr></thead><tbody><tr><td>a</td><td>b</td></tr></tbody></table>'
+  expect(renderMarkdown(table+'## Yes | No')).toBe(html+'<h2>Yes | No</h2>')
+  expect(renderMarkdown(table+'> q | r')).toBe(html+'<blockquote><p>q | r</p></blockquote>')
+  expect(renderMarkdown(table+'- x | y')).toBe(html+'<ul><li>x | y</li></ul>')
+})

@@ -196,7 +196,7 @@ function parseBlocks(lines,depth=0){
       i+=2;
       while(i<lines.length){
         const row=tableRow(lines[i]);
-        if(!row) break;
+        if(!row||isBlockStart(lines[i])) break;
         rows.push(align.map((_,index)=>row[index]??''));
         i++;
       }
@@ -275,6 +275,23 @@ function takeUntil(source,start,mark){
 }
 
 /** The length of a run of marks. Emphasis never needs more than three, so counting stops there. */
+/** Pairs each [ with its own ], so a label can hold brackets. A link inside a label wins over the outer one. */
+function bracketEnds(source){
+  const ends=new Map();
+  let open=[];
+  for(let i=0;i<source.length;i++){
+    const after=Math.max(skipEscape(source,i),skipCode(source,i));
+    if(after>i){i=after-1;continue;}
+    if(source[i]==='[') open.push(i);
+    else if(source[i]===']'&&open.length){
+      const start=open.pop();
+      ends.set(start,i);
+      if(source[i+1]==='('&&source[start-1]!=='!') open=[];
+    }
+  }
+  return ends;
+}
+
 function delimRun(source,i,ch){
   let n=0;
   while(n<3&&source[i+n]===ch) n++;
@@ -377,7 +394,7 @@ function trimAddress(value){
 function parseInline(source,allowLinks=true){
   const nodes=[];
   let i=0;
-  let brackets=true;
+  let brackets=null;
   const found=new Map();
   const pushText=text=>{
     if(!text) return;
@@ -433,10 +450,9 @@ function parseInline(source,allowLinks=true){
       };
       if(open(3,'both')||open(2,'strong')||open(1,'em')) continue;
     }
-    if(allowLinks&&source[i]==='['&&brackets){
-      const labelEnd=takeUntil(source,i+1,']');
-      // Without a closing bracket ahead, later opening brackets need no search either.
-      brackets=labelEnd!=null;
+    if(allowLinks&&source[i]==='['){
+      brackets??=bracketEnds(source);
+      const labelEnd=brackets.get(i);
       if(labelEnd!=null&&labelEnd>i+1&&source[labelEnd+1]==='('){
         const hrefEnd=closeParen(source,labelEnd+2);
         if(hrefEnd>labelEnd+2){
