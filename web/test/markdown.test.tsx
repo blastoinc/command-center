@@ -189,3 +189,10 @@ it('renders Markdown in bug and feature descriptions and keeps unsafe HTML inert
   expect(find('#root a')).toBeNull()
   expect(find('#root').textContent).toContain('[CSV](javascript:alert(1))')
 })
+
+it('keeps very deep quotes as text instead of failing',()=>{
+  const html=renderMarkdown('> '.repeat(8000)+'end')
+  expect(html.match(/<blockquote>/g)).toHaveLength(12)
+  expect(html).toContain('end')
+  expect(renderMarkdown('> > inner')).toBe('<blockquote><blockquote><p>inner</p></blockquote></blockquote>')
+})

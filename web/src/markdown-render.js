@@ -104,7 +104,10 @@ function isBlockStart(line,next){
     (tableRow(line)&&tableAlign(next||''));
 }
 
-function parseBlocks(lines){
+// Deeper quotes stay plain text, so a hostile reply cannot exhaust the stack.
+const MAX_QUOTES=12;
+
+function parseBlocks(lines,depth=0){
   const blocks=[];
   let i=0;
   while(i<lines.length){
@@ -129,13 +132,13 @@ function parseBlocks(lines){
       i++;
       continue;
     }
-    if(quote(line)!=null){
+    if(depth<MAX_QUOTES&&quote(line)!=null){
       const quoted=[];
       while(i<lines.length&&quote(lines[i])!=null){
         quoted.push(quote(lines[i]));
         i++;
       }
-      blocks.push({type:'quote',blocks:parseBlocks(quoted)});
+      blocks.push({type:'quote',blocks:parseBlocks(quoted,depth+1)});
       continue;
     }
     const item=bullet(line)||numbered(line);
@@ -161,7 +164,7 @@ function parseBlocks(lines){
           nested.push(lines[i]);
           i++;
         }
-        items.push({text:text.join(' '),blocks:nested.length?parseBlocks(nested):[]});
+        items.push({text:text.join(' '),blocks:nested.length?parseBlocks(nested,depth):[]});
       }
       blocks.push({type:'list',ordered,start,items});
       continue;
