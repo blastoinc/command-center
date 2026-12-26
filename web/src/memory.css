@@ -1,0 +1,14 @@
+.memory{width:min(100%,760px)}
+.memory nav,.memory-controls{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.memory-controls{justify-content:space-between}
+.memory nav [aria-pressed=true]{background:var(--blasto-module-soft);border-color:var(--blasto-module-accent-text);color:var(--blasto-module-accent-text)}
+.memory .pill{margin-inline-start:8px;max-width:calc(100% - 8px);white-space:normal}
+.memory article{border-top:1px solid var(--blasto-line);padding:16px 0}
+.memory article p,.memory label{white-space:pre-wrap;overflow-wrap:anywhere}
+.memory article .action-group{margin-bottom:0}
+.memory table{width:100%;border-collapse:collapse;font-size:var(--blasto-text-sm);text-align:start;margin-bottom:12px}
+.memory th,.memory td{text-align:start;border-bottom:1px solid var(--blasto-line);padding:8px 6px}
+.memory th:first-child{position:sticky;left:0;background:var(--blasto-surface-alt)}
+.memory table small{white-space:nowrap;font-weight:400}
+.memory table .btn{font-size:inherit;padding-inline:10px;white-space:nowrap}
+@media(min-width:1250px){body:has(aside.memory) main{margin-right:780px}}

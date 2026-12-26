@@ -88,3 +88,15 @@ describe('silent sign-in',()=>{
     expect(sessionStorage.length).toBe(0)
   })
 })
+
+it('opens Memory from the signed-in overview and phone menu',async()=>{
+  await start({...signedIn,'/context/system?scope=user':{entries:[],auto_learn:true},'/context/system/sync-status':{peers:[]}})
+  for(const list of ['main .tiles','#app-nav nav']){
+    const memory=[...document.querySelectorAll<HTMLButtonElement>(list+' button')].find(b=>b.textContent==='Memory')!
+    await act(async()=>memory.click())
+    expect(find('aside.memory')?.textContent).toContain('Personal')
+    expect(memory.getAttribute('aria-current')).toBe('page')
+    await act(async()=>find('aside.memory button')!.click())
+    expect(find('aside.memory')).toBeNull()
+  }
+})

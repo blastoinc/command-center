@@ -1,6 +1,7 @@
 import {configure,decide,invoke,invokeProfile,isReply,json,send,type Reply} from './blasto-runtime'
 import {check,localCache,type LicenseCache,type LicenseEnv,type LicenseGrant} from './license'
 import {d1,StorageError,TenantStore,type D1Binding,type Database,type Saved} from './adapters/database'
+import {emptyMemory,openMemory,runMemory} from './system-context'
 import {cookie,site} from './local'
 import core from '../../shared/control-plane.js'
 import ai from '../../shared/ai-gateway.js'
@@ -171,17 +172,38 @@ async function answer(request:Request,env:Env) {
       if(isReply(step)) return send(step)
       if(step==='auth') return await handleAuth(route as Parameters<typeof handleAuth>[0],request,url,env,cookies,identify)
       if(step==='theme') return await profileTheme(route as Parameters<typeof profileTheme>[0],request,env,identify)
-      const session=await identify()
+      const path=url.pathname.slice(4)
+      const memory=route==='memory'?{query:Object.fromEntries(url.searchParams)}:undefined
+      let input:string|undefined
+      // A verified Core bearer always stays on the session path. Never use
+      // org_id from its request to open a different Tenant.
+      const signed=memory&&headers.has('authorization')&&settings(env).bearer?await identify():undefined
+      if(!signed&&memory&&headers.has('authorization')){
+        input=await request.text()
+        const limit=decide<Reply|object>('edge.forward',{route,length:input.length})
+        if(isReply(limit))return send(limit)
+        const body=input?JSON.parse(input):{}
+        const authorization=headers.get('authorization')!
+        const peer=decide<string|null>('memory.hint',{method,path,org:body?.org_id,
+          bearer:/^Bearer /i.test(authorization),cookie:headers.has('cookie')})
+        if(peer){
+          const packet=post(url.origin+'/dispatch',{method,path,memory,peer,body})
+          packet.headers.set('authorization',authorization)
+          const response=await env.TENANTS.get(env.TENANTS.idFromName(peer)).fetch(packet)
+          if(response.status!==401)return response
+        }
+      }
+      const session=signed===undefined?await identify():signed
       const tenant=session?.identity?.tenant_id
       const refused=decide<Reply|null>('edge.session',{route,known:Boolean(session),surface:session?.surface,
         cc_surface:session?.cc_surface,tenant,manifest_tenant:session?.manifest?.tenant_id})
       if(refused) return send(refused)
-      const raw=method==='GET'?'':await request.text()
+      const raw=input??(method==='GET'?'':await request.text())
       const credential=session!.credential as string|null
       const plan=decide<Reply|{headers:string[],session_only:boolean,locale:string}>('edge.forward',{route,length:raw.length,
         core:Boolean(env.CORE),credential,language:headers.get('accept-language')??''})
       if(isReply(plan)) return send(plan)
-      const packet={session,method,path:url.pathname.slice(4),
+      const packet={session,method,path,memory,
         intake:route==='intake'?{query:Boolean(url.search),length:raw.length}:undefined,
         github:route==='github'?{query:Boolean(url.search),length:raw.length}:undefined,locale:plan.locale,
         body:raw?JSON.parse(raw):route==='trust'&&method==='GET'?Object.fromEntries(url.searchParams):{}}
@@ -212,6 +234,7 @@ export class Tenant {
   private plane?: Plane
   private db: StorageContext['storage']
   private auditOffset=0
+  private memory=emptyMemory()
   private env:Env
   private name?:string
   private remote?:TenantStore
@@ -240,6 +263,8 @@ export class Tenant {
   }
   private restore({snapshot,audit}:Saved) {
     const state=JSON.parse(snapshot.map(r=>r.value).join(''))
+    this.memory=state.systemContext??emptyMemory()
+    delete state.systemContext
     const log:string[]=[]
     for(const row of audit) log[row.seq]=(log[row.seq]||'')+row.value
     this.auditOffset=log.length
@@ -294,9 +319,10 @@ export class Tenant {
     if(this.plane!==plane) throw new StorageError()
     try{
       const {state,appended}=plane.checkpoint(this.auditOffset)
-      await remote.save(chunks(state),this.auditOffset,appended.map(chunks))
+      await remote.save(chunks({...state,systemContext:this.memory}),this.auditOffset,appended.map(chunks))
       this.auditOffset+=appended.length
     }catch(e){
+      this.memory=emptyMemory()
       this.plane=this.loading=undefined
       this.empty=false
       throw e
@@ -317,7 +343,7 @@ export class Tenant {
     const sql=this.db.sql
     this.db.transactionSync(()=>{
       sql.exec('DELETE FROM snapshot')
-      chunks(state).forEach((part,i)=>sql.exec('INSERT INTO snapshot VALUES (?,?)',i,part))
+      chunks({...state,systemContext:this.memory}).forEach((part,i)=>sql.exec('INSERT INTO snapshot VALUES (?,?)',i,part))
       appended.forEach((entry:Data,index:number)=>{
         chunks(entry).forEach((part,i)=>sql.exec('INSERT INTO audit VALUES (?,?,?)',this.auditOffset+index,i,part))
       })
@@ -370,7 +396,22 @@ export class Tenant {
     let active:Plane|undefined
     try {
       ai.assertModel(this.env.ASTRA_MODEL_ID)
-      const {session,method,path,locale,body,intake,github}=await request.json() as Data
+      const {session,method,path,locale,body,intake,github,memory,peer}=await request.json() as Data
+      if(peer){
+        await this.load(peer)
+        const call={method,path,body,query:memory.query,service:true,authorization:request.headers.get('authorization'),
+          tenant:peer,stored:this.plane?.manifest().tenant_id}
+        const opened=openMemory(this.memory,call)
+        if(opened instanceof Response)return opened
+        const locked=await this.license(peer)
+        if(locked)return locked
+        // License verification may yield while an admin rotates a credential.
+        const current=openMemory(this.memory,call)
+        if(current instanceof Response)return current
+        const plane=active=this.plane!
+        dirty=true
+        return await runMemory(this.memory,call,current,this.env,entries=>plane.appendAudit(entries),async()=>{await this.persist(plane)})
+      }
       const refused=decide<Reply|null>('edge.surface',{surface:session?.surface,cc_surface:session?.cc_surface})
       if(refused) return send(refused)
       const {identity,custom,manifest,adapter,surface}=session
@@ -403,6 +444,13 @@ export class Tenant {
       if(isReply(state)) return send(state)
       dirty=dirty||state.dirty
       if(state.provision) plane.provision(manifest)
+      if(memory){
+        const call={method,path,body,query:memory.query,service:false,role:principal.role,surface,
+          tenant:principal.tenant_id,user_id:principal.user_id}
+        const opened=openMemory(this.memory,call)
+        if(opened instanceof Response)return opened
+        return await runMemory(this.memory,call,opened,this.env,entries=>plane.appendAudit(entries),async()=>{await this.persist(plane)})
+      }
       if(intake){
         return await coreBridge(this.env.CORE,request,method,path,body,principal.tenant_id,{
           ...intake,verified:Boolean(session.credential),surface,adapter:adapter===true,

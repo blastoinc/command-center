@@ -41,12 +41,48 @@ const saving={outbox:shape({id:filled,kind:filled,action:filled}),unpin:shape({k
 const usage=record(any);
 const failed=shape({key:word('capacity','allowance','outage'),retry:flag},{usage});
 
+const scope=word('user','global');
+const app=word('core','vibe','bots','pulse');
+const memoryEntry=shape({scope,id:filled,category:filled,content:filled,source_service:filled,source_ref:text,
+  confidence:amount,pinned:flag,active:flag,updated_at:filled,version:count,clear_epoch:count,status:word('suggested','approved')},
+  {required:flag,org_id:filled,updated_by:filled});
+const memoryPlan={user:text,tenant:filled,actor:filled,admin:flag,service:flag,scope:word('user','global','all')};
+const watermark=shape({clear_epoch:count,cleared_at:filled});
+const syncMark=shape({at:filled,count,epoch:count});
+const snapshot=x=>shape({source_service:filled,scope:word('user','global','all'),org_id:filled,revision:count})(x)&&
+  (x.scope==='global'||shape({user_ref:filled,entries:list(memoryEntry),clear_epoch:count})(x))&&
+  (x.scope==='user'||shape({global_entries:list(memoryEntry),global_clear_epoch:count})(x));
+const memoryRows=list(shape({app,connected:flag,last_sync_at:either(none,filled),personal_count:count,global_count:count,
+  personal_clear_epoch:count,global_clear_epoch:count,pending_clears:shape({personal:flag,global:flag})}));
+const memoryBody=shape({ok:yes,scope:word('user','global','all'),service:filled,api_version:filled,can_edit_global:flag,
+  capabilities:texts,revision:count,global_revision:count,clear_epoch:count,global_clear_epoch:count},
+  {entries:list(memoryEntry),entry:memoryEntry,global_entries:list(memoryEntry),auto_learn:flag,global_auto_learn:flag,
+    cleared_at:either(none,filled),global_cleared_at:either(none,filled),peer_auth:record(flag),peer_tokens:never,
+    peers:either(record(text),x=>memoryRows(x)&&x.length===4),results:list(shape({app,ok:flag,unsupported_scopes:texts})),
+    merged_count:count,cleared_count:count,unsupported_scopes:texts});
 const answers={
-  catalog:shape({access:shape({permissions:texts,roles:record(texts)}),bots:shape({categories:texts,actions:record(filled)}),
+  catalog:shape({context:list(filled),access:shape({permissions:texts,roles:record(texts)}),bots:shape({categories:texts,actions:record(filled)}),
     rules:record(texts),trust:shape({base:filled,flags:texts,routes:record(texts)}),surfaces:texts,model:filled,
     identity:shape({native_clients:list(filled),session_cookie:filled,state_cookie:filled,cooldown_cookie:filled,callback:filled,scope:filled,app:filled,
       turnstile:filled,body_limit:count,check_ms:count,ended_ms:count,timeout_ms:count})}),
 
+  'memory.patterns':shape({secret:filled,contact:filled,card:filled,mask:filled}),
+  'memory.card':flag,
+  'memory.capacity':passed,
+  'memory.change':either(refusal,shape({entries:list(memoryEntry)},{user:watermark,global:watermark,
+    received:shape({app},{user:syncMark,global:syncMark}),auto_learn:flag,global_auto_learn:flag,peers:record(text),remove:texts,save:texts,dropped_secret:count,
+    skipped:list(shape({index:count,status:word('dropped_secret','secret_removed'),selected:word(false)}))})),
+  'memory.audit':list(shape({id:filled,tenant_id:filled,actor:filled,role:filled,surface:filled,timestamp:filled,
+    tier:count,action:filled,before:none,after:none,details:shape({entry_id:filled})})),
+  'memory.outbound':x=>shape({requests:list(shape({app,url:filled},{pending:scope})),payload:object})(x)&&
+    (x.requests.length===0||snapshot(x.payload)),
+  'memory.ack':x=>shape({ok:flag,unsupported_scopes:texts},{user:syncMark,global:syncMark,merge:object,plan:shape({...memoryPlan,action:word('sync')})})(x)&&
+    (!x.merge||!!x.plan),
+  'memory.reply':either(refusal,shape({status:word(200),body:memoryBody}),
+    shape({markdown:text,headers:shape({'Content-Type':filled,'Cache-Control':filled,'Content-Disposition':filled})})),
+  'memory.hint':either(none,filled),
+  'memory.open':either(refusal,shape({action:word('list','sync-status','settings','read-settings','learn','preview','commit','approve',
+    'delete','patch','pin','clear','export','push','sync'),id:text,apply:flag,send:flag,...memoryPlan})),
   'access.principal':principal,
   'access.core':x=>list(filled)(x)&&x.length>0,
   'access.can':flag,
@@ -174,7 +210,7 @@ const answers={
 const json=value=>{try{return JSON.parse(value);}catch{return undefined;}};
 /** The text commands: the two routers, the intake checks and the theme preference. */
 const routes=word('missing','forbidden','public-health','health','session','start','callback','login','logout','backchannel',
-  'intake','github','trust','confirm','tenant');
+  'intake','github','trust','confirm','tenant','memory');
 const lines={
   'intake-request':x=>x==='forward'||refusal(json(x)),
   'intake-response':x=>x==='pass'||refusal(json(x)),

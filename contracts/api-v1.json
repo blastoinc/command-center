@@ -2,6 +2,7 @@
   "version": "v1",
   "description": "Command Center Web API for desktop, mobile and CarPlay clients. Substitute path parameters beginning with a colon. Request and response schemas use JSON Schema 2020-12 with local references. A null request means no body. Responses describe HTTP 200 JSON unless a route specifies another content type.",
   "authentication": {
+    "context_peer": "Only POST /api/context/system/sync accepts a tenant's peer bearer token. A peer supplies the Core subject as user_ref for a personal push and the tenant as org_id for a company push. Peer credentials never retrieve personal entries. Signed-in clients cannot override their verified subject or tenant.",
     "bearer": "With SSO configured, the Worker verifies Blasto Core ID or access JWTs using RS256 or ES256 and the issuer's discovered JWKS. A failed verification returns 401 without IDENTITY fallback. The issuer defaults to https://auth.blasto.dev.",
     "claims": "Require iss equal to CORE_SSO_URL or, without it, SSO_ISSUER_URL. Require aud containing command-center-desktop, command-center-mobile, CORE_SSO_CLIENT_ID or SSO_CLIENT_ID and matching azp when present or required by multiple audiences. Require exp and iat. Validate optional nbf with the same 30 seconds of clock tolerance. The signed tenant_id, sub (user_id), role and matching tenant manifest are required. store_ids, team_ids and product_scopes are optional arrays of IDs. When permissions is present it replaces the permissions of the role, as listed in rbac.core_permissions of spec/service.json. A session with no Command Center permission is refused. Without the claim, the role decides.",
     "browser": "Blasto Core is the account store. The cc_session cookie holds a signed Core session ID. The Worker checks it with Core /introspect for the command_center app and caches the answer for at most 15 seconds.",
@@ -10,6 +11,13 @@
     "exchange": "At sign-in or session exchange, Blasto Core signs surface or cc_surface and returns surface from introspection. A custom IDENTITY service returns a top-level surface. The Worker does not mint sessions. The browser uses web. The desktop app uses desktop. Command Center Mobile uses mobile and must obtain a dedicated carplay session when CarPlay connects and a new mobile session when it disconnects. The issuer must prevent reuse of less restrictive sessions while driving."
   },
   "help-assistant": "Command Center Web bundles English and Spanish help in a local panel. There is no help API call.",
+  "system_context": {
+    "id": "command-center.context.v1",
+    "api_version": "2026-12-22",
+    "discovery": "GET /api/capabilities returns context. GET /api/context/system returns capabilities and can_edit_global.",
+    "access": "A missing scope selects the signed-in user's personal store. Everyone may read approved company entries. Only owners and admins may review suggestions, write, clear, import or export company entries or change peer settings. This includes combined exports.",
+    "errors": "Return forbidden (403) for a denied operation, secret_detected (400) for a company entry containing secrets, confirmation_required (400) for an unconfirmed clear and user_required (400) when personal peer sync lacks a user."
+  },
   "intake": {
     "binding": "Authenticated CORE binding only. Same method and path. No query parameters. Use the verified session tenant and surface. Require the listed permission, and unrestricted owner or administrator access except for submissions. No CarPlay, adapter or custom IDENTITY sessions.",
     "responses": "Require exact success records for the verified tenant. Collections are complete and filtered locally. Use empty strings for missing previews or links and an empty list for no images. Responses are never cached.",
@@ -25,10 +33,10 @@
   },
   "headers": {
     "type": "object",
-    "description": "For authenticated native clients, including stream connections. Browser sessions use the cc_session cookie. Send application/json for POST, PUT and PATCH, including empty objects. If supplied, Origin must match the request origin. The Worker limits body text to 65536 UTF-16 code units except intake submissions (786432).",
+    "description": "For authenticated native clients, including stream connections. Browser sessions use the cc_session cookie. Send application/json for POST, PUT, PATCH and DELETE, including empty objects. If supplied, Origin must match the request origin. The Worker limits body text to 65536 UTF-16 code units except intake submissions (786432) and System Context (524288).",
     "required": ["Authorization", "Accept-Language"],
     "properties": {
-      "Authorization": {"type": "string", "pattern": "^Bearer .+$", "description": "Blasto Core bearer token, or a custom IDENTITY session when SSO is disabled."},
+      "Authorization": {"type": "string", "pattern": "^Bearer .+$", "description": "Blasto Core bearer token, or a custom IDENTITY session when SSO is disabled. POST /api/context/system/sync also accepts a peer token."},
       "X-Surface": {"$ref": "#/$defs/Surface", "deprecated": true, "description": "Ignored. Only a trusted session can bind the surface."},
       "Accept-Language": {"type": "string", "description": "A value starting with es selects Spanish. Other values select English.", "examples": ["en-US", "es-ES"]},
       "Content-Type": {"const": "application/json"}
@@ -36,12 +44,12 @@
   },
   "errors": {
     "402": {"$ref":"#/$defs/LicenseSuspended"},
-    "400": {"oneOf": [{"$ref": "#/$defs/RequestFailed"}, {"$ref": "#/$defs/TrustFailure"}], "description": "Invalid JSON or invalid request."},
-    "401": {"oneOf": [{"$ref": "#/$defs/Empty"}, {"$ref": "#/$defs/TrustFailure"}], "description": "Session rejected."},
-    "403": {"oneOf": [{"$ref": "#/$defs/Empty"}, {"$ref": "#/$defs/RequestFailed"}, {"$ref": "#/$defs/SurfaceRequired"}, {"$ref": "#/$defs/TrustFailure"}], "description": "Missing session surface or failed origin, media type, identity, scope, permission or consent check."},
-    "404": {"oneOf": [{"$ref": "#/$defs/RequestFailed"}, {"$ref": "#/$defs/TrustFailure"}], "description": "Unknown API route."},
+    "400": {"oneOf": [{"$ref": "#/$defs/RequestFailed"}, {"$ref": "#/$defs/TrustFailure"}, {"$ref": "#/$defs/ContextFailure"}], "description": "Invalid JSON or invalid request."},
+    "401": {"oneOf": [{"$ref": "#/$defs/Empty"}, {"$ref": "#/$defs/TrustFailure"}, {"$ref": "#/$defs/ContextFailure"}], "description": "Session or peer rejected."},
+    "403": {"oneOf": [{"$ref": "#/$defs/Empty"}, {"$ref": "#/$defs/RequestFailed"}, {"$ref": "#/$defs/SurfaceRequired"}, {"$ref": "#/$defs/TrustFailure"}, {"$ref": "#/$defs/ContextFailure"}], "description": "Missing session surface or failed origin, media type, identity, scope, permission or consent check."},
+    "404": {"oneOf": [{"$ref": "#/$defs/RequestFailed"}, {"$ref": "#/$defs/TrustFailure"}, {"$ref": "#/$defs/ContextFailure"}], "description": "Unknown API route or memory entry."},
     "409": {"oneOf": [{"$ref": "#/$defs/Empty"}, {"$ref": "#/$defs/RequestFailed"}, {"$ref": "#/$defs/TrustFailure"}], "description": "Stale manifest, revision conflict or invalid resource state. Refresh before retrying."},
-    "413": {"$ref": "#/$defs/Empty", "description": "Request body too large."},
+    "413": {"$ref": "#/$defs/Empty", "description": "Request body or resulting System Context store exceeds the program budget."},
     "429": {"$ref": "#/$defs/TrustFailure"},
     "503": {"oneOf": [{"type": "object", "required": ["error"], "properties": {"error": {"enum": ["model_unavailable", "storage_unavailable", "license_unavailable"]}}}, {"$ref": "#/$defs/TrustFailure"}], "description": "license_unavailable means Admin could not confirm access and no cached grant was usable. storage_unavailable means that the tenant database could not confirm the request. Refresh before retrying a write."}
   },
@@ -95,6 +103,86 @@
     {
       "method": "GET", "path": "/api/capabilities",
       "request": null, "response": {"$ref": "#/$defs/Capabilities"}
+    },
+    {
+      "method": "GET", "path": "/api/context/system",
+      "description": "List the caller's personal entries, company entries or both. Members see only approved company entries.",
+      "query": {"$ref": "#/$defs/ContextQuery"},
+      "request": null, "response": {"$ref": "#/$defs/ContextList"}
+    },
+    {
+      "method": "POST", "path": "/api/context/system/learn",
+      "description": "Add an entry or a batch in one scope. Explicit re-adds can restore forgotten entries. Automatic company learning needs global_auto_learn and creates suggestions.",
+      "request": {"$ref": "#/$defs/ContextLearn"}, "response": {"$ref": "#/$defs/ContextChange"}
+    },
+    {
+      "method": "PATCH", "path": "/api/context/system/:id",
+      "description": "Update the selected entry. Set active to true to restore it.",
+      "query": {"$ref": "#/$defs/ContextScopeQuery"},
+      "request": {"$ref": "#/$defs/ContextEdit"}, "response": {"$ref": "#/$defs/ContextChange"}
+    },
+    {
+      "method": "DELETE", "path": "/api/context/system/:id",
+      "description": "Forget the selected entry. Retain an unpinned tombstone for peer sync.",
+      "query": {"$ref": "#/$defs/ContextScopeQuery"},
+      "request": {"$ref": "#/$defs/Empty"}, "response": {"$ref": "#/$defs/ContextChange"}
+    },
+    {
+      "method": "POST", "path": "/api/context/system/:id/pin",
+      "description": "Pin the selected entry or send pinned false to unpin it.",
+      "query": {"$ref": "#/$defs/ContextScopeQuery"},
+      "request": {"$ref": "#/$defs/ContextPin"}, "response": {"$ref": "#/$defs/ContextChange"}
+    },
+    {
+      "method": "GET", "path": "/api/context/system/settings",
+      "description": "Read learning settings and per-peer token presence.",
+      "request": null, "response": {"$ref": "#/$defs/ContextSettings"}
+    },
+    {
+      "method": "PUT", "path": "/api/context/system/settings",
+      "description": "Update only supplied fields. All settings except auto_learn require an owner or admin.",
+      "request": {"$ref": "#/$defs/ContextSettingsInput"}, "response": {"$ref": "#/$defs/ContextSettings"}
+    },
+    {
+      "method": "POST", "path": "/api/context/system/sync",
+      "description": "Use peer to send both scopes to one app or all connected apps. A session may submit company changes only with an owner or admin role. A trusted peer may push a snapshot and clear epochs to this tenant.",
+      "request": {"$ref": "#/$defs/ContextSyncInput"}, "response": {"$ref": "#/$defs/ContextSync"}
+    },
+    {
+      "method": "GET", "path": "/api/context/system/sync-status",
+      "description": "One row per app, including disconnected apps. Show the most recently synced active counts and acknowledged epochs. Personal counts, clear epochs and pending clears belong only to the signed-in user.",
+      "request": null, "response": {"$ref": "#/$defs/ContextSyncStatus"}
+    },
+    {
+      "method": "POST", "path": "/api/context/system/clear",
+      "description": "Advance only the selected scope's clear epoch, forget its active entries and push to every connected app. Check sync-status for pending acknowledgements.",
+      "request": {"$ref": "#/$defs/ContextClearInput"}, "response": {"$ref": "#/$defs/ContextClear"}
+    },
+    {
+      "method": "GET", "path": "/api/context/system/export",
+      "description": "Redact secrets and omit peer credentials. format=markdown returns text/markdown. The global and all scopes require an owner or admin.",
+      "query": {"$ref": "#/$defs/ContextExportQuery"},
+      "request": null, "response": {"$ref": "#/$defs/ContextExport"}
+    },
+    {
+      "method": "POST", "path": "/api/context/system/global/approve",
+      "description": "Owners and admins may approve selected company suggestions.",
+      "request": {"$ref": "#/$defs/ContextApproval"}, "response": {"$ref": "#/$defs/ContextChange"}
+    },
+    {
+      "method": "POST", "path": "/api/context/system/import/preview",
+      "description": "Screen entries or text for the chosen scope and return candidates without saving.",
+      "request": {"$ref": "#/$defs/ContextImport"}, "response": {"$ref": "#/$defs/ContextPreview"}
+    },
+    {
+      "method": "POST", "path": "/api/context/system/import/commit",
+      "description": "Recheck the submitted candidates and save entries to one scope. Company imports require an owner or admin.",
+      "request": {"$ref": "#/$defs/ContextImport"}, "response": {"$ref": "#/$defs/ContextChange"}
+    },
+    {
+      "method": "POST", "path": "/api/context/system/import",
+      "description": "Alias for POST /api/context/system/import/commit.",
+      "request": {"$ref": "#/$defs/ContextImport"}, "response": {"$ref": "#/$defs/ContextChange"}
     },
     {
       "method": "GET", "path": "/api/home",
@@ -667,6 +755,247 @@
         "safe_response": {"type": "string"}
       }
     },
+    "ContextFailure": {
+      "type": "object", "required": ["ok", "api_version", "error"],
+      "properties": {
+        "ok": {"const": false}, "api_version": {"const": "2026-12-22"},
+        "error": {"enum": ["invalid_request", "confirmation_required", "user_required", "secret_detected", "unauthorized", "forbidden", "not_found"]}
+      }
+    },
+    "ContextCapabilities": {
+      "type": "array", "uniqueItems": true,
+      "items": {"enum": ["system_context", "context_global", "memory_clear", "memory_export", "memory_import", "clear_epoch"]}
+    },
+    "ContextId": {
+      "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_.:-]+$",
+      "description": "Excludes path traversal segments, inherited object keys and the reserved actions learn, settings, sync, sync-status, clear, export, import and global."
+    },
+    "ContextScope": {"enum": ["user", "global"], "default": "user"},
+    "ContextSelection": {"enum": ["user", "global", "all"], "default": "user"},
+    "ContextCategory": {"enum": ["background", "interest", "preference", "convention", "project_learning", "goal"]},
+    "ContextSource": {
+      "enum": ["core", "vibe", "bots", "vibe-mobile", "bots-mobile", "vibe-app", "bots-app", "pulse", "command-center",
+        "pulse-mobile", "pulse-app", "command-center-mobile", "command-center-app", "core-desktop", "vibe-desktop",
+        "bots-desktop", "pulse-desktop", "command-center-desktop"]
+    },
+    "ContextCount": {"type": "integer", "minimum": 0},
+    "ContextTime": {"type": ["string", "null"], "format": "date-time", "description": "UTC timestamp or null before the first event."},
+    "ContextScopeQuery": {"type": "object", "properties": {"scope": {"$ref": "#/$defs/ContextScope"}}},
+    "ContextQuery": {
+      "type": "object",
+      "properties": {
+        "scope": {"$ref": "#/$defs/ContextSelection"}, "category": {"$ref": "#/$defs/ContextCategory"},
+        "source_service": {"$ref": "#/$defs/ContextSource"}, "pinned": {"type": "boolean"}, "q": {"type": "string"},
+        "include_inactive": {"type": "boolean", "default": false},
+        "include_forgotten": {"type": "boolean", "description": "Alias for include_inactive."},
+        "include_suggested": {"type": "boolean", "description": "Defaults to true only for an owner or admin listing scope=global. Scope all includes only approved company entries."}
+      }
+    },
+    "ContextExportQuery": {
+      "allOf": [{"$ref": "#/$defs/ContextQuery"}],
+      "properties": {"format": {"enum": ["json", "markdown"], "default": "json", "description": "Markdown always exports active, approved entries in the selected scope. Additional filters apply to JSON."}}
+    },
+    "ContextEdit": {
+      "type": "object",
+      "properties": {
+        "category": {"$ref": "#/$defs/ContextCategory"}, "content": {"type": "string", "pattern": "\\S", "maxLength": 4096},
+        "source_service": {"$ref": "#/$defs/ContextSource"}, "source_ref": {"type": "string", "maxLength": 512},
+        "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+        "pinned": {"type": "boolean"}, "active": {"type": "boolean"},
+        "required": {"type": "boolean", "default": false, "description": "A required company rule takes precedence over a personal preference on the same topic."}
+      }
+    },
+    "ContextInput": {
+      "allOf": [{"$ref": "#/$defs/ContextEdit"}],
+      "required": ["content"],
+      "properties": {
+        "id": {"$ref": "#/$defs/ContextId"}, "scope": {"$ref": "#/$defs/ContextScope"},
+        "category": {"default": "project_learning"}, "source_service": {"default": "command-center"},
+        "status": {"enum": ["approved", "suggested"], "default": "approved", "description": "Suggested is only valid for company entries."}
+      }
+    },
+    "ContextEntry": {
+      "allOf": [{"$ref": "#/$defs/ContextInput"}],
+      "required": ["id", "category", "source_service", "source_ref", "confidence", "pinned", "active", "updated_at", "version"],
+      "if": {"required": ["scope"], "properties": {"scope": {"const": "global"}}},
+      "else": {"properties": {"status": {"const": "approved"}, "required": {"const": false}}},
+      "properties": {
+        "updated_at": {"$ref": "#/$defs/Timestamp", "description": "UTC."},
+        "version": {"type": "integer", "minimum": 1}, "clear_epoch": {"$ref": "#/$defs/ContextCount", "default": 0},
+        "org_id": {"type": "string", "readOnly": true, "description": "The verified tenant for company entries."},
+        "updated_by": {"type": "string", "readOnly": true, "description": "Last company editor. Only owners and admins receive this field."}
+      }
+    },
+    "ContextEntries": {"type": "array", "items": {"$ref": "#/$defs/ContextEntry"}},
+    "ContextLearn": {
+      "type": "object",
+      "anyOf": [{"$ref": "#/$defs/ContextInput"}, {"required": ["entry"]}, {"required": ["entries"]}],
+      "properties": {
+        "scope": {"$ref": "#/$defs/ContextScope"}, "explicit": {"type": "boolean", "default": true}, "auto": {"type": "boolean", "default": false},
+        "required": {"type": "boolean", "default": false},
+        "entry": {"$ref": "#/$defs/ContextInput"},
+        "entries": {"type": "array", "minItems": 1, "maxItems": 128, "items": {"$ref": "#/$defs/ContextInput"}}
+      }
+    },
+    "ContextPin": {"type": "object", "properties": {"pinned": {"type": "boolean", "default": true}}},
+    "ContextApproval": {
+      "type": "object", "required": ["ids"],
+      "properties": {"ids": {"type": "array", "items": {"$ref": "#/$defs/ContextId"}}}
+    },
+    "ContextImport": {
+      "type": "object", "anyOf": [{"required": ["entries"]}, {"required": ["text"]}],
+      "properties": {
+        "scope": {"$ref": "#/$defs/ContextScope"}, "text": {"type": "string", "description": "Up to 128 lines. Blank lines and headings are skipped."},
+        "entries": {"type": "array", "minItems": 1, "maxItems": 128, "items": {"$ref": "#/$defs/ContextInput"}}
+      }
+    },
+    "ContextPeers": {
+      "type": "object", "description": "Trusted HTTPS service URLs. A configured deployment URL restricts the origin. Missing values default to empty strings. Omitted keys retain their values. Replacing a URL clears its old token.",
+      "properties": {
+        "core_url": {"type": "string"}, "vibe_url": {"type": "string"}, "bots_url": {"type": "string"},
+        "pulse_url": {"type": "string"}, "command_center_url": {"type": "string"}
+      }
+    },
+    "ContextSettingsInput": {
+      "type": "object",
+      "properties": {
+        "auto_learn": {"type": "boolean"}, "global_auto_learn": {"type": "boolean"},
+        "peers": {"$ref": "#/$defs/ContextPeers"},
+        "peer_tokens": {
+          "type": "object", "writeOnly": true, "description": "Server-side only. An empty string removes a token. Omitted keys retain their values.",
+          "properties": {
+            "core_token": {"type": "string"}, "vibe_token": {"type": "string"}, "bots_token": {"type": "string"},
+            "pulse_token": {"type": "string"}, "command_center_token": {"type": "string"}
+          }
+        }
+      }
+    },
+    "ContextResponse": {
+      "type": "object",
+      "required": ["ok", "api_version", "service", "scope", "capabilities", "can_edit_global", "revision", "global_revision", "clear_epoch", "global_clear_epoch"],
+      "properties": {
+        "ok": {"const": true}, "api_version": {"const": "2026-12-22"}, "service": {"const": "command-center"},
+        "scope": {"$ref": "#/$defs/ContextSelection"},
+        "capabilities": {"$ref": "#/$defs/ContextCapabilities"}, "can_edit_global": {"type": "boolean"},
+        "revision": {"$ref": "#/$defs/ContextCount"}, "global_revision": {"$ref": "#/$defs/ContextCount"},
+        "clear_epoch": {"$ref": "#/$defs/ContextCount"}, "cleared_at": {"$ref": "#/$defs/ContextTime"},
+        "global_clear_epoch": {"$ref": "#/$defs/ContextCount"}, "global_cleared_at": {"$ref": "#/$defs/ContextTime"},
+        "auto_learn": {"type": "boolean", "default": true}, "global_auto_learn": {"type": "boolean", "default": false}
+      },
+      "not": {"required": ["peer_tokens"]}
+    },
+    "ContextSettings": {
+      "allOf": [{"$ref": "#/$defs/ContextResponse"}],
+      "required": ["auto_learn", "global_auto_learn", "peer_auth"],
+      "properties": {
+        "peers": {"$ref": "#/$defs/ContextPeers", "description": "Available to owners and admins only."},
+        "peer_auth": {
+          "type": "object", "description": "Indicates which peers have tokens configured.",
+          "required": ["core", "vibe", "bots", "pulse", "command_center"],
+          "properties": {
+            "core": {"type": "boolean"}, "vibe": {"type": "boolean"}, "bots": {"type": "boolean"},
+            "pulse": {"type": "boolean"}, "command_center": {"type": "boolean"}
+          }
+        }
+      }
+    },
+    "ContextList": {
+      "allOf": [{"$ref": "#/$defs/ContextSettings"}],
+      "required": ["entries"],
+      "properties": {"entries": {"$ref": "#/$defs/ContextEntries"}}
+    },
+    "ContextChange": {
+      "allOf": [{"$ref": "#/$defs/ContextResponse"}], "required": ["entries"],
+      "properties": {
+        "entry": {"$ref": "#/$defs/ContextEntry", "description": "First changed entry when present."},
+        "entries": {"$ref": "#/$defs/ContextEntries"}, "dropped_secret": {"$ref": "#/$defs/ContextCount"},
+        "forgotten": {"const": true, "description": "Returned after DELETE."}
+      }
+    },
+    "ContextPreview": {
+      "allOf": [{"$ref": "#/$defs/ContextResponse"}], "required": ["entries"],
+      "properties": {
+        "entries": {"type": "array", "items": {"$ref": "#/$defs/ContextInput"}},
+        "dropped_secret": {"$ref": "#/$defs/ContextCount"},
+        "skipped": {"type": "array", "items": {"type": "object", "required": ["index", "status", "selected"],
+          "properties": {"index": {"$ref": "#/$defs/ContextCount"}, "status": {"enum": ["dropped_secret", "secret_removed"]}, "selected": {"const": false}}}}
+      }
+    },
+    "ContextExport": {
+      "oneOf": [{"$ref": "#/$defs/ContextChange"}, {"type": "string", "contentMediaType": "text/markdown"}]
+    },
+    "ContextPeer": {"enum": ["core", "vibe", "bots", "pulse"]},
+    "ContextPeerStatus": {
+      "type": "object",
+      "required": ["app", "connected", "last_sync_at", "personal_count", "global_count", "personal_clear_epoch", "global_clear_epoch", "pending_clears"],
+      "properties": {
+        "app": {"$ref": "#/$defs/ContextPeer"},
+        "connected": {"type": "boolean", "description": "The peer has a configured URL and token."},
+        "last_sync_at": {"$ref": "#/$defs/ContextTime"},
+        "personal_count": {"$ref": "#/$defs/ContextCount"}, "global_count": {"$ref": "#/$defs/ContextCount"},
+        "personal_clear_epoch": {"$ref": "#/$defs/ContextCount"}, "global_clear_epoch": {"$ref": "#/$defs/ContextCount"},
+        "pending_clears": {
+          "type": "object", "required": ["personal", "global"],
+          "properties": {"personal": {"type": "boolean"}, "global": {"type": "boolean"}}
+        }
+      }
+    },
+    "ContextRows": {"type": "array", "minItems": 4, "maxItems": 4, "items": {"$ref": "#/$defs/ContextPeerStatus"}},
+    "ContextSyncStatus": {
+      "allOf": [{"$ref": "#/$defs/ContextResponse"}],
+      "required": ["peers"], "properties": {"peers": {"$ref": "#/$defs/ContextRows"}}
+    },
+    "ContextPeerResults": {
+      "type": "array", "items": {
+        "type": "object", "required": ["app", "ok", "unsupported_scopes"],
+        "properties": {
+          "app": {"$ref": "#/$defs/ContextPeer"}, "ok": {"type": "boolean"},
+          "unsupported_scopes": {"type": "array", "items": {"$ref": "#/$defs/ContextScope"}}
+        }
+      }
+    },
+    "ContextSnapshot": {
+      "type": "object",
+      "properties": {
+        "api_version": {"const": "2026-12-22"}, "source_service": {"$ref": "#/$defs/ContextSource"},
+        "scope": {"enum": ["user", "global", "all"], "description": "Manual sync sends both scopes by default. An incoming snapshot with only entries defaults to personal."},
+        "user_ref": {"type": "string", "description": "Core sub. Only a trusted peer may supply the personal subject."},
+        "org_id": {"type": "string", "description": "Must match the tenant bound to the peer."},
+        "revision": {"$ref": "#/$defs/ContextCount"}, "global_revision": {"$ref": "#/$defs/ContextCount"},
+        "entries": {"$ref": "#/$defs/ContextEntries", "items": {"properties": {"scope": {"const": "user"}}}, "description": "Personal entries, including tombstones."},
+        "global_entries": {"$ref": "#/$defs/ContextEntries", "items": {"properties": {"scope": {"const": "global"}}}, "description": "The collection implies global scope when omitted."},
+        "clear_epoch": {"$ref": "#/$defs/ContextCount"}, "cleared_at": {"$ref": "#/$defs/ContextTime"},
+        "global_clear_epoch": {"$ref": "#/$defs/ContextCount"}, "global_cleared_at": {"$ref": "#/$defs/ContextTime"}
+      }
+    },
+    "ContextSyncInput": {
+      "allOf": [{"$ref": "#/$defs/ContextSnapshot"}],
+      "properties": {"peer": {"oneOf": [{"$ref": "#/$defs/ContextPeer"}, {"const": "all"}], "default": "all"}}
+    },
+    "ContextSync": {
+      "allOf": [{"$ref": "#/$defs/ContextResponse"}, {"$ref": "#/$defs/ContextSnapshot"}],
+      "required": ["org_id", "merged_count", "results", "unsupported_scopes"],
+      "properties": {
+        "entries": {"$ref": "#/$defs/ContextEntries", "description": "Empty on an incoming personal peer push."},
+        "merged_count": {"$ref": "#/$defs/ContextCount"},
+        "peers": {"$ref": "#/$defs/ContextRows"}, "results": {"$ref": "#/$defs/ContextPeerResults"},
+        "unsupported_scopes": {"type": "array", "items": {"$ref": "#/$defs/ContextScope"}}
+      }
+    },
+    "ContextClearInput": {
+      "type": "object", "required": ["confirm"],
+      "properties": {
+        "scope": {"$ref": "#/$defs/ContextScope"}, "confirm": {"const": "CLEAR"},
+        "disable_auto_learn": {"type": "boolean", "default": false}
+      }
+    },
+    "ContextClear": {
+      "allOf": [{"$ref": "#/$defs/ContextSyncStatus"}], "required": ["cleared_count", "results", "unsupported_scopes"],
+      "properties": {
+        "cleared_count": {"$ref": "#/$defs/ContextCount"}, "results": {"$ref": "#/$defs/ContextPeerResults"},
+        "unsupported_scopes": {"type": "array", "items": {"$ref": "#/$defs/ContextScope"}}
+      }
+    },
     "TrustCapabilities": {
       "type": "object", "required": ["api_version", "base"],
       "properties": {
@@ -991,6 +1320,7 @@
       "type": "object", "required": ["tools", "model_id"],
       "properties": {
         "model_id": {"$ref": "#/$defs/ModelId"},
+        "context": {"$ref": "#/$defs/ContextCapabilities"},
         "intake": {
     "binding": "Authenticated CORE binding only. Same method and path. No query parameters. Use the verified session tenant and surface. Require the listed permission, and unrestricted owner or administrator access except for submissions. No CarPlay, adapter or custom IDENTITY sessions.",
     "responses": "Require exact success records for the verified tenant. Collections are complete and filtered locally. Use empty strings for missing previews or links and an empty list for no images. Responses are never cached.",

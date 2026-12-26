@@ -1,0 +1,181 @@
+import { Facts, among, defined, done, flag, isBoolean, isCount, isNumber, isText, isTrue, number, object, readWhole, text, textPair, whole } from "./facts.blasto";
+import { isAccount, reserved } from "./access.blasto";
+
+// Only the verified Command Center role is relevant here.
+export function globalContextAdmin(f: Facts): boolean { return isAccount(text(f, "/role")); }
+
+export function contextId(id: string): boolean {
+    if (id === "" || id.length > 128 || id === "." || id === ".." || reserved(id) ||
+        among("learn settings sync sync-status clear export import global", id)) return false;
+    for (const c of Bytes.fromString(id)) {
+        if ((c < 48 || c > 57) && (c < 65 || c > 90) && (c < 97 || c > 122) &&
+            c !== 45 && c !== 46 && c !== 58 && c !== 95) return false;
+    }
+    return true;
+}
+
+// The outer router verifies the write headers before dispatch to this tenant route.
+export function systemContextRoute(method: string, path: string): string {
+    if (path === "/context/system" || path === "/context/system/") return method === "GET" ? "list" : "missing";
+    if (!path.startsWith("/context/system/")) return "missing";
+    const action = path.stripPrefix("/context/system/");
+    if (method === "GET" && (action === "sync-status" || action === "export")) return action;
+    if (action === "settings") return method === "PUT" ? "settings" : method === "GET" ? "read-settings" : "missing";
+    if (method === "POST") {
+        if (among("learn sync clear", action)) return action;
+        if (action === "global/approve") return "approve";
+        if (action === "import/preview") return "preview";
+        if (action === "import" || action === "import/commit") return "commit";
+        if (action.endsWith("/pin") && contextId(action.stripSuffix("/pin"))) return "pin";
+    }
+    if (!contextId(action)) return "missing";
+    return method === "PATCH" ? "patch" : method === "DELETE" ? "delete" : "missing";
+}
+
+export function contextCategory(category: string): boolean {
+    return among("background interest preference convention project_learning goal", category);
+}
+
+export function contextSource(service: string): boolean {
+    return among("core vibe bots vibe-mobile bots-mobile vibe-app bots-app pulse command-center " +
+        "pulse-mobile pulse-app command-center-mobile command-center-app " +
+        "core-desktop vibe-desktop bots-desktop pulse-desktop command-center-desktop", service);
+}
+
+// A sortable UTC key, including fractional seconds. Core uses +00:00 as well as Z.
+// Dropping the suffix and trailing fractional zeroes makes equivalent times tie.
+export function contextStamp(time: string): string {
+    let stamp = time.endsWith("Z") ? time.stripSuffix("Z") : time.stripSuffix("+00:00");
+    if (stamp.includes(".")) {
+        while (stamp.endsWith("0")) stamp = stamp.stripSuffix("0");
+        stamp = stamp.stripSuffix(".");
+    }
+    return stamp;
+}
+
+export function contextUtc(time: string): boolean {
+    if (!time.endsWith("Z") && !time.endsWith("+00:00")) return false;
+    const stamp = time.endsWith("Z") ? time.stripSuffix("Z") : time.stripSuffix("+00:00");
+    if (stamp.length < 19 || stamp.length === 20 || stamp.length > 29) return false;
+    const layout = "0000-00-00T00:00:00.000000000";
+    for (let i = 0; i < stamp.length; i++) {
+        const expected = layout.charAt(i);
+        const actual = stamp.charAt(i);
+        if (expected === "0" ? !"0123456789".includes(actual) : actual !== expected) return false;
+    }
+    const year = readWhole(stamp.slice(0, 4), 0);
+    const month = readWhole(stamp.slice(5, 7), 0);
+    const day = readWhole(stamp.slice(8, 10), 0);
+    const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+    const days = month === 2 ? (leap ? 29 : 28) : among("04 06 09 11", stamp.slice(5, 7)) ? 30 : 31;
+    return month >= 1 && month <= 12 && day >= 1 && day <= days &&
+        stamp.slice(11, 13) < "24" && stamp.slice(14, 16) < "60" && stamp.slice(17, 19) < "60";
+}
+
+// The separate global_entries collection supplies the scope for older
+// senders that omit it. A conflicting explicit scope is always invalid.
+export function contextCompany(f: Facts, path: string): boolean {
+    const collection = "/body/global_entries/";
+    return text(f, path + "/scope") === "global" || (!defined(f, path + "/scope") && path.startsWith(collection));
+}
+
+export function contextEntry(f: Facts, path: string): boolean {
+    const company = contextCompany(f, path);
+    const confidence = number(f, path + "/confidence");
+    return contextId(text(f, path + "/id")) && text(f, path + "/content").trim() !== "" &&
+        contextCategory(text(f, path + "/category")) && contextSource(text(f, path + "/source_service")) &&
+        isText(f, path + "/source_ref") && isNumber(f, path + "/confidence") && confidence >= 0.0 && confidence <= 1.0 &&
+        isBoolean(f, path + "/active") && isBoolean(f, path + "/pinned") &&
+        contextUtc(text(f, path + "/updated_at")) && whole(f, path + "/version", 0) >= 1 &&
+        (!defined(f, path + "/scope") || company || text(f, path + "/scope") === "user") &&
+        (!defined(f, path + "/required") || (isBoolean(f, path + "/required") && (company || !isTrue(f, path + "/required")))) &&
+        (!defined(f, path + "/status") || among(company ? "approved suggested" : "approved", text(f, path + "/status"))) &&
+        (!defined(f, path + "/clear_epoch") || isCount(f, path + "/clear_epoch"));
+}
+
+export interface ContextState {
+    active: boolean; pinned: boolean; clear_epoch: i64; required: boolean; status: string; scope: string;
+}
+
+export function contextNormalize(f: Facts, path: string, epoch: i64, clearedAt: string): ContextState {
+    const original = whole(f, path + "/clear_epoch", 0);
+    const stale = original < epoch && contextStamp(text(f, path + "/updated_at")) <= contextStamp(clearedAt);
+    const live = isTrue(f, path + "/active") && !stale;
+    const company = contextCompany(f, path);
+    return {active: live, pinned: live && isTrue(f, path + "/pinned"), clear_epoch: stale ? epoch : original,
+        required: company && isTrue(f, path + "/required"), scope: company ? "global" : "user",
+        status: text(f, path + "/status") === "suggested" ? "suggested" : "approved"};
+}
+
+// Apply the watermark to both copies. At the same version a tombstone wins
+// regardless of the timestamps. Only compare time and pin within the same state.
+export function contextNewer(f: Facts, incoming: string, current: string, epoch: i64, clearedAt: string): boolean {
+    if (!defined(f, current + "/version")) return true;
+    const next = contextNormalize(f, incoming, epoch, clearedAt);
+    const old = contextNormalize(f, current, epoch, clearedAt);
+    if (next.scope !== old.scope) return false;
+    const version = whole(f, incoming + "/version", 0);
+    const previous = whole(f, current + "/version", 0);
+    if (version !== previous) return version > previous;
+    if (next.active !== old.active) return !next.active;
+    const at = contextStamp(text(f, incoming + "/updated_at"));
+    const before = contextStamp(text(f, current + "/updated_at"));
+    return at === before ? next.pinned && !old.pinned : at > before;
+}
+
+// The first object phrase following a recognized lead is the topic. Unknown
+// phrasing, unrelated categories and empty topics never suppress another entry.
+export function contextTopic(content: string): string {
+    let words = content.toLowerCase();
+    for (const separator of ["\t", "\n", "\r", ",", ".", ":", ";", "!", "?", "-", "_", "/", "(", ")", "'", "\""]) {
+        words = words.replaceAll(separator, " ");
+    }
+    words = words.split(" ").filter(word => word !== "").join(" ");
+    for (const prefix of ["always use ", "never use ", "we use ", "i prefer ", "use "]) {
+        if (!words.startsWith(prefix)) continue;
+        let topic = "";
+        for (const word of words.stripPrefix(prefix).split(" ")) {
+            if (among("for in on with when to instead and but", word)) break;
+            topic += (topic === "" ? "" : " ") + word;
+        }
+        return topic;
+    }
+    return "";
+}
+
+export function contextConflict(personalCategory: string, personal: string, companyCategory: string, company: string, required: boolean): string {
+    if (!among("preference convention", personalCategory) || !among("preference convention", companyCategory)) return "both";
+    const topic = contextTopic(personal);
+    if (topic === "" || topic !== contextTopic(company)) return "both";
+    return required ? "global" : companyCategory === "convention" ? "user" : "both";
+}
+
+// The I/O bridge applies these patterns before text enters the program.
+// Only a candidate card's length and Luhn checksum are passed back.
+export function contextPatterns(): string {
+    const key = "(?:api[\\s_-]?key|access[_-]?key(?:[_-]?id)?|secret(?:[_-]?access[_-]?key)?|password|passwd|" +
+        "authorization|private[_-]?key|credentials?|(?:access[_-]?|refresh[_-]?|lease[_-]?|id[_-]?)?token)";
+    const secret = "-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\\s\\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)" +
+        "|\\b(?:Bearer|Basic)\\s+[\\w.+/=-]+|(?:AKIA|ASIA)[A-Z0-9]{16}|bt_[a-f0-9-]{64,}" +
+        "|(?<![a-z0-9])(?:sk[-_]|rk_(?:live|test)_|gh[pousr]_|github_pat_|xox[baprs]-|AIza)[\\w-]{6,}" +
+        "|eyJ[\\w-]+\\.[\\w-]+\\.[\\w-]+" +
+        "|(?:\\b|_)" + key + "[\"']?\\s*[:=]\\s*(?:\"[^\"]*\"|'[^']*'|(?:Bearer\\s+|Basic\\s+)?[^\\s,;&}]+)" +
+        "|\\b[a-z][a-z0-9+.-]{0,31}://[^\\s/:@]*:[^\\s/@]+@\\S*" +
+        "|(?<!\\d)\\d{3}-\\d{2}-\\d{4}(?!\\d)";
+    const bank = "(?:\\b|_)(?:(?:bank[\\s_-]*)?(?:account|acct|routing)|bank|aba)" +
+        "(?:[\\s_-]*(?:number|num|no))?\\b\\.?[\"']?(?:\\s*(?:is\\b|[:=#-]))?\\s*[\"']?\\d(?:[ -]?\\d){3,}";
+    const code = "(?:\\b|_)(?:otp|totp|2fa|mfa|passcode|one[\\s_-]*time|verification|authentication|security)" +
+        "(?:[\\s_-]*(?:code|passcode|password|pin))?\\b[\"']?(?:\\s*(?:is\\b|[:=#-]))?\\s*[\"']?" +
+        "(?:\\d(?:[ -]?\\d){3,}\\b|(?=[a-z-]*\\d)[a-z\\d-]{4,12}\\b)";
+    const card = "(?<!\\w)(?<![a-f\\d]{4}-)\\d(?:[ -]?\\d){12,18}(?!\\w|-[a-f\\d]{4})";
+    const contact = "(?<![\\w.+%-])[\\w.+%-]+@[\\w.-]+\\.[a-z]{2,}\\b" +
+        "|(?<!\\w)(?<![a-f\\d]{4}-)(?:\\+?1[ .-]?)?(?:\\(\\d{3}\\)[ .-]?|\\d{3}[ .-]?)\\d{3}[ .-]?\\d{4}(?!\\w)" +
+        "|(?<!\\w)\\+\\d(?:[ .()-]{0,3}\\d){7,14}(?!\\w)";
+    return done(object([textPair("secret", secret + "|" + bank + "|" + code), textPair("contact", contact),
+        textPair("card", card), textPair("mask", "[REDACTED]")]));
+}
+
+export function contextCard(f: Facts): string {
+    const size = whole(f, "/size", 0);
+    return done(flag(size >= 13 && size <= 19 && whole(f, "/sum", 1) % 10 === 0));
+}

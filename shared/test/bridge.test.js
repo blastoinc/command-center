@@ -80,3 +80,13 @@ test('compiles the program once',()=>{
   try {for(let i=0;i<5;i++) bridge.decide('tenant.alarm',{event:'ready'});} finally {WebAssembly.Module=Module;}
   assert.equal(compiled,0);
 });
+
+test('refuses incomplete memory snapshots, malformed status rows and credentials in a reply',()=>{
+  const body={ok:true,scope:'user',service:'command-center',api_version:'2026-12-22',can_edit_global:false,
+    capabilities:[],revision:0,global_revision:0,clear_epoch:0,global_clear_epoch:0};
+  for(const extra of [{peers:[{app:'core'}]},{peer_tokens:{}},{entry:{content:'incomplete'}}]){
+    refuses(JSON.stringify({ok:{status:200,body:{...body,...extra}}})+'\n','memory.reply');
+  }
+  const payload={source_service:'command-center',scope:'all',org_id:'a',revision:0};
+  refuses(JSON.stringify({ok:{requests:[{app:'core',url:'https://core.test'}],payload}})+'\n','memory.outbound');
+});

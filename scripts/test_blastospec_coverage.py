@@ -68,7 +68,8 @@ if (path === "/api/after") {}
 
     def test_repository_route_tables_are_scanned(self):
         routes = coverage.code_routes(REPO)
-        for route in ["/healthz", "/api/health", "/api/auth/*", "/api/home", "/api/bots/telemetry", "/api/intake/bugs", "GET /api/trust/caps", "POST /api/trust/approvals/{}/approve"]:
+        for route in ["/healthz", "/api/health", "/api/auth/*", "/api/home", "/api/bots/telemetry", "/api/intake/bugs",
+                      "/api/context/system", "/api/context/system/*", "GET /api/trust/caps", "POST /api/trust/approvals/{}/approve"]:
             with self.subTest(route):
                 self.assertTrue(routes.get(route, "").endswith(".blasto"))
         for file in coverage.BLASTO_MOUNTS:

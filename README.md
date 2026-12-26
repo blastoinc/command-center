@@ -60,6 +60,16 @@ npx wrangler dev --local
 - Each identity carries tenant_id, user_id, role and optional store_ids, team_ids and product_scopes. Owner and admin are account roles. Other roles require at least one store or team. A restricted principal must cover every target on every applicable dimension. A global or multi-location standard is visible only to a principal covering its full scope. Use separate store or team rules to delegate independently. The [role matrix](web/blasto/access.blasto) accepts additional scoped roles from the trusted identity service. When Core sends `permissions`, they replace those of the role. See [Browser sign-in](docs/self-hosting.md#browser-sign-in).
 - Standards use immutable scope and product per history. Create another standard to target a different scope. Editing appends a draft. Publication and rollback append new heads. Archive retires a standard while preserving audit history. The editor supports nested conditions, JSON scalar or array operands, and optional examples. Regex patterns have bounded length and complexity. The default telemetry freshness window is five minutes. Exceptions expire on the server clock. Remediation remains queued until the adapter reports fresh compliance.
 
+### Memory
+
+Open **Memory** to manage your personal entries and read approved company entries. Each tenant has a separate company store. Owners and admins can manage, import and export company entries and approve suggestions. They have no access to anyone else's personal store. **Clear All** affects only the selected scope. Open **Sync status** to see pending clears and retry a sync with one app or all connected apps.
+
+The [System Context API](contracts/api-v1.json) uses `api_version` `2026-12-22`. `GET /api/context/system` defaults to personal entries. Use `?scope=global` for company entries or `?scope=all` for both. To connect Core as the hub, an owner or admin sets `peers.core_url` and `peer_tokens.core_token` with `PUT /api/context/system/settings`. Vibe, Bots and Pulse use the same key pattern. `GET /api/context/system/settings` returns token presence in `peer_auth`. Send an empty token to remove it.
+
+Use separate peer credentials for each tenant. Outbound sync requires HTTPS and a token. Set `CORE_URL`, `VIBE_URL`, `BOTS_URL` and `PULSE_URL` in the deployment to restrict each destination to a trusted origin. A signed-in user's `POST /api/context/system/sync` with `{"peer":"all"}` sends both scopes. An incoming peer token can push updates for a Core subject but cannot retrieve that person's entries. Send `org_id` to address the receiving tenant, including for personal pushes to tenants other than `default`.
+
+Import up to 128 items per request. Command Center reserves enough space in the Wasm bridge to compare the two local stores with an incoming snapshot. A write that would exceed the store budget returns HTTP 413 before it saves any entries.
+
 ## Worker configuration
 
 Set the following variables in the deployment environment. Keep bearer secrets in the Worker secret store. The service bindings in [wrangler.toml](web/wrangler.toml) are optional. Remove each unused `[[services]]` block when deploying without that service.

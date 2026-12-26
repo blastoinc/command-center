@@ -44,7 +44,7 @@ export function routeStep(f: Facts): string {
     if (route === "public-health") return health();
     if (among("session backchannel start callback login logout", route)) return done('"auth"');
     if (among("theme-read theme-write", route)) return done('"theme"');
-    return among("health intake github trust confirm tenant", route) ? done('"session"') : fail(400);
+    return among("health intake github trust confirm tenant memory", route) ? done('"session"') : fail(400);
 }
 export function health(): string { return reply(200, '{"ok":true,"model_id":' + quote(modelId()) + "}"); }
 
@@ -71,7 +71,7 @@ export function forwardPlan(f: Facts): string {
     const route = text(f, "/route");
     const intake = route === "intake";
     const core = intake || route === "github";
-    if (whole(f, "/length", 0) > (intake ? 1048576 : 65536)) return reply(413, "{}");
+    if (whole(f, "/length", 0) > (intake ? 1048576 : route === "memory" ? 524288 : 65536)) return reply(413, "{}");
     let headers = "[]";
     if (isTrue(f, "/core")) {
         if (core && among("authorization cookie", text(f, "/credential"))) {

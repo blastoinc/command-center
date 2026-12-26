@@ -87,7 +87,7 @@ function run(module,maxBytes,...values) {
 
 const MAPS=16,ENTRIES=1024,DEPTH=48,LIMIT=900000;
 /** Flattens JSON into the tagged paths that facts.blasto reads. */
-function facts(value) {
+function facts(value,measure=false) {
   const maps=Array.from({length:MAPS},()=>Object.create(null));
   let used=0,size=0;
   function put(path,fact) {
@@ -117,6 +117,7 @@ function facts(value) {
     }
   }
   walk('',value,0);
+  if(measure) return {facts:used,size};
   return JSON.stringify(Object.fromEntries(maps.map((map,i)=>[String.fromCharCode(97+i),map])));
 }
 
@@ -161,4 +162,5 @@ function matches(patterns) {
     return [leaf,text!==null&&compiled.test(text)];
   }));
 }
-module.exports={bind,line,ProgramError,decide,catalog,matches,errors};
+const measure=value=>facts(value,true);
+module.exports={measure,bind,line,ProgramError,decide,catalog,matches,errors};

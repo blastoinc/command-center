@@ -1,3 +1,5 @@
+import { memoryCapabilities, memoryCapacity, memoryReply, memoryAck, memoryOutbound, memoryAudit, memoryChange, memoryOpen, memoryHint } from "./system-context.blasto";
+import { contextPatterns, contextCard, contextConflict, contextEntry, contextNewer, contextNormalize, contextSource, contextTopic, contextUtc, globalContextAdmin, systemContextRoute } from "./memory.blasto";
 import { authRoute, isBackchannel } from "./auth.blasto";
 import { intakeRequest, intakeResponse } from "./intake.blasto";
 import { createBody, created, githubRequest, githubResponse, readRepos } from "./github.blasto";
@@ -34,6 +36,7 @@ function route(mode: string, path: string): string {
         if (mode.startsWith("POST-")) return authRoute("POST", path);
         return "missing";
     }
+    if (path === "/api/context/system" || path.startsWith("/api/context/system/")) return "memory";
     if (path.startsWith("/api/intake/")) return "intake";
     if (path === "/api/github/repos") {
         if (read || mode === "POST-json-same") return "github";
@@ -90,7 +93,7 @@ test(route("GET", "/api/trust%2Faudit") === "tenant");
 
 // Names and tables the host shows but never defines.
 function catalog(): string {
-    return done(object([pair("access", accessCatalog()), pair("bots", botCatalog()), pair("rules", ruleCatalog()),
+    return done(object([pair("context", memoryCapabilities()), pair("access", accessCatalog()), pair("bots", botCatalog()), pair("rules", ruleCatalog()),
         pair("trust", trustCatalog()), pair("identity", identityCatalog()), pair("surfaces", wordList(surfaceNames())), pair("model", "\"" + modelId() + "\"")]));
 }
 
@@ -228,6 +231,16 @@ function adapterDecision(op: string, f: Facts): string {
 function decide(op: string, input: string): string {
     if (op === "catalog") return catalog();
     if (const f: Facts = JSON.parse(input)) {
+        if (op === "memory.patterns") return contextPatterns();
+        if (op === "memory.card") return contextCard(f);
+        if (op === "memory.hint") return memoryHint(f);
+        if (op === "memory.capacity") return memoryCapacity(f);
+        if (op === "memory.change") return memoryChange(f);
+        if (op === "memory.audit") return memoryAudit(f);
+        if (op === "memory.outbound") return memoryOutbound(f);
+        if (op === "memory.ack") return memoryAck(f);
+        if (op === "memory.reply") return memoryReply(f);
+        if (op === "memory.open") return memoryOpen(f);
         if (op.startsWith("plane.")) return planeDecision(op, f);
         if (op.startsWith("gateway.")) return gatewayDecision(op, f);
         if (op.startsWith("trust.")) return trustDecision(op, f);
@@ -360,3 +373,67 @@ test(refused("gateway.pin", '{"/models":"a1[\\"other\\"]","/models/0":"sother"}'
 test(ask("access.admin", '{"/names":"a1[\\"command_center:admin\\"]","/names/0":"scommand_center:admin"}') === '{"ok":false}');
 test((refused("identity.other", "{}") && refused("other", "{}")) === true);
 test(decide("access.can", "x") === '{"fail":400}');
+
+// System Context. Legacy entries default to personal. An incoming live copy
+// must beat the version of a tombstone even if its timestamp is later.
+function memoryFacts(entries: string): Facts {
+    let f: Facts = JSON.parse('{"a":{' + entries + '},"b":{},"c":{},"d":{},"e":{},"f":{},"g":{},"h":{},"i":{},"j":{},"k":{},"l":{},"m":{},"n":{},"o":{},"p":{}}');
+    return f;
+}
+function validMemory(extra: string): boolean {
+    return contextEntry(memoryFacts('"/id":"sm1","/content":"sUse tabs","/category":"sconvention","/source_service":"scommand-center",' +
+        '"/source_ref":"s","/confidence":"n0.8","/active":"b1","/pinned":"b0","/version":"n1","/updated_at":"s2026-12-22T00:00:00Z"' + extra), "");
+}
+test(validMemory("") === true);
+test(validMemory(',"/scope":"sglobal","/required":"b1","/status":"ssuggested","/clear_epoch":"n1"') === true);
+test(validMemory(',"/scope":"sother"') === false);
+test(validMemory(',"/required":"b1"') === false);
+test(validMemory(',"/status":"ssuggested"') === false);
+test(validMemory(',"/clear_epoch":"n1.1"') === false);
+test(contextSource("pulse") === true);
+test(contextSource("command-center-mobile") === true);
+test(contextSource("bots-app") === true);
+test(contextSource("pulse-desktop") === true);
+test(contextSource("unknown") === false);
+test(contextUtc("2024-02-29T23:59:59.123456+00:00") === true);
+test(contextUtc("2026-02-29T23:59:59Z") === false);
+test(contextUtc("2026-04-01T03:59:59+05:00") === false);
+
+function newerMemory(entries: string): boolean {
+    return contextNewer(memoryFacts(entries), "/new", "/old", 0, "");
+}
+test(newerMemory('"/old/version":"n2","/old/active":"b0","/old/updated_at":"s2026-01-01T00:00:00Z","/new/version":"n2","/new/active":"b1","/new/updated_at":"s2026-02-01T00:00:00Z"') === false);
+test(newerMemory('"/old/version":"n2","/old/active":"b0","/new/version":"n3","/new/active":"b1"') === true);
+test(newerMemory('"/old/version":"n2","/old/active":"b1","/new/version":"n2","/new/active":"b0"') === true);
+test(newerMemory('"/old/version":"n2","/old/active":"b1","/new/version":"n1","/new/active":"b0"') === false);
+test(newerMemory('"/old/version":"n1","/new/version":"n2","/new/scope":"sglobal"') === false);
+test(newerMemory('"/old/version":"n1","/old/active":"b1","/old/updated_at":"s2026-01-01T00:00:00Z","/new/version":"n1","/new/active":"b1","/new/updated_at":"s2026-01-01T00:00:00.001Z"') === true);
+test(newerMemory('"/old/version":"n1","/old/active":"b1","/new/version":"n1","/new/active":"b1","/new/pinned":"b1"') === true);
+test(newerMemory('"/old/version":"n1","/old/active":"b0","/new/version":"n1","/new/active":"b0","/new/pinned":"b1"') === false);
+function clearedMemory(updated: string): string {
+    const f = memoryFacts('"/active":"b1","/pinned":"b1","/updated_at":"s' + updated + '"');
+    const state = contextNormalize(f, "", 1, "2026-01-01T00:00:00.000Z");
+    return flag(state.active) + " " + flag(state.pinned);
+}
+test(clearedMemory("2026-01-01T00:00:00+00:00") === "false false");
+test(clearedMemory("2026-01-01T00:00:00.000001Z") === "true true");
+
+test(systemContextRoute("GET", "/context/system/") === "list");
+test(systemContextRoute("POST", "/context/system/abc/pin") === "pin");
+test(systemContextRoute("POST", "/context/system/global/approve") === "approve");
+test(systemContextRoute("POST", "/context/system/import/preview") === "preview");
+test(systemContextRoute("GET", "/context/system/sync-status") === "sync-status");
+test(systemContextRoute("DELETE", "/context/system/sync-status") === "missing");
+test(systemContextRoute("PATCH", "/context/system/global") === "missing");
+test(systemContextRoute("POST", "/context/system/learn/pin") === "missing");
+test(globalContextAdmin(memoryFacts('"/role":"sowner"')) === true);
+test(globalContextAdmin(memoryFacts('"/role":"sadmin"')) === true);
+test(globalContextAdmin(memoryFacts('"/role":"sstore_manager"')) === false);
+
+test(contextTopic(" I   PREFER   dark-mode! ") === "dark mode");
+test(contextConflict("preference", "Never use linting", "convention", "Always use linting", true) === "global");
+test(contextConflict("convention", "Never use tabs", "convention", "We use tabs in tests", false) === "user");
+test(contextConflict("preference", "I prefer tabs", "preference", "Use tabs", false) === "both");
+test(contextConflict("goal", "Use tabs", "convention", "Use tabs", true) === "both");
+test(contextConflict("preference", "I prefer tabs", "convention", "Use spaces", true) === "both");
+test(contextConflict("preference", "Unclear", "convention", "Unclear", true) === "both");

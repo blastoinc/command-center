@@ -92,6 +92,7 @@ class ControlPlane {
     return structuredClone({entry,record:this.#state.audit.find(r=>r.id===entry.id)});
   }
   manifest(){return structuredClone(this.#state.manifest);}
+  appendAudit(entries){this.#state.audit.push(...structuredClone(entries));}
   hasWork(){return this.#state.outbox.length>0;}
   acknowledge(id){this.#state.outbox=this.#state.outbox.filter(x=>x.id!==id);}
   changed(event){this.hub.emit(this.#state.manifest.tenant_id,event);}
@@ -292,7 +293,7 @@ class ControlPlane {
     const audit=()=>{
       const entries=[];
       let start=0;
-      for(const batch of batches(s.audit.map(e=>({...row(e.after||e.before),owner:e.tenant_id})))) {
+      for(const batch of batches(s.audit.map(e=>({...row(e.after||e.before),owner:e.tenant_id,audit_action:e.action})))) {
         entries.push(...ask('visible',{rows:batch}).map(i=>s.audit[start+i]));
         start+=batch.length;
       }
@@ -307,7 +308,7 @@ class ControlPlane {
         case 'me':return p;
         case 'capabilities':{
           const block=await trust.available(core,p).catch(()=>null);
-          return {...modules,tools,model_id:catalog().model,...(block?{trust_guardrails:block}:{})};
+          return {...modules,tools,context:structuredClone(catalog().context),model_id:catalog().model,...(block?{trust_guardrails:block}:{})};
         }
         case 'entitlements':
           return {...modules,package_tier:s.manifest.package_tier,api_version:'1',switcher:switcher(p,navigation)};
