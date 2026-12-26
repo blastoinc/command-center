@@ -38,6 +38,23 @@
     "web_list":"Always show all six apps in the order above, signed in or out. Use a web_url from GET /api/entitlements when there is one. Fill every other app from BlastoUI.getDefaultApps: *.dev.blasto.dev on development hosts and *.blasto.dev everywhere else. On localhost Command Center keeps its own origin. A missing session, 401, network error or empty list shows the full public list. The list grants no access, because each app checks its own session.",
     "tests":["shared/test/app-switcher.test.js","web/test/switcher.test.tsx","web/test/app.test.tsx","web/test/billing.test.tsx","web/test/sso.test.ts","web/test/native.test.ts"]
   },
+  "delivery":{
+    "rule":"web/blasto/adapters.blasto fileCache and fileReply",
+    "hosts":{"cloudflare":"web/public/_headers","node":"web/worker/server.ts"},
+    "assets":{"path":"/assets/*","cache_control":"public, max-age=31536000, immutable","rule":"Holds only files that the build names after their content. Never put an unhashed file there."},
+    "icons":{"path":"/repo-icons/*","cache_control":"public, max-age=300, stale-while-revalidate=86400","rule":"Send an ETag and answer 304 for an unchanged file."},
+    "never_stored":"Pages, API answers, missing files and every other path: no-store.",
+    "tests":["web/test/delivery.test.ts"]
+  },
+  "live_updates":{
+    "source":["web/src/live.ts","web/src/main.tsx","web/src/trust.tsx","web/src/panels.js"],
+    "start":"Request the home beside GET /api/auth/session and use it only after the session answer. Show a loading status until the home, the sign-in card or an error is ready.",
+    "signals":"Signals never overlap. Those that arrive during a load share one more load after it. An action reads at once. The greeting of a newly opened stream is skipped beside a load that runs or ended less than two seconds ago. The greeting after a reconnect always counts.",
+    "poll_seconds":{"with_stream":90,"without_stream":30,"trust_drawer":15},
+    "hidden_tab":"Close the stream and stop polling. Read again at once when the tab is shown.",
+    "answers":"Show a Chief of Staff answer before the home loads again. Close it if that load ends the session or changes the principal or modules.",
+    "tests":["web/test/live.test.tsx","web/test/app.test.tsx"]
+  },
   "ui":{
     "kit":{
       "source":"blastoinc/branding/ui","version":"2.1.0","path":"web/src/blasto-ui",
@@ -48,7 +65,8 @@
         "theme-head-snippet.html":"e54421472c564506c2eb04c2bb6c5d06719e98ed1bb0647e5c5d6fa51d27fdf6"
       }
     },
-    "files":["web/index.html","web/src/ui.tsx","web/src/theme.ts","web/src/main.tsx","web/src/panels.js","web/src/trust.tsx","web/src/billing.tsx","web/src/signin.tsx","web/src/styles.css"],
+    "files":["web/index.html","web/src/ui.tsx","web/src/theme.ts","web/src/main.tsx","web/src/panels.js","web/src/markdown-render.js","web/src/markdown-render.d.ts","web/src/markdown.tsx","web/src/trust.tsx","web/src/billing.tsx","web/src/signin.tsx","web/src/styles.css"],
+    "markdown":"Escape raw HTML first, then render headings, emphasis, strikethrough, lists, blockquotes, inline code, fenced code, tables and links. Make a link clickable only for http, https or mailto. Use this renderer for Chief of Staff replies and history, the Help guide, and bug or feature descriptions that contain Markdown.",
     "module":{"id":"command-center","attributes":["data-module","data-blasto-module"],"rule":"Set both on <html>. Take every color from the shared tokens. Do not add a separate palette."},
     "theme":{
       "setting":"theme_preference","values":["system","light","dark"],"default":"system",
@@ -74,7 +92,7 @@
       "overflow":"No page overflow from 320px. Long previews scroll or wrap inside their card.",
       "controls":"44px touch targets and 16px inputs."
     },
-    "tests":["web/test/ui.test.tsx","web/test/app.test.tsx","web/test/core-sso.test.tsx"]
+    "tests":["web/test/ui.test.tsx","web/test/app.test.tsx","web/test/core-sso.test.tsx","web/test/markdown.test.tsx"]
   },
   "distribution": {"compiled_only":true,"minified":true,"source_maps":false,"verify":"scripts/verify-compiled.mjs"},
   "storage": {
@@ -198,7 +216,7 @@
     "ui_defaults":"The settings screen shows license status and intake keys only. Command Center uses Core-managed AI and fixed limits.",
     "secrets":"Reveal a new intake secret only on issue or rotation. Keep all intake data out of local snapshots, conversation, audit and outbox. Never automatically retry writes.",
     "attachments":"One optional PNG, JPEG or WebP data URL up to 512 KiB decoded. Core owns R2 storage. Preview HTTPS R2 images without referrers.",
-    "ui":["web/src/main.tsx","web/src/intake.tsx","web/src/intake.css","web/src/repo-picker.tsx","web/src/repo-picker.css"],
+    "ui":["web/src/main.tsx","web/src/intake.tsx","web/src/intake.css","web/src/repo-picker.tsx","web/src/repo-picker.css","web/src/markdown-render.js","web/src/markdown-render.d.ts","web/src/markdown.tsx"],
     "feedback":"Offer submission from the navigation sheet with intake:submit. Use shared theme tokens and action feedback. Validate the current form on manual retry. Open the pull request automatically after approval. If Core blocks that request, show the returned reason and any supportive response. Do not start the same automatic build twice after a refresh. Pick the target repository from the searchable GitHub list, or create a private repository inline. If GitHub is not connected, accept owner/repository by hand.",
     "tests":["web/test/intake.test.tsx","web/test/intake-worker.test.ts","web/test/repo-picker.test.tsx","web/test/github-worker.test.ts","shared/test/intake.test.js","shared/test/github.test.js"]
   },

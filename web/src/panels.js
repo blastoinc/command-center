@@ -1,4 +1,4 @@
-'use strict';
+import {markdownElement} from './markdown-render.js';
 // Shared progressive disclosure controls for both browser and sandboxed desktop.
 // Buttons, status strips and toasts come from window.BlastoUI. explain turns any failure into a localized Error.
 globalThis.createPanels = function createPanels(root,call,refresh,getHome,translate,openTrust,
@@ -42,8 +42,7 @@ globalThis.createPanels = function createPanels(root,call,refresh,getHome,transl
   function close(){root.hidden=true;root.replaceChildren();show(null,null);}
   function help(documentText) {
     show('help',null);
-    const blocks=documentText.trim().split(/\r?\n\r?\n/);
-    panel(t('help'),...blocks.map(block=>block.startsWith('## ')?el('h3',block.slice(3)):el('p',block)));
+    panel(t('help'),markdownElement(documentText));
   }
   /** A button for async work. work returns {label,show} to name the result and draw what follows it. */
   function task(key,work,{kind='secondary',pending,form}={}) {
@@ -90,12 +89,14 @@ globalThis.createPanels = function createPanels(root,call,refresh,getHome,transl
         btn('cancel',()=>back?back():close())));
   }
   async function finish(reply,retry,force) {
-    await refresh();
+    // An answer does not depend on the home, so it shows while the home loads.
+    const loaded=refresh();
+    if(!reply.text) await loaded;
     // The session ended or changed, which closed this drawer.
     if(!getHome()) return;
     if(reply.text) {
       show('chief',null);
-      panel(t('chief'),el('p',reply.text,{className:'reply'}));
+      panel(t('chief'),markdownElement(reply.text,'reply'));
     } else if(root.hidden&&!force) {
       BlastoUI.toast(t('saved'),{kind:'success'});
       return;
@@ -413,7 +414,7 @@ globalThis.createPanels = function createPanels(root,call,refresh,getHome,transl
   }
   function history(){
     show('history',history);
-    panel(t('history'),...getHome().history.flatMap(x=>[el('strong',x.prompt),el('p',x.text),
+    panel(t('history'),...getHome().history.flatMap(x=>[el('strong',x.prompt),markdownElement(x.text),
       ...(x.undo?[group(act('undo','/undo',{id:x.undo}))]:[])]));
   }
   function voice(locale) {

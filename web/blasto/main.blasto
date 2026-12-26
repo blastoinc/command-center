@@ -13,7 +13,7 @@ import { approvalNeeded, discovered, gateCommitted, gateDecision, gatePlan, isCs
 import { adminOperator, switcher } from "./navigation.blasto";
 import { admitted, authorizeUrl, backchannel, browserFailure, callbackPlan, challengeResult, cookieRule, coreRefusal, identityCatalog, identitySettings, issuerReady, landed, loginFields, loginPlan, loginReply, logoutReply, projectSession, sessionLives, sessionReply, signInOutcome, signingKey, silentReturn, tokenClaims, tokenHeader, trustedKeys } from "./identity.blasto";
 import { licenseAnswer, licenseFresh, licenseOutage, licensePlan, licenseState, licenseTerms, suspended } from "./billing.blasto";
-import { bucketReady, databaseUrl, hyperdriveBinding, identityEndpoint, mailServer, nativeRoute, objectBackend, objectKey, openNative, tenantKey } from "./adapters.blasto";
+import { bucketReady, databaseUrl, fileReply, hyperdriveBinding, identityEndpoint, mailServer, nativeRoute, objectBackend, objectKey, openNative, tenantKey } from "./adapters.blasto";
 import { alarmDelay, coreHeaders, exportHeaders, failureReply, forwardPlan, localAnswer, mailMessage, nativeStorage, openRequest, routeStep, serviceUrl, sessionStep, surfaceStep, tenantOpen, tenantState, tenantStep, workerStorage } from "./edge.blasto";
 
 // The host supplies method and header facts only. No credential crosses the bridge.
@@ -221,6 +221,7 @@ function adapterDecision(op: string, f: Facts): string {
     if (op === "adapter.smtp") return mailServer(f);
     if (op === "adapter.identity") return identityEndpoint(f);
     if (op === "adapter.open") return openNative(f);
+    if (op === "adapter.reply") return fileReply(f);
     return op === "adapter.route" ? nativeRoute(f) : fail(500);
 }
 
@@ -340,7 +341,16 @@ test(ask("adapter.smtp", '{"/host":"b1"}') === '{"ok":{"tls":false,"port":587,"s
 test(ask("adapter.smtp", '{"/host":"b1","/secure":"strue","/user":"b1"}') === '{"ok":{"tls":true,"port":465,"starttls":false}}');
 test(ask("adapter.smtp", '{"/host":"b1","/port":"n25"}') === '{"ok":{"tls":false,"port":587,"starttls":false}}');
 test(refused("adapter.open", '{"/host":"sa/b","/target":"s/"}') === true);
-test(ask("adapter.route", '{"/path":"s/settings","/extension":"s"}') === '{"ok":{"do":"file","path":"/index.html","type":"text/html"}}');
+test(ask("adapter.route", '{"/path":"s/settings","/extension":"s"}') === '{"ok":{"do":"file","path":"/index.html","type":"text/html","cache":"no-store"}}');
+test(ask("adapter.route", '{"/path":"s/assets/index-Bli9A4EV.js","/extension":"s.js"}').includes('"cache":"public, max-age=31536000, immutable"') === true);
+test(ask("adapter.route", '{"/path":"s/repo-icons/core.svg","/extension":"s.svg"}').includes('"cache":"public, max-age=300, stale-while-revalidate=86400"') === true);
+test(ask("adapter.route", '{"/path":"s/assets/page","/extension":"s"}').includes('"cache":"no-store"') === true);
+test(ask("adapter.route", '{"/path":"s/settings.js","/extension":"s.js"}').includes('"cache":"no-store"') === true);
+test(ask("adapter.reply", '{"/cache":"spublic","/etag":"s\\"a\\"","/seen":"s\\"x\\", W/\\"a\\""}') === '{"ok":{"do":"unchanged"}}');
+test(ask("adapter.reply", '{"/cache":"spublic","/etag":"s\\"a\\"","/seen":"s*"}') === '{"ok":{"do":"unchanged"}}');
+test(ask("adapter.reply", '{"/cache":"spublic","/etag":"s\\"a\\"","/seen":"s\\"ab\\""}') === '{"ok":{"do":"send"}}');
+test(ask("adapter.reply", '{"/cache":"spublic","/etag":"s\\"a\\"","/seen":"s"}') === '{"ok":{"do":"send"}}');
+test(ask("adapter.reply", '{"/cache":"sno-store","/etag":"s\\"a\\"","/seen":"s\\"a\\""}') === '{"ok":{"do":"send"}}');
 test(ask("adapter.route", '{"/path":"s/server.map","/extension":"s.map"}') === '{"ok":{"do":"missing"}}');
 test(refused("edge.mail", '{"/from":"sa@b.test","/to":"sc@d.test","/subject":"sx\\nBcc: y","/text":"s"}') === true);
 
