@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState,type FormEvent} from 'react'
 import {ActionButton,SubmitButton,submitForm} from './ui'
 import {RepoPicker} from './repo-picker'
+import {MarkdownBody} from './markdown'
 import './intake.css'
 
 export type Kind='bugs'|'feature-requests'
@@ -116,7 +117,7 @@ function BugCard({item:b,t,manage,number,write}:ItemTools&{item:Bug}){
       <h3>{b.title}</h3><strong className="intake-score">{t('severity')} {number(b.severity)}/100</strong>
     </div>
     <small>{b.repo} · {label(t,b.source)} · {label(t,b.status)}</small>
-    <p>{b.description}</p>
+    <MarkdownBody text={b.description}/>
     <p>{t('intake_occurrences')} {number(b.occurrences)} · {t('intake_radius')} {b.blast_radius}</p>
     {b.blastospec_violation&&<strong className="intake-warning">{t('intake_violation')}</strong>}
     {(b.stack_trace||b.repro)&&<details><summary>{t('intake_trace')}</summary>
@@ -144,7 +145,7 @@ function FeatureCard({item:f,t,manage,number,write,request,failed}:ItemTools&{it
       <h3>{f.title}</h3><strong className="intake-score">{t('intake_score')} {number(f.score)}/100</strong>
     </div>
     <small>{f.target_repo} · {label(t,f.state)}</small>
-    <p>{f.description}</p>
+    <MarkdownBody text={f.description}/>
     <dl className="intake-grid">
       {(['completeness','product_fit','blastospec_alignment'] as const).map(key=>
         <div key={key}><dt>{t('intake_'+key)}</dt><dd>{number(f.scores[key])}</dd></div>)}
