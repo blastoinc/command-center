@@ -261,17 +261,25 @@ function takeUntil(source,start,mark){
   return null;
 }
 
+/** The length of a run of marks. Emphasis never needs more than three, so counting stops there. */
 function delimRun(source,i,ch){
   let n=0;
-  while(source[i+n]===ch) n++;
+  while(n<3&&source[i+n]===ch) n++;
   return n;
 }
 
 // Nested emphasis stays bounded so a hostile reply cannot exhaust the stack.
 const MAX_EMPHASIS=12;
 
-function findClose(source,start,ch,need,depth=0){
+// found remembers each search of one text. Without it, unclosed marks repeat the same searches until the page freezes.
+function findClose(source,start,ch,need,found,depth=0){
   if(depth>MAX_EMPHASIS) return null;
+  const key=start+ch+need;
+  if(!found.has(key)) found.set(key,searchClose(source,start,ch,need,found,depth));
+  return found.get(key);
+}
+
+function searchClose(source,start,ch,need,found,depth){
   let i=start;
   while(i<source.length){
     const after=Math.max(skipEscape(source,i),skipCode(source,i));
@@ -280,7 +288,7 @@ function findClose(source,start,ch,need,depth=0){
     const run=delimRun(source,i,ch);
     const innerNeed=run>=3?3:run>=2?2:1;
     if(innerNeed!==need){
-      const inner=findClose(source,i+innerNeed,ch,innerNeed,depth+1);
+      const inner=findClose(source,i+innerNeed,ch,innerNeed,found,depth+1);
       if(inner!=null&&inner>i+innerNeed){
         i=inner+innerNeed;
         continue;
@@ -338,6 +346,7 @@ function parseInline(source,allowLinks=true){
   const nodes=[];
   let i=0;
   let brackets=true;
+  const found=new Map();
   const pushText=text=>{
     if(!text) return;
     const last=nodes[nodes.length-1];
@@ -377,7 +386,7 @@ function parseInline(source,allowLinks=true){
       const run=delimRun(source,i,ch);
       const open=(need,kind)=>{
         if(run<need) return false;
-        const end=findClose(source,i+need,ch,need);
+        const end=findClose(source,i+need,ch,need,found);
         if(end==null||end<=i+need) return false;
         const before=source[i-1]||'';
         const after=source[end+need]||'';

@@ -282,3 +282,9 @@ it('detects a table without outer pipes',()=>{
   expect(renderMarkdown(table)).toContain('<td>Ada</td>')
   expect(hasMarkdown('a | b\nplain')).toBe(false)
 })
+
+it('stays fast when emphasis never closes',()=>{
+  const started=performance.now()
+  for(const text of ['***a *b **c ','*a ***b **c ','_a ___b __c ','a'+'*'.repeat(100)]) expect(renderMarkdown(text.repeat(300))).toContain('a')
+  expect(performance.now()-started).toBeLessThan(2000)
+})
