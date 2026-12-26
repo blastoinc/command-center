@@ -120,15 +120,18 @@ it.each(['store_manager','team_lead','operator','viewer'])('%s reads company con
     ['POST','/sync',{global_clear_epoch:1,global_cleared_at:legacy.updated_at}],
     ['POST','/global/approve',{ids:['one']}],
     ['POST','/import/preview',{scope:'global',text:'Untrusted'}],
-    ['POST','/import/commit',{scope:'global',text:'Untrusted'}],
-    ['GET','/export?scope=global',undefined],
-    ['GET','/export?scope=all',undefined]
+    ['POST','/import/commit',{scope:'global',text:'Untrusted'}]
   ] as const)await api(method,path,body,403)
+  for(const scope of ['global','all']){
+    const exported=await api('GET','/export?scope='+scope)
+    expect(exported.entries).toContainEqual(expect.objectContaining({scope:'global',content:'Release weekly'}))
+    expect(JSON.stringify(exported)).not.toContain('updated_by')
+  }
   expect((await owner('GET','?scope=global')).entries).toMatchObject([{version:1,content:'Release weekly'}])
   expect(await api()).toMatchObject({auto_learn:false,entries:[{scope:'user',content:'My new schedule'}]})
 })
 
-it('rejects company secrets in writes, peer references and edited import candidates before saving',async()=>{
+it('rejects company secrets in writes and peer references before saving',async()=>{
   const api=await (await setup())('admin')
   await api('POST','/learn',{scope:'global',id:'one',content:'Use a shared calendar'})
   const global='?scope=global'
@@ -136,8 +139,7 @@ it('rejects company secrets in writes, peer references and edited import candida
   for(const [method,path,body] of [
     ['POST','/learn',{scope:'global',entries:[{content:'Valid'},{content:'OTP: 654321'}]}],
     ['PATCH','/one'+global,{content:'Call (202) 555-0137'}],
-    ['POST','/sync',{entries:[legacy],global_entries:[{...company,source_ref:'password=synthetic'}]}],
-    ['POST','/import/commit',{scope:'global',entries:[{content:'member@example.test'}]}]
+    ['POST','/sync',{entries:[legacy],global_entries:[{...company,source_ref:'password=synthetic'}]}]
   ] as const){
     const error=await api(method,path,body,400)
     expect(error.error).toBe('secret_detected')
@@ -149,11 +151,12 @@ it('rejects company secrets in writes, peer references and edited import candida
 
 it('previews without saving, redacts again at commit, and exports JSON and Markdown',async()=>{
   const api=await (await setup())('admin')
-  const preview=await api('POST','/import/preview',{text:'Use tabs\nRotate credentials. OTP 123456\n4111 1111 1111 1111'})
-  expect(preview.entries).toMatchObject([{content:'Use tabs'},{content:'Rotate credentials. [REDACTED]'}])
+  const preview=await api('POST','/import/preview',{text:'Use tabs\nRotate credentials. OTP 123456\n4111 1111 1111 1111\nContact support'})
+  expect(preview.entries).toMatchObject([{content:'Use tabs'},{content:'Rotate credentials. [REDACTED]'},{content:'Contact support'}])
   expect((await api()).entries).toEqual([])
-  await api('POST','/import/commit',{entries:[...preview.entries,{content:'Contact support. SSN 123-45-6789'}]})
-  await api('POST','/import',{scope:'global',entries:[{category:'convention',content:'Publish weekly',required:true}]})
+  await api('POST','/import/commit',{preview_id:preview.preview_id,items:[
+    {index:0},{index:1},{index:3,content:'Contact support. SSN 123-45-6789'}]})
+  await api('POST','/learn',{scope:'global',entries:[{category:'convention',content:'Publish weekly',required:true}]})
   const json=await api('GET','/export?scope=all&format=json')
   expect(json.entries).toHaveLength(4)
   expect(json.entries).toEqual(expect.arrayContaining([

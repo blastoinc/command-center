@@ -99,6 +99,21 @@ assert.deepEqual(context.entry.categories,api.$defs.ContextCategory.enum);
 assert.deepEqual(context.entry.source_services,api.$defs.ContextSource.enum);
 assert.deepEqual(context.sync.apps,api.$defs.ContextPeer.enum);
 assert.deepEqual(context.sync.status_fields,api.$defs.ContextPeerStatus.required);
+assert.deepEqual(context.import.formats,['auto',...api.$defs.ContextImportFormat.enum]);
+assert.deepEqual(context.import.statuses,api.$defs.ContextCandidate.properties.status.enum);
+const limits=bridge.decide('memory.import.rules',{});
+const preview=bridge.decide('memory.open',{method:'POST',path:'/context/system/import/preview',
+  tenant:'test',user_id:'reader',role:'viewer',body:{},nonce:'test'});
+assert.deepEqual(context.import.limits,{paste_bytes:limits.paste,upload_bytes:limits.upload,
+  zip_unpacked_bytes:limits.unpacked,zip_entries:limits.files,candidates:limits.maxItems,
+  candidate_length:api.$defs.ContextCandidate.properties.content.maxLength,ttl_seconds:preview.ttl/1000});
+assert.equal(api.$defs.ContextPreview.properties.items.maxItems,limits.maxItems);
+for(const locale of i.locales){
+  const labels=json('shared/locales/'+locale.slice(0,2)+'.json');
+  for(const format of context.import.formats)for(const key of ['memory_format_','memory_hint_'])
+    assert(labels[key+format],key+format);
+  for(const status of context.import.statuses)assert(labels['memory_'+status],status);
+}
 assert(s.capabilities.includes('trust_guardrails'));
 assert.equal(s.trust_guardrails.base,trust.base);
 assert.equal(s.trust_guardrails.api_version,api.$defs.TrustCapabilities.properties.api_version.const);

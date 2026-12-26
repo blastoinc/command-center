@@ -69,7 +69,7 @@ export function memoryOpen(f: Facts): string {
             if (service && personal(scope) && !validIdentifier(text(f, "/body/user_ref"))) return problem(400, "user_required");
         }
     }
-    const read = among("list read-settings sync-status push", action);
+    const read = among("list export read-settings sync-status push", action);
     if (!admin && !service && !read && (company(scope) || defined(f, "/body/global_auto_learn") ||
         defined(f, "/body/peers") || defined(f, "/body/peer_tokens") || text(f, "/body/entry/scope") === "global")) return denied();
     if (scope === "all" && !among("list export push sync", action)) return bad();
@@ -79,10 +79,16 @@ export function memoryOpen(f: Facts): string {
     if (!service && !validIdentifier(text(f, "/user_id"))) return denied();
     const id = path.stripPrefix("/context/system/").stripSuffix("/pin");
     const user = service ? (personal(scope) ? text(f, "/body/user_ref") : "") : text(f, "/user_id");
+    const preview = action === "preview" ? "imp_" + text(f, "/nonce") : text(f, "/body/preview_id");
+    const importing = action === "preview" || action === "commit";
+    if (action === "commit" && !toggle(f, "/body/sync")) return bad();
+    const send = action === "push" || action === "clear" || (action === "commit" && fact(f, "/body/sync") !== "b0");
     return done(object([textPair("action", action), textPair("scope", scope), textPair("id", id),
         textPair("user", user), textPair("actor", service ? "peer:" + source : user), pair("admin", flag(admin)),
         pair("service", flag(service)), textPair("tenant", tenant), pair("apply", flag(!among("preview list export read-settings sync-status", action))),
-        pair("send", flag(action === "push" || action === "clear"))]));
+        pair("send", flag(send)), importing ? textPair("preview_id", preview) : "",
+        importing ? textPair("key", tenant + ":" + user + ":" + scope + ":" + preview) : "",
+        action === "preview" ? pair("ttl", "1800000") : ""]));
 }
 
 export function settingsChange(f: Facts): string {
@@ -130,12 +136,19 @@ export function normalizedContent(content: string): string {
 export function matching(f: Facts, scope: string, category: string, content: string): string {
     const list = "/" + scope + "/entries";
     const needle = normalizedContent(content);
+    // An exact active match takes precedence over an older tombstone from
+    // another category. Keep the latter as a fallback to prevent relearning.
+    let forgotten = "";
     for (let i = 0; i < count(f, list); i++) {
         const p = item(list, i);
-        if ((text(f, p + "/category") === category || !isTrue(f, p + "/active")) &&
-            normalizedContent(text(f, p + "/content")) === needle) return p;
+        const same = text(f, p + "/category") === category;
+        const active = isTrue(f, p + "/active");
+        if (active && !same) continue;
+        if (normalizedContent(text(f, p + "/content")) !== needle) continue;
+        if (active) return p;
+        if (same || forgotten === "") forgotten = p;
     }
-    return "";
+    return forgotten;
 }
 export function entryJson(f: Facts, scope: string, id: string, category: string, content: string, source: string, ref: string,
     confidence: string, pinned: boolean, active: boolean, version: i64, at: string, epoch: i64, required: boolean, status: string): string {
@@ -151,7 +164,7 @@ export function choose(f: Facts, input: string, old: string, key: string): strin
     return defined(f, input + key) ? input + key : old + key;
 }
 export function localEntry(f: Facts, scope: string, input: string, old: string, id: string, content: string, action: string): string {
-    const learn = among("learn commit preview", action);
+    const learn = among("learn commit", action);
     const auto = learn && (fact(f, "/body/explicit") === "b0" || isTrue(f, "/body/auto"));
     const category = option(f, choose(f, input, old, "/category"), "project_learning");
     const source = option(f, choose(f, input, old, "/source_service"), option(f, "/body/source_service", "command-center"));
@@ -177,39 +190,23 @@ export function localEntry(f: Facts, scope: string, input: string, old: string, 
 
 export function localChange(f: Facts, action: string, scope: string): string {
     const input = "/body";
-    const learn = among("learn preview commit", action);
-    const importing = action === "preview" || action === "commit";
+    const learn = among("learn commit", action);
     const auto = fact(f, "/body/explicit") === "b0" || isTrue(f, "/body/auto");
     const many = defined(f, "/body/entries");
     let entries: string[] = [];
     let seen: string[] = [];
     if (!toggle(f, "/body/required") || !toggle(f, "/body/explicit") || !toggle(f, "/body/auto")) return bad();
-    if (scope === "global" && isTrue(f, "/sensitive") && action !== "preview") return problem(400, "secret_detected");
+    if (scope === "global" && isTrue(f, "/sensitive")) return problem(400, "secret_detected");
     if (learn) {
-        if (importing && !many && !isText(f, "/body/text")) return bad();
         if (many && !isList(f, "/body/entries")) return bad();
-        const lines = importing && isText(f, "/body/text");
-        let rows: string[] = text(f, "/body/text").split("\n");
-        const size = lines ? rows.length : many ? count(f, "/body/entries") : 1;
-        if (size === 0 || size > 128) return bad();
-        let dropped = 0;
-        let skipped: string[] = [];
+        const size = many ? count(f, "/body/entries") : 1;
+        if (action === "learn" && (size === 0 || size > 128)) return bad();
+        let merged = 0;
         for (let i = 0; i < size; i++) {
-            const p = lines ? "/none" : many ? item("/body/entries", u32(i)) : defined(f, "/body/entry") ? "/body/entry" : input;
-            if (!lines && !isObject(f, p)) return bad();
+            const p = many ? item("/body/entries", i) : defined(f, "/body/entry") ? "/body/entry" : input;
+            if (!isObject(f, p)) return bad();
             if (text(f, p + "/scope") === "global" && !isTrue(f, "/plan/admin")) return denied();
-            let content = lines ? rows[i].trim().stripPrefix("- ") : text(f, p + "/content").trim();
-            if (lines && (content === "" || content.startsWith("#"))) continue;
-            if (importing) {
-                const empty = content.replaceAll("[REDACTED]", "").trim() === "";
-                const contact = lines ? isTrue(f, item("/contactLines", u32(i))) || content.includes("[REDACTED]") : listHas(f, "/contacts", p);
-                if (empty || (scope === "global" && contact)) {
-                    skipped.push(object([pair("index", i.toString()), textPair("status", empty ? "dropped_secret" : "secret_removed"),
-                        pair("selected", "false")]));
-                    if (empty) dropped++;
-                    continue;
-                }
-            }
+            const content = text(f, p + "/content").trim();
             const category = option(f, p + "/category", "project_learning");
             let id = option(f, p + "/id", "");
             if (defined(f, p + "/id") && !contextId(id)) return bad();
@@ -219,13 +216,15 @@ export function localChange(f: Facts, action: string, scope: string): string {
             if (old !== "") id = text(f, old + "/id");
             if (id === "") id = text(f, "/uuid") + "-" + i.toString();
             if (seen.includes(id)) continue;
+            if (action === "commit" && old !== "" && isTrue(f, old + "/active")) merged++;
             seen.push(id);
             const entry = localEntry(f, scope, p, old, id, content, action);
             if (entry === "") return bad();
             if (auto && (!enabled(f, scope) || old !== "" || same !== "")) continue;
             entries.push(entry);
         }
-        return done(object([pair("entries", "[" + entries.join(",") + "]"), pair("dropped_secret", dropped.toString()), pair("skipped", "[" + skipped.join(",") + "]")]));
+        return done(object([pair("entries", "[" + entries.join(",") + "]"),
+            action === "commit" ? pair("merged_count", merged.toString()) : ""]));
     }
     if (action === "approve" && !isList(f, "/body/ids")) return bad();
     if (action === "patch" && defined(f, "/body/status")) return bad();
@@ -342,7 +341,7 @@ export function memoryChange(f: Facts): string {
     const scope = text(f, "/plan/scope");
     if (action === "settings") return settingsChange(f);
     if (action === "sync" || action === "clear") return mergeChange(f, scope, action === "clear");
-    if (among("learn commit preview approve patch delete pin", action)) return localChange(f, action, scope);
+    if (among("learn commit approve patch delete pin", action)) return localChange(f, action, scope);
     return done('{"entries":[]}');
 }
 
@@ -439,8 +438,8 @@ export function memoryOutbound(f: Facts): string {
     const clear = action === "clear";
     const scope = text(f, "/plan/scope");
     let requests: string[] = [];
-    if (clear || action === "push") {
-        const peer = clear ? "all" : option(f, "/body/peer", "all");
+    if (clear || action === "push" || (action === "commit" && whole(f, "/changed", 0) > 0)) {
+        const peer = action === "push" ? option(f, "/body/peer", "all") : "all";
         for (const app of ["core", "vibe", "bots", "pulse"]) {
             if ((peer !== "all" && peer !== app) || !connected(f, app)) continue;
             requests.push(object([textPair("app", app), textPair("url", text(f, "/peers/" + app + "_url") + "/api/context/system/sync"),
@@ -492,7 +491,7 @@ export function memoryAck(f: Facts): string {
         (!user || isList(f, "/response/entries") || isCount(f, "/response/clear_epoch") || isTrue(f, "/response/ok")) &&
         (!user || !listHas(f, "/response/unsupported_scopes", "user")) &&
         (user || supported || isTrue(f, "/response/ok"));
-    const pull = ok && text(f, "/plan/action") !== "clear";
+    const pull = ok && text(f, "/plan/action") === "push";
     const own = pull && user && (isList(f, "/response/entries") || present(f, "/response/cleared_at")) && fact(f, "/response/user_ref") === fact(f, "/plan/user");
     const shared = pull && global && supported && (isList(f, "/response/global_entries") || present(f, "/response/global_cleared_at")) && fact(f, "/response/org_id") === fact(f, "/plan/tenant");
     const merge = own || shared ? object([
@@ -515,19 +514,18 @@ export function markdownSection(f: Facts, scope: string): string {
     let out = scope === "user" ? "## Personal\n" : "## Company\n";
     for (let i = 0; i < count(f, list); i++) {
         const p = item(list, i);
-        if (isTrue(f, p + "/active") && text(f, p + "/status") !== "suggested") {
+        if ((isTrue(f, p + "/active") || text(f, "/query/include_inactive") === "true" ||
+            text(f, "/query/include_forgotten") === "true") && text(f, p + "/status") !== "suggested") {
             out += "- [" + text(f, p + "/category") + (isTrue(f, p + "/required") ? ", required" : "") +
                 "] " + text(f, p + "/content").replaceAll("\n", " ") + "\n";
         }
     }
     return out + "\n";
 }
-export function memoryReply(f: Facts): string {
-    const action = text(f, "/plan/action");
+export function memoryFields(f: Facts): string {
     const scope = text(f, "/plan/scope");
     const admin = isTrue(f, "/plan/admin");
     const inbound = isTrue(f, "/plan/service");
-    const exported = action === "export";
     let fields: string[] = [pair("ok", "true"), textPair("api_version", "2026-12-22"), textPair("service", "command-center"),
         textPair("scope", scope), pair("capabilities", memoryCapabilities()), pair("can_edit_global", flag(admin)),
         pair("clear_epoch", whole(f, "/user/clear_epoch", 0).toString()), pair("cleared_at", present(f, "/user/cleared_at") ? raw(f, "/user/cleared_at") : "null"),
@@ -537,6 +535,21 @@ export function memoryReply(f: Facts): string {
     if (!inbound) {
         fields.push(pair("auto_learn", flag(enabled(f, "user"))));
         fields.push(pair("global_auto_learn", flag(enabled(f, "global"))));
+    }
+    return fields.filter(entry => entry !== "").join(",");
+}
+export function memoryReply(f: Facts): string {
+    const action = text(f, "/plan/action");
+    const scope = text(f, "/plan/scope");
+    const admin = isTrue(f, "/plan/admin");
+    const inbound = isTrue(f, "/plan/service");
+    const exported = action === "export";
+    let fields: string[] = [memoryFields(f)];
+    if (action === "list") {
+        const members = whole(f, "/member_count", whole(f, "/user_count", 0));
+        const multiple = members > 0 ? members > 1 : isTrue(f, "/other_user") || text(f, "/audience") === "*";
+        fields.push(pair("multi_user", flag(multiple)));
+        fields.push(pair("has_global", flag(admin ? count(f, "/global/entries") > 0 : liveCount(f, "/global/entries") > 0)));
     }
     if (among("list settings read-settings", action)) {
         let auth: string[] = [];
@@ -562,11 +575,18 @@ export function memoryReply(f: Facts): string {
         const b = company(scope) ? wireEntries(f, "global", admin && !exported, suggested, true) : "";
         fields.push(pair("entries", "[" + a + (a !== "" && b !== "" ? "," : "") + b + "]"));
     }
-    if (among("learn patch delete pin approve commit preview", action)) {
+    if (among("learn patch delete pin approve commit", action)) {
         fields.push(copyPair(f, "entries", "/changed"));
         fields.push(copyPair(f, "entry", "/changed/0"));
-        fields.push(copyPair(f, "dropped_secret", "/dropped_secret"));
-        fields.push(copyPair(f, "skipped", "/skipped"));
+        if (action === "commit") {
+            const saved = count(f, "/changed");
+            const merged = whole(f, "/merged_count", 0);
+            fields.push(pair("imported_count", (i64(saved) - merged).toString()));
+            fields.push(pair("merged_count", merged.toString()));
+            fields.push(pair("skipped_count", (whole(f, "/submitted", 0) - i64(saved)).toString()));
+            fields.push(copyPair(f, "dropped_secret", "/dropped_secret"));
+            fields.push(copyPair(f, "peers", "/results"));
+        }
         if (action === "delete") fields.push(pair("forgotten", "true"));
     }
     if (action === "sync" || action === "push") {
@@ -582,7 +602,7 @@ export function memoryReply(f: Facts): string {
     }
     if (action === "clear") fields.push(pair("cleared_count", count(f, "/changed").toString()));
     if (among("sync-status push clear", action)) fields.push(pair("peers", statusRows(f)));
-    if (among("push sync clear", action)) {
+    if (among("push sync clear commit", action)) {
         fields.push(copyPair(f, "results", "/results"));
         let unsupported = false;
         for (let i = 0; i < count(f, "/results"); i++) {

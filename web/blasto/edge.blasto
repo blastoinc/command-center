@@ -28,9 +28,12 @@ export function openRequest(f: Facts): string {
     const cors = isObject(f, "/origin") && isLocal(f, "/url") && isLocal(f, "/origin");
     const method = text(f, "/method");
     const same = cors || !defined(f, "/source") || fact(f, "/source") === fact(f, "/url/origin");
+    const preview = method === "POST" && text(f, "/url/pathname") === "/api/context/system/import/preview";
+    const type = text(f, "/type").toLowerCase().split(";")[0].trim();
+    const accepted = type === "application/json" || (preview && type === "multipart/form-data");
     const mode = method === "GET" ? (isTrue(f, "/credentials") ? "GET" : "GET-public") :
-        (method === "POST" ? "POST" : "write") + (text(f, "/type").startsWith("application/json") ? "-json" : "-other") + (same ? "-same" : "-cross");
-    return done(object([textPair("mode", mode), pair("preflight", flag(cors && method === "OPTIONS")),
+        (method === "POST" ? "POST" : "write") + (accepted ? "-json" : "-other") + (same ? "-same" : "-cross");
+    return done(object([textPair("mode", mode), pair("preview", flag(preview)), pair("preflight", flag(cors && method === "OPTIONS")),
         cors ? pair("headers", object([copyPair(f, "Access-Control-Allow-Origin", "/source"),
             textPair("Access-Control-Allow-Credentials", "true"),
             textPair("Access-Control-Allow-Headers", "Authorization,Content-Type,Accept-Language"),
@@ -105,13 +108,19 @@ export function tenantOpen(f: Facts): string {
     return done(object([pair("force", flag(text(f, "/method") !== "GET" || newer)),
         pair("navigation", flag(among("/entitlements /entitlements/sync", text(f, "/path"))))]));
 }
-// Reads leave the state alone. A newer signed manifest replaces the stored one, and an older one is refused.
+// Accept newer signed manifests and record membership changes independently of memory writes.
 export function tenantState(f: Facts): string {
     if (fact(f, "/tenant") !== fact(f, "/stored/tenant_id") || fact(f, "/manifest/tenant_id") !== fact(f, "/stored/tenant_id")) return reply(403, "{}");
     const newer = whole(f, "/manifest/revision", 0) > whole(f, "/stored/revision", 0);
     if (whole(f, "/manifest/revision", 0) < whole(f, "/stored/revision", 0)) return reply(409, "{}");
     const writes = text(f, "/method") !== "GET" && !isTrue(f, "/intake") && !isTrue(f, "/github") && !text(f, "/path").startsWith("/trust/");
-    return done(object([pair("dirty", flag(newer || writes)), pair("provision", flag(newer))]));
+    // Core may omit the member count. Remember only the first signed subject
+    // until a second one is observed. Adapter sessions are not people.
+    const before = text(f, "/audience");
+    const user = text(f, "/subject");
+    const audience = isTrue(f, "/adapter") || user === "" ? before : before === "" || before === user ? user : "*";
+    return done(object([pair("dirty", flag(newer || writes || before !== audience)), pair("provision", flag(newer)),
+        textPair("audience", audience)]));
 }
 export function tenantStep(f: Facts): string {
     const method = text(f, "/method");

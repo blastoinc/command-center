@@ -153,11 +153,14 @@ export function contextConflict(personalCategory: string, personal: string, comp
 // The I/O bridge applies these patterns before text enters the program.
 // Only a candidate card's length and Luhn checksum are passed back.
 export function contextPatterns(): string {
-    const key = "(?:api[\\s_-]?key|access[_-]?key(?:[_-]?id)?|secret(?:[_-]?access[_-]?key)?|password|passwd|" +
-        "authorization|private[_-]?key|credentials?|(?:access[_-]?|refresh[_-]?|lease[_-]?|id[_-]?)?token)";
-    const secret = "-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\\s\\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)" +
-        "|\\b(?:Bearer|Basic)\\s+[\\w.+/=-]+|(?:AKIA|ASIA)[A-Z0-9]{16}|bt_[a-f0-9-]{64,}" +
-        "|(?<![a-z0-9])(?:sk[-_]|rk_(?:live|test)_|gh[pousr]_|github_pat_|xox[baprs]-|AIza)[\\w-]{6,}" +
+    // Mask PEM blocks before matching assignments. A key-value pattern
+    // alone would consume the first line of a multiline private key.
+    const pem = "-----BEGIN [A-Z0-9 -]*PRIVATE KEY-----[\\s\\S]*?(?:-----END [A-Z0-9 -]*PRIVATE KEY-----|$)";
+    const key = "(?:[a-z][\\w-]{0,63}?)?(?:api[ _-]?key|access[ _-]?key(?:[ _-]?id)?|secret(?:[ _-]?(?:access[ _-]?)?key)?|" +
+        "password|passwd|pwd|authorization|private[ _-]?key|credentials?|session[ _-]?id|token)";
+    const secret = "\\bBearer\\s+[\\w.~+/=-]+|\\bBasic\\s+(?!auth(?:entication)?\\b|concepts?\\b|principles?\\b)[\\w+/=-]+" +
+        "|(?:AKIA|ASIA)[A-Z0-9]{16,}|bt_[a-f0-9-]{64,}" +
+        "|(?<![a-z0-9])(?:sk[-_]|rk_(?:live|test)_|gh[pousr]_|github_pat_|xox[a-z]+-|AIza)[\\w-]{4,}" +
         "|eyJ[\\w-]+\\.[\\w-]+\\.[\\w-]+" +
         "|(?:\\b|_)" + key + "[\"']?\\s*[:=]\\s*(?:\"[^\"]*\"|'[^']*'|(?:Bearer\\s+|Basic\\s+)?[^\\s,;&}]+)" +
         "|\\b[a-z][a-z0-9+.-]{0,31}://[^\\s/:@]*:[^\\s/@]+@\\S*" +
@@ -171,7 +174,7 @@ export function contextPatterns(): string {
     const contact = "(?<![\\w.+%-])[\\w.+%-]+@[\\w.-]+\\.[a-z]{2,}\\b" +
         "|(?<!\\w)(?<![a-f\\d]{4}-)(?:\\+?1[ .-]?)?(?:\\(\\d{3}\\)[ .-]?|\\d{3}[ .-]?)\\d{3}[ .-]?\\d{4}(?!\\w)" +
         "|(?<!\\w)\\+\\d(?:[ .()-]{0,3}\\d){7,14}(?!\\w)";
-    return done(object([textPair("secret", secret + "|" + bank + "|" + code), textPair("contact", contact),
+    return done(object([textPair("pem", pem), textPair("secret", secret + "|" + bank + "|" + code), textPair("contact", contact),
         textPair("card", card), textPair("mask", "[REDACTED]")]));
 }
 

@@ -54,11 +54,18 @@ const snapshot=x=>shape({source_service:filled,scope:word('user','global','all')
   (x.scope==='user'||shape({global_entries:list(memoryEntry),global_clear_epoch:count})(x));
 const memoryRows=list(shape({app,connected:flag,last_sync_at:either(none,filled),personal_count:count,global_count:count,
   personal_clear_epoch:count,global_clear_epoch:count,pending_clears:shape({personal:flag,global:flag})}));
-const memoryBody=shape({ok:yes,scope:word('user','global','all'),service:filled,api_version:filled,can_edit_global:flag,
-  capabilities:texts,revision:count,global_revision:count,clear_epoch:count,global_clear_epoch:count},
+const peerResults=list(shape({app,ok:flag,unsupported_scopes:texts}));
+const draft={category:filled,content:filled,confidence:amount,pinned:flag};
+const importItem=shape({...draft,index:count,candidate_id:filled,duplicate_of:either(none,filled),redactions:texts,
+  status:word('new','duplicate','forgotten_before','secret_removed','dropped_secret'),selected:flag},{note:word('personal_copy')});
+const importSkip=shape({index:count,status:word('dropped_secret','secret_removed'),selected:word(false)});
+const memoryBase={ok:yes,scope:word('user','global','all'),service:filled,api_version:filled,can_edit_global:flag,
+  capabilities:texts,revision:count,global_revision:count,clear_epoch:count,global_clear_epoch:count};
+const memoryBody=shape(memoryBase,
   {entries:list(memoryEntry),entry:memoryEntry,global_entries:list(memoryEntry),auto_learn:flag,global_auto_learn:flag,
     cleared_at:either(none,filled),global_cleared_at:either(none,filled),peer_auth:record(flag),peer_tokens:never,
-    peers:either(record(text),x=>memoryRows(x)&&x.length===4),results:list(shape({app,ok:flag,unsupported_scopes:texts})),
+    peers:either(record(text),x=>memoryRows(x)&&x.length===4,peerResults),results:peerResults,
+    multi_user:flag,has_global:flag,imported_count:count,skipped_count:count,dropped_secret:count,
     merged_count:count,cleared_count:count,unsupported_scopes:texts});
 const answers={
   catalog:shape({context:list(filled),access:shape({permissions:texts,roles:record(texts)}),bots:shape({categories:texts,actions:record(filled)}),
@@ -66,12 +73,23 @@ const answers={
     identity:shape({native_clients:list(filled),session_cookie:filled,state_cookie:filled,cooldown_cookie:filled,callback:filled,scope:filled,app:filled,
       turnstile:filled,body_limit:count,check_ms:count,ended_ms:count,timeout_ms:count})}),
 
-  'memory.patterns':shape({secret:filled,contact:filled,card:filled,mask:filled}),
+  'memory.import.rules':either(refusal,shape({request:count,upload:count,paste:count,unpacked:count,files:count,
+    maxItems:count,maxFacts:count,batch:count,patterns:shape(Object.fromEntries(
+      'extension archive label candidate unsafe nested allowed json markdown frontMatter heading trim lines sentences user learning remember long'.split(' ').map(k=>[k,filled])))})),
+  'memory.import.source':either(refusal,shape({format:filled,source:filled,decoder:word('archive','chatgpt','claude','array','lines','cursor')})),
+  'memory.import.rows':shape({entries:list(shape({...draft,contact:flag},{scope})),skipped:count}),
+  'memory.preview':either(refusal,shape({status:word(200),body:shape({...memoryBase,scope,preview_id:filled,expires_at:filled,
+    format_detected:filled,source:filled,items:list(importItem),candidates:list(importItem),entries:list(shape(draft)),
+    counts:shape({new:count,duplicate:count,forgotten_before:count,previously_forgotten:count,secret_removed:count,redacted:count,
+      dropped_secret:count,skipped:count}),skipped:list(importSkip),dropped_secret:count},{peer_tokens:never})})),
+  'memory.commit':either(refusal,shape({explicit:yes,submitted:count,dropped_secret:count,
+    entries:list(shape({category:filled,content:filled,confidence:amount,source_service:word('command-center'),source_ref:filled},{pinned:yes}))})),
+  'memory.expire':shape({remove:counts,next:text}),
+  'memory.patterns':shape({pem:filled,secret:filled,contact:filled,card:filled,mask:filled}),
   'memory.card':flag,
   'memory.capacity':passed,
   'memory.change':either(refusal,shape({entries:list(memoryEntry)},{user:watermark,global:watermark,
-    received:shape({app},{user:syncMark,global:syncMark}),auto_learn:flag,global_auto_learn:flag,peers:record(text),remove:texts,save:texts,dropped_secret:count,
-    skipped:list(shape({index:count,status:word('dropped_secret','secret_removed'),selected:word(false)}))})),
+    received:shape({app},{user:syncMark,global:syncMark}),auto_learn:flag,global_auto_learn:flag,peers:record(text),remove:texts,save:texts,merged_count:count})),
   'memory.audit':list(shape({id:filled,tenant_id:filled,actor:filled,role:filled,surface:filled,timestamp:filled,
     tier:count,action:filled,before:none,after:none,details:shape({entry_id:filled})})),
   'memory.outbound':x=>shape({requests:list(shape({app,url:filled},{pending:scope})),payload:object})(x)&&
@@ -81,8 +99,10 @@ const answers={
   'memory.reply':either(refusal,shape({status:word(200),body:memoryBody}),
     shape({markdown:text,headers:shape({'Content-Type':filled,'Cache-Control':filled,'Content-Disposition':filled})})),
   'memory.hint':either(none,filled),
-  'memory.open':either(refusal,shape({action:word('list','sync-status','settings','read-settings','learn','preview','commit','approve',
-    'delete','patch','pin','clear','export','push','sync'),id:text,apply:flag,send:flag,...memoryPlan})),
+  'memory.open':either(refusal,x=>shape({action:word('list','sync-status','settings','read-settings','learn','preview','commit','approve',
+    'delete','patch','pin','clear','export','push','sync'),id:text,apply:flag,send:flag,...memoryPlan})(x)&&
+    (x.action!=='preview'||shape({key:filled,preview_id:filled,ttl:count})(x))&&
+    (x.action!=='commit'||shape({key:filled,preview_id:text})(x))),
   'access.principal':principal,
   'access.core':x=>list(filled)(x)&&x.length>0,
   'access.can':flag,
@@ -178,7 +198,7 @@ const answers={
   'license.suspended':shape({status:word(402),body:object}),
 
   'edge.local':shape({local:flag,secure:flag}),
-  'edge.open':shape({mode:filled,preflight:flag},{headers:record(text)}),
+  'edge.open':shape({mode:filled,preview:flag,preflight:flag},{headers:record(text)}),
   'edge.route':either(reply,word('auth','theme','session')),
   'edge.session':either(none,reply),
   'edge.surface':passed,
@@ -190,7 +210,7 @@ const answers={
   'edge.native':setting({use:word('sqlite','postgres','mysql')}),
   'edge.mail':filled,
   'tenant.open':shape({force:flag,navigation:flag}),
-  'tenant.state':either(refusal,shape({dirty:flag,provision:flag})),
+  'tenant.state':either(refusal,shape({dirty:flag,provision:flag,audience:text})),
   'tenant.step':either(refusal,word('stream','entitlements','telemetry','call')),
   'tenant.export':either(none,record(text)),
   'tenant.alarm':x=>count(x)&&x>0,

@@ -1,0 +1,150 @@
+// A preview is a short-lived selection, never a memory store. The host looks
+// it up using the signed tenant, subject, target scope and random preview id.
+import { Facts, among, clip, copyPair, count, defined, done, fact, flag, isBoolean, isList, isNumber, isObject, isText, isTrue, item, object, pair, raw, readWhole, reply, text, textPair, whole } from "./facts.blasto";
+import { contextCategory } from "./memory.blasto";
+import { bad, matching, memoryFields, normalizedContent, option, problem } from "./system-context.blasto";
+
+export function expireImports(f: Facts): string {
+    let remove: string[] = [];
+    let next = "";
+    for (let i = 0; i < count(f, "/dates"); i++) {
+        const expiry = text(f, item("/dates", i));
+        if (expiry <= text(f, "/now")) remove.push(i.toString());
+        else if (next === "" || expiry < next) next = expiry;
+    }
+    return done(object([pair("remove", "[" + remove.join(",") + "]"), textPair("next", next)]));
+}
+
+// Labels left beside a masked value are not useful memories.
+export function credentialOnly(content: string): boolean {
+    if (!content.includes("[REDACTED]")) return false;
+    let rest = content.replaceAll("[REDACTED]", "").toLowerCase();
+    for (const mark of [":", "=", "-", "_", ".", ",", ";", "#", "*", "(", ")", "[", "]", "{", "}", "'", "\"", "`"]) {
+        rest = rest.replaceAll(mark, " ");
+    }
+    for (const word of normalizedContent(rest).split(" ")) {
+        if (word !== "" && !among("a an the my is this your here api key secret private password token credentials credential access bearer basic aws github slack google bank account routing number card credit debit payment security social ssn otp code pin", word)) return false;
+    }
+    return true;
+}
+
+export function importPreview(f: Facts): string {
+    const scope = text(f, "/plan/scope");
+    let fields: string[] = [memoryFields(f)];
+    let items: string[] = [];
+    let entries: string[] = [];
+    let skipped: string[] = [];
+    let fresh = 0;
+    let duplicate = 0;
+    let forgotten = 0;
+    let removed = 0;
+    let dropped = 0;
+    for (let i = 0; i < count(f, "/body/entries"); i++) {
+        const p = item("/body/entries", i);
+        const category = text(f, p + "/category");
+        const content = text(f, p + "/content");
+        const contact = scope === "global" && isTrue(f, p + "/contact");
+        const masked = content.includes("[REDACTED]");
+        const empty = !contact && credentialOnly(content);
+        const old = empty ? "" : matching(f, scope, category, content);
+        let status = "new";
+        if (empty) {
+            status = "dropped_secret";
+            dropped++;
+        } else if (contact) {
+            status = "secret_removed";
+            removed++;
+        } else if (old !== "") {
+            if (isTrue(f, old + "/active")) {
+                status = "duplicate";
+                duplicate++;
+            } else {
+                status = "forgotten_before";
+                forgotten++;
+            }
+        } else if (masked) {
+            status = "secret_removed";
+            removed++;
+        } else fresh++;
+        const personalCopy = text(f, p + "/scope") === "global" && scope === "user" && !isTrue(f, "/plan/admin");
+        let draft: string[] = [copyPair(f, "content", p + "/content"), copyPair(f, "category", p + "/category"),
+            copyPair(f, "confidence", p + "/confidence"), copyPair(f, "pinned", p + "/pinned")];
+        if (empty || contact) {
+            skipped.push(object([pair("index", i.toString()), textPair("status", status), pair("selected", "false")]));
+        } else entries.push(object(draft));
+        items.push(object([pair("index", i.toString()), textPair("candidate_id", "c" + (i + 1).toString()), draft.join(","),
+            textPair("status", status), pair("selected", flag(!empty && !contact && old === "")),
+            pair("duplicate_of", old === "" ? "null" : raw(f, old + "/id")),
+            pair("redactions", contact ? '["contact"]' : masked ? '["secret"]' : "[]"),
+            personalCopy ? textPair("note", "personal_copy") : ""]));
+    }
+    const counts = object([pair("new", fresh.toString()), pair("duplicate", duplicate.toString()),
+        pair("forgotten_before", forgotten.toString()), pair("previously_forgotten", forgotten.toString()),
+        pair("secret_removed", removed.toString()), pair("redacted", removed.toString()), pair("dropped_secret", dropped.toString()),
+        pair("skipped", whole(f, "/body/skipped_count", 0).toString())]);
+    fields.push(copyPair(f, "preview_id", "/plan/preview_id"));
+    fields.push(copyPair(f, "expires_at", "/expires_at"));
+    fields.push(copyPair(f, "format_detected", "/body/format_detected"));
+    fields.push(copyPair(f, "source", "/body/source"));
+    fields.push(pair("counts", counts));
+    const candidates = "[" + items.join(",") + "]";
+    fields.push(pair("items", candidates));
+    fields.push(pair("candidates", candidates));
+    fields.push(pair("entries", "[" + entries.join(",") + "]"));
+    fields.push(pair("skipped", "[" + skipped.join(",") + "]"));
+    fields.push(pair("dropped_secret", dropped.toString()));
+    const result = reply(200, object(fields));
+    return result.bytes() > 1048576 ? problem(413, "payload_too_large") : result;
+}
+
+export function selectionIndex(f: Facts, p: string): i64 {
+    if (isNumber(f, p)) return whole(f, p, -1);
+    const named = isText(f, p) ? p : p + "/candidate_id";
+    if (!defined(f, named)) return whole(f, p + "/index", -1);
+    const name = text(f, named);
+    const n = readWhole(name.stripPrefix("c"), 0);
+    if (n < 1 || name !== "c" + n.toString()) return -1;
+    return whole(f, p + "/index", -1) === n - 1 || !defined(f, p + "/index") ? n - 1 : -1;
+}
+
+// Reduce the selection to explicit learn drafts. Never copy client metadata,
+// settings, identifiers, source, pin, approval or required flags from edits.
+export function importCommit(f: Facts): string {
+    if (!isObject(f, "/preview") || text(f, "/preview/expires_at") <= text(f, "/now") ||
+        fact(f, "/preview/preview_id") !== fact(f, "/plan/preview_id") || fact(f, "/preview/scope") !== fact(f, "/plan/scope") ||
+        fact(f, "/preview/user") !== fact(f, "/plan/user") || fact(f, "/preview/tenant") !== fact(f, "/plan/tenant")) {
+        return problem(404, "not_found");
+    }
+    const list = defined(f, "/body/items") ? "/body/items" : defined(f, "/body/selected_indices") ? "/body/selected_indices" : "/body/indices";
+    if (!isList(f, list) || count(f, list) === 0 || count(f, list) > count(f, "/preview/items")) return bad();
+    const ref = "import:" + text(f, "/preview/source") + ":" + text(f, "/preview/preview_id");
+    let entries: string[] = [];
+    let seen: string[] = [];
+    let keys: string[] = [];
+    let dropped = 0;
+    for (let i = 0; i < count(f, list); i++) {
+        const p = item(list, i);
+        const index = selectionIndex(f, p);
+        if (index < 0 || index >= i64(count(f, "/preview/items"))) return bad();
+        const original = item("/preview/items", u32(index));
+        if (seen.includes(original)) return bad();
+        seen.push(original);
+        if (defined(f, p + "/selected") && !isBoolean(f, p + "/selected")) return bad();
+        if (fact(f, p + "/selected") === "b0") continue;
+        const content = clip(option(f, p + "/content", text(f, original + "/content")).trim(), 500).trim();
+        const category = option(f, p + "/category", text(f, original + "/category"));
+        if (text(f, original + "/status") === "dropped_secret" || credentialOnly(content)) {
+            dropped++;
+            continue;
+        }
+        if (content.chars() < 3 || !contextCategory(category)) return bad();
+        const key = category + ":" + normalizedContent(content);
+        if (keys.includes(key)) continue;
+        keys.push(key);
+        entries.push(object([textPair("category", category), textPair("content", content),
+            copyPair(f, "confidence", original + "/confidence"), isTrue(f, original + "/pinned") ? pair("pinned", "true") : "",
+            textPair("source_service", "command-center"), textPair("source_ref", ref)]));
+    }
+    return done(object([pair("explicit", "true"), pair("entries", "[" + entries.join(",") + "]"),
+        pair("submitted", count(f, list).toString()), pair("dropped_secret", dropped.toString())]));
+}

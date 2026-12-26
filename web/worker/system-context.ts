@@ -14,14 +14,16 @@ type Store={
   status:Partial<Record<App,Track>>,pending:Partial<Record<App,number>>
 }
 type Strings=Record<string,string>
-export type Memory={users:Record<string,Store>,global?:Store,peers:Strings,tokens:Strings}
-type Plan={user:string,tenant:string,action:string,scope:Scope|'all',service:boolean,admin:boolean,actor:string,apply?:boolean,send?:boolean}
+type Preview={user:string,tenant:string,scope:Scope,source:string,expires_at:string,preview_id:string,
+  items:{category:string,content:string,pinned:boolean,status:string,confidence:number}[]}
+export type Memory={users:Record<string,Store>,global?:Store,peers:Strings,tokens:Strings,audience?:string,previews?:Record<string,Preview>}
+type Plan={user:string,tenant:string,action:string,scope:Scope|'all',service:boolean,admin:boolean,actor:string,apply?:boolean,send?:boolean,key?:string,ttl?:number}
 type Change={entries:Entry[],received?:{app:App,user?:Track,global?:Track},auto_learn?:boolean,global_auto_learn?:boolean,save?:string[],remove?:string[],peers?:Strings,
-  user?:Partial<Store>,global?:Partial<Store>,dropped_secret?:number,skipped?:Data[]}
+  user?:Partial<Store>,global?:Partial<Store>,merged_count?:number}
 type Delivery={app:App,url:string,pending?:Scope}
 type Ack={ok:boolean,unsupported_scopes:string[],merge?:Data,plan?:Plan,user?:Track,global?:Track}
 type Call={method:string,path:string,query:Strings,body:Data,role?:string,surface?:string,service:boolean,
-  user_id?:string,tenant:string,stored?:string,authorization?:string|null}
+  user_id?:string,tenant:string,stored?:string,authorization?:string|null,member_count?:number,user_count?:number}
 
 export const emptyMemory=():Memory=>({users:{},peers:{},tokens:{}})
 const emptyStore=():Store=>({entries:[],revision:0,status:{},pending:{}})
@@ -31,9 +33,8 @@ const mapValues=<T>(input:Data,fn:(value:any,key:string)=>T)=>Object.fromEntries
 
 // A token goes only to storage, comparison or the HTTP Authorization header.
 // Even the request used for authorization contains just presence facts.
-function inputFacts(raw:Data) {
+function inputFacts(raw:Data,company=false) {
   let sensitive=false,globalSensitive=false
-  const contacts:string[]=[]
   const urls:Data={}
   function scan(value:any,path:string,key:string):any {
     if(key==='peer_tokens')return record(value)?
@@ -49,25 +50,36 @@ function inputFacts(raw:Data) {
     if(record(value))return mapValues(value,(v,k)=>scan(v,path+'/'+k,k))
     if(typeof value!=='string')return value
     if(/password|token|secret|api_key|session_id/i.test(key))return Boolean(value)
-    const clean=scrub(value,false)
-    if(['id','content','source_ref','text'].includes(key)&&scrub(value,true)!==value){
+    const shared=company&&key==='content'
+    const clean=scrub(value,shared)
+    if(['id','content','source_ref','text'].includes(key)&&(shared?clean:scrub(value,true))!==value){
       sensitive=true
       if(path.startsWith('/body/global_entries/'))globalSensitive=true
-      contacts.push(path.slice(0,path.lastIndexOf('/')))
     }
     return clean
   }
   const body=scan(raw,'/body','')
-  const contactLines=typeof body?.text==='string'?body.text.split('\n').map((line:string)=>scrub(line,true)!==line):[]
-  return {body,sensitive,globalSensitive,contacts,contactLines,urls}
+  return {body,sensitive,globalSensitive,urls}
+}
+
+// The alarm and the request path share the same UTC expiry decision. Only
+// timestamps, never another person's candidates, are needed for reclamation.
+export function expirePreviews(memory:Memory){
+  if(!memory.previews)return
+  const records=Object.entries(memory.previews)
+  const {remove,next}=decide<{remove:number[],next:string}>('memory.expire',{
+    now:new Date().toISOString(),dates:records.map(([,preview])=>preview.expires_at)})
+  for(const index of remove)delete memory.previews[records[index][0]]
+  if(!next)delete memory.previews
+  return {changed:remove.length>0,at:next?Date.parse(next):undefined}
 }
 
 export function openMemory(memory:Memory,call:Call){
   const {authorization,body:raw,query,...identity}=call
   const matched=Object.keys(memory.tokens).filter(app=>authorization==='Bearer '+memory.tokens[app])
-  const input=inputFacts(raw)
+  const input=inputFacts(raw,(query.scope??raw?.scope)==='global')
   const filters=inputFacts(query).body
-  const plan=decide<Plan|Reply>('memory.open',{...identity,query:filters,body:input.body,matched})
+  const plan=decide<Plan|Reply>('memory.open',{...identity,query:filters,body:input.body,matched,nonce:crypto.randomUUID()})
   if(isReply(plan))return send(plan)
   return {plan,input,query:filters}
 }
@@ -132,7 +144,27 @@ export async function runMemory(memory:Memory,call:Call,opened:Exclude<ReturnTyp
   const {role,surface}=call
   const changeFacts=()=>({now:new Date().toISOString(),uuid:crypto.randomUUID(),role,surface})
   const initial=changeFacts()
-  const change=decide<Change|Reply>('memory.change',{...view(memory,plan,env),...initial,plan,...input})
+  const stateBefore=view(memory,plan,env)
+  if(plan.action==='preview'){
+    const response=decide<Reply>('memory.preview',{...stateBefore,plan,body:input.body,
+      expires_at:new Date(Date.parse(initial.now)+plan.ttl!).toISOString()})
+    if(response.status===200){
+      const {scope,source,expires_at,preview_id,items}=response.body as Omit<Preview,'user'|'tenant'>
+      const previews=memory.previews??={}
+      previews[plan.key!]={user:plan.user,tenant:plan.tenant,scope,source,expires_at,preview_id,
+        items:items.map(({category,content,pinned,status,confidence})=>({category,content,pinned,status,confidence}))}
+    }
+    return send(response)
+  }
+  let committed:Data|undefined
+  if(plan.action==='commit'){
+    const stored=memory.previews?.[plan.key!]
+    const preview=stored&&inputFacts(stored,plan.scope==='global').body
+    const draft=decide<Data|Reply>('memory.commit',{plan,now:initial.now,preview,body:input.body})
+    if(isReply(draft))return send(draft)
+    committed=draft
+  }
+  const change=decide<Change|Reply>('memory.change',{...stateBefore,...initial,plan,...(committed?{body:committed}:input)})
   if(isReply(change))return send(change)
   const recordChange=(facts:Data,action:Plan,entries:Entry[])=>decide<Data[]>('memory.audit',{...facts,plan:action,
     changed:entries.map(({id,scope})=>({id,scope}))})
@@ -142,14 +174,16 @@ export async function runMemory(memory:Memory,call:Call,opened:Exclude<ReturnTyp
   if(plan.apply){
     const stores=apply(memory,plan,change,call.body.peer_tokens)
     if(isReply(stores))return send(stores)
+    // Consume before the first await, in the same checkpoint as the write.
+    if(committed)delete memory.previews![plan.key!]
     audit(records)
     const {requests,payload}=plan.send?decide<{requests:Delivery[],payload:Data}>('memory.outbound',{
-      plan,...view(memory,plan,env),body:{peer:input.body.peer}}):{requests:[],payload:{}}
+      plan,...view(memory,plan,env),changed:change.entries.length,body:{peer:input.body.peer}}):{requests:[],payload:{}}
     for(const {app,pending} of requests){
       if(pending)stores[pending].pending[app]=stores[pending].clear_epoch
     }
     if(requests.length){
-      // Make the clear and its pending markers durable before waiting for the network.
+      // Checkpoint the changes, any consumed preview and pending clears before sending.
       const pending=requests.map(request=>({request,token:memory.tokens[request.app]}))
       await flush()
       const replies=await Promise.all(pending.map(({request,token})=>postPeer(request,token,payload)))
@@ -184,9 +218,11 @@ export async function runMemory(memory:Memory,call:Call,opened:Exclude<ReturnTyp
   const state=view(memory,plan,env)
   if(plan.action==='export'){
     for(const store of [state.user,state.global])if(store)store.entries=store.entries.map(e=>({
-      ...e,content:scrub(e.content,false),source_ref:scrub(e.source_ref,false),id:scrub(e.id,false)}))
+      ...e,content:scrub(e.content,e.scope==='global'),source_ref:scrub(e.source_ref,e.scope==='global'),id:scrub(e.id,false)}))
   }
   const response=decide<Reply|{markdown:string,headers:Strings}>('memory.reply',{...state,plan,query,results,merged,
-    changed:change.entries,dropped_secret:change.dropped_secret,skipped:change.skipped})
+    member_count:call.member_count,user_count:call.user_count,audience:memory.audience,
+    other_user:Object.keys(memory.users).some(id=>id!==plan.user),
+    changed:change.entries,dropped_secret:committed?.dropped_secret,submitted:committed?.submitted,merged_count:change.merged_count})
   return isReply(response)?send(response):new Response(response.markdown,{headers:response.headers})
 }

@@ -1,9 +1,9 @@
 import {decide} from './blasto-runtime'
 
-type Patterns={secret:string,contact:string,card:string,mask:string}
+type Patterns={pem:string,secret:string,contact:string,card:string,mask:string}
 function compile(){
-  const {secret,contact,card,mask}=decide<Patterns>('memory.patterns',{})
-  return {secret:new RegExp(secret,'gi'),contact:new RegExp(contact,'gi'),card:new RegExp(card,'gi'),mask}
+  const {pem,secret,contact,card,mask}=decide<Patterns>('memory.patterns',{})
+  return {pem:new RegExp(pem,'gi'),secret:new RegExp(secret,'gi'),contact:new RegExp(contact,'gi'),card:new RegExp(card,'gi'),mask}
 }
 let patterns:ReturnType<typeof compile>|undefined
 
@@ -16,8 +16,8 @@ function cardFacts(value:string) {
 }
 
 export function scrub(value:string,company:boolean):string {
-  const {secret,contact,card,mask}=patterns??=compile()
-  const clean=value.replace(secret,mask)
+  const {pem,secret,contact,card,mask}=patterns??=compile()
+  const clean=value.replace(pem,mask).replace(secret,mask)
     .replace(card,candidate=>decide<boolean>('memory.card',cardFacts(candidate))?mask:candidate)
   return company?clean.replace(contact,mask):clean
 }

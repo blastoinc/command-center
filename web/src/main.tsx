@@ -42,8 +42,11 @@ const lang=language()
 const catalog:Record<string,string>=lang==='es'?es:en
 const t=(k:string)=>Object.hasOwn(catalog,k)?catalog[k]:k
 async function request(method:string,path:string,body?:unknown){
-  const result=await fetch('/api'+path,{method,headers:{'Content-Type':'application/json','Accept-Language':language()},
-    body:method==='GET'?undefined:JSON.stringify(body)})
+  const headers:Record<string,string>={'Accept-Language':language()}
+  // The browser sets the multipart boundary for file uploads.
+  if(!(body instanceof FormData))headers['Content-Type']='application/json'
+  const result=await fetch('/api'+path,{method,headers,
+    body:method==='GET'?undefined:body instanceof FormData?body:JSON.stringify(body)})
   if(result.status===402){
     const lock=await result.json().catch(()=>({}))
     if(lock.code==="LICENSE_SUSPENDED"&&new URL(lock.renewUrl).protocol==="https:")
