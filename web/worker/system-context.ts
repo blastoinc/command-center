@@ -7,7 +7,7 @@ import type {Env} from './index'
 type Data=Record<string,any>
 type Scope='user'|'global'
 type App='core'|'vibe'|'bots'|'pulse'
-type Entry={scope:Scope,id:string,active:boolean,category:string,content:string,source_service:string,source_ref:string,confidence:number}
+type Entry={scope:Scope,id:string,active:boolean,content:string,source_ref:string}
 type Track={at:string,count:number,epoch:number}
 type Store={
   entries:Entry[],revision:number,auto_learn?:boolean,clear_epoch?:number,cleared_at?:string,
@@ -18,7 +18,7 @@ type Preview={user:string,tenant:string,scope:Scope,source:string,expires_at:str
   items:{category:string,content:string,pinned:boolean,status:string,confidence:number}[]}
 export type Memory={users:Record<string,Store>,global?:Store,peers:Strings,tokens:Strings,audience?:string,previews?:Record<string,Preview>}
 type Plan={user:string,tenant:string,action:string,scope:Scope|'all',service:boolean,admin:boolean,actor:string,apply?:boolean,send?:boolean,key?:string,ttl?:number}
-type Change={entries:Entry[],received?:{app:App,user?:Track,global?:Track},auto_learn?:boolean,global_auto_learn?:boolean,save?:string[],remove?:string[],peers?:Strings,
+type Change={entries:Entry[],grows:Partial<Record<Scope,boolean>>,received?:{app:App,user?:Track,global?:Track},auto_learn?:boolean,global_auto_learn?:boolean,save?:string[],remove?:string[],peers?:Strings,
   user?:Partial<Store>,global?:Partial<Store>,merged_count?:number}
 type Delivery={app:App,url:string,pending?:Scope}
 type Ack={ok:boolean,unsupported_scopes:string[],merge?:Data,plan?:Plan,user?:Track,global?:Track}
@@ -96,17 +96,13 @@ function view(memory:Memory,plan:Plan,env:Env){
     origins,sites,peers:memory.peers,auth:mapValues(memory.tokens,Boolean)}
 }
 
-const textSize=(e?:Entry)=>e?[e.id,e.category,e.content,e.source_service,e.source_ref,e.confidence].join('').length:-1
 function apply(memory:Memory,plan:Plan,change:Change,credentials?:Strings) {
   const user=structuredClone(memory.users[plan.user]??emptyStore())
   const global=structuredClone(memory.global??emptyStore())
   const stores={user,global}
-  // Whether each changed store gained text. A clear only marks what is there.
-  const grows:Partial<Record<Scope,boolean>>={}
   for(const entry of change.entries){
     const store=stores[entry.scope]
     const i=store.entries.findIndex(e=>e.id===entry.id)
-    grows[entry.scope]=grows[entry.scope]||textSize(entry)>textSize(store.entries[i])
     if(i<0)store.entries.push(entry)
     else store.entries[i]=entry
     store.revision++
@@ -121,7 +117,8 @@ function apply(memory:Memory,plan:Plan,change:Change,credentials?:Strings) {
     if(company)global.status[app]=company
   }
   if(change.entries.length){
-    const facts=(scope:Scope)=>grows[scope]===undefined?undefined:{grows:grows[scope],entries:stores[scope].entries.length,
+    // Only the changed stores are measured. The program said whether each one gains text.
+    const facts=(scope:Scope)=>change.entries.every(e=>e.scope!==scope)?undefined:{grows:change.grows[scope],entries:stores[scope].entries.length,
       ...bridge.measure({[scope]:indexed(scope,stores[scope])}) as object}
     const refused=decide<Reply|null>('memory.capacity',{user:facts('user'),global:facts('global')})
     if(refused)return refused

@@ -134,6 +134,15 @@ it.each<[string,string[]?]>([['store_manager'],['team_lead'],['operator'],['view
   expect(await api()).toMatchObject({auto_learn:false,entries:[{scope:'user',content:'My new schedule'}]})
 })
 
+it('learns a repeat within one batch once, as it does across requests',async()=>{
+  const api=await (await setup())()
+  const {entries}=await api('POST','/learn',{entries:[{content:'Use tabs'},{content:' use  TABS '},{id:'named',content:'Use tabs'},
+    {category:'goal',content:'Use tabs'}]})
+  expect(entries).toHaveLength(2)
+  await api('POST','/learn',{explicit:false,entries:[{content:'Tea at four'},{content:'tea at four'}]})
+  expect((await api()).entries).toHaveLength(3)
+})
+
 it('lets an admin with the administration permission from Core manage company entries',async()=>{
   const api=await (await setup())('admin',['command_center:read','command_center:admin'])
   await api('POST','/learn',{scope:'global',id:'one',content:'Release weekly'})

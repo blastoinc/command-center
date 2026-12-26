@@ -477,6 +477,14 @@ test(fits("user", "205800", "b1") === true);
 test(fits("user", "205801", "b1") === false);
 test(fits("user", "210000", "b0") === true);
 test(fits("user", "210001", "b0") === false);
+test(fits("user", "209990", "z") === false);
+function learned(second: string): string {
+    return ask("memory.change", '{"/plan/action":"slearn","/plan/scope":"suser","/uuid":"su","/now":"s2026-01-01T00:00:00Z","/body":"o[]",' +
+        '"/body/entries":"a2","/body/entries/0":"o[]","/body/entries/0/content":"sUse tabs","/body/entries/1":"o[]","/body/entries/1/content":"s' + second + '"}');
+}
+test(learned("use  TABS").split('"id":').length === 2);
+test(learned("Use spaces").split('"id":').length === 3);
+test(learned("use  TABS").includes('"grows":{"user":true}') === true);
 test(fits("global", "201300", "b1") === true);
 test(fits("global", "201301", "b1") === false);
 

@@ -88,7 +88,7 @@ const answers={
   'memory.patterns':shape({pem:filled,secret:filled,contact:filled,card:filled,mask:filled}),
   'memory.card':flag,
   'memory.capacity':passed,
-  'memory.change':either(refusal,shape({entries:list(memoryEntry)},{user:watermark,global:watermark,
+  'memory.change':either(refusal,shape({entries:list(memoryEntry),grows:shape({},{user:flag,global:flag})},{user:watermark,global:watermark,
     received:shape({app},{user:syncMark,global:syncMark}),auto_learn:flag,global_auto_learn:flag,peers:record(text),remove:texts,save:texts,merged_count:count})),
   'memory.audit':list(shape({id:filled,tenant_id:filled,actor:filled,role:filled,surface:filled,timestamp:filled,
     tier:count,action:filled,before:none,after:none,details:shape({entry_id:filled})})),
