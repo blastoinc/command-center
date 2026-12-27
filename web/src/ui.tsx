@@ -19,6 +19,7 @@ type Kit={
   toast(message:string,opts?:{kind?:'success'|'info'|'warning'|'error',durationMs?:number}):{dismiss():void}
   setFormDirty(form:HTMLFormElement,state?:FormState):void
   hasUnsavedChanges():boolean
+  confirmDialog(message:string,opts?:{title?:string,confirmLabel?:string,cancelLabel?:string,danger?:boolean}):Promise<boolean>
   initNavSheet(sheet:HTMLElement):void
   closeNavSheet():void
   getDefaultApps(opts?:{hostname?:string}):SwitcherApp[]
@@ -44,8 +45,14 @@ export function explain(error:unknown,t:Translate):Error{
   const text=mfa?t('trustMfa'):t(key)!==key?t(key):error instanceof TypeError?t('signInErrorNetwork'):t('invalid')
   return Object.assign(new Explained([text,metric&&t(metric),frozen&&t('frozen')].filter(Boolean).join(' · ')),{status})
 }
-export function mayLeave(t:Translate){
-  return !kit().hasUnsavedChanges()||window.confirm(t('discardChanges'))
+let asking=false
+/** Runs next at once when nothing is unsaved. Otherwise asks first and runs next only after the person agrees. */
+export function leave(t:Translate,next:()=>void){
+  if(!kit().hasUnsavedChanges())return next()
+  if(asking)return
+  asking=true
+  void kit().confirmDialog(t('discardChanges'),{confirmLabel:t('discardConfirm'),danger:true})
+    .finally(()=>{asking=false}).then(yes=>{if(yes)next()})
 }
 
 type ButtonProps={children:string,className?:string,disabled?:boolean,title?:string}
@@ -65,12 +72,16 @@ export function ActionButton({children,className='btn-secondary',action,pending,
 export function SubmitButton({children,className='btn-primary',...rest}:ButtonProps){
   return <><button {...rest} type="submit" className={'btn '+className}><Parts>{children}</Parts></button><ErrorBox/></>
 }
+type FormAction=(form:HTMLFormElement)=>Promise<unknown>
+type FormOptions={pending?:string,done?:string,track?:boolean}
 /** Runs a form through its own submit button. track adds the unsaved, saving and saved states. */
-export function submitForm(e:FormEvent<HTMLFormElement>,action:(form:HTMLFormElement)=>Promise<unknown>,
-  {pending,done,track=false}:{pending?:string,done?:string,track?:boolean}={}){
+export function submitForm(e:FormEvent<HTMLFormElement>,action:FormAction,opts?:FormOptions){
   e.preventDefault()
+  sendForm(e.currentTarget,action,opts)
+}
+/** The same for a form that had to wait for an answer, when its submit event is already over. */
+export function sendForm(form:HTMLFormElement,action:FormAction,{pending,done,track=false}:FormOptions={}){
   // Actions read the form when they run, so Retry sends what it shows now.
-  const form=e.currentTarget
   const button=form.querySelector<HTMLButtonElement>('button[type=submit]')!
   let edited=false
   const edit=()=>{edited=true}

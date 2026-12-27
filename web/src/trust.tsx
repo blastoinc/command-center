@@ -1,6 +1,6 @@
 import {createContext,useContext,useEffect,useState} from 'react'
 import {later} from './live'
-import {ActionButton,StatusStrip,SubmitButton,explain,mayLeave,submitForm} from './ui'
+import {ActionButton,StatusStrip,SubmitButton,explain,leave,submitForm} from './ui'
 
 const tabs=['approvals','kill_switch'] as const
 type Tab=typeof tabs[number]
@@ -115,17 +115,17 @@ function Drawer(props:Props&{screen:Screen,tab?:Tab}){
       reload()
     }catch(error){throw explain(error,t)}
   }
-  const leave=(next:Screen|null)=>{if(mayLeave(t))open(next)}
+  const go=(next:Screen|null)=>leave(t,()=>open(next))
   const visible=tabs.filter(key=>flags[key])
   return <Context.Provider value={{...props,call,number,date,act,revision,reload}}>
     <aside className="trust" aria-label={t('trust')}>
-      <button type="button" className="btn btn-ghost" autoFocus onClick={()=>leave(null)}>{t('close')}</button>
+      <button type="button" className="btn btn-ghost" autoFocus onClick={()=>go(null)}>{t('close')}</button>
       <h2>{t('trust')}</h2>
       {flags.secret_redaction&&<span className="pill pill-success">{t('redaction')}</span>}
       <p><a href={coreUrl} target="_blank" rel="noopener noreferrer">{t('trustCore')}</a></p>
       {!screen.approval&&visible.length>0&&<nav aria-label={t('trust')}>{visible.map(key=>
         <button type="button" key={key} className={'btn '+(key==='kill_switch'?'btn-danger':'btn-secondary')} aria-pressed={tab===key}
-          onClick={()=>leave({tab:key})}>{t(key)}</button>)}</nav>}
+          onClick={()=>go({tab:key})}>{t(key)}</button>)}</nav>}
       {result&&<StatusStrip kind="success" label={t('saved')} summary={result.text} at={result.at} lang={locale}/>}
       {screen.error&&<ErrorNotice error={screen.error}/>}
       {screen.approval?<Review approval={screen.approval} confirm={screen.confirm}/>:
