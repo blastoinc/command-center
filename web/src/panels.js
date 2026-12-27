@@ -2,7 +2,7 @@ import {markdownElement} from './markdown-render.js';
 // Shared progressive disclosure controls for both browser and sandboxed desktop.
 // Buttons, status strips and toasts come from window.BlastoUI. explain turns any failure into a localized Error.
 globalThis.createPanels = function createPanels(root,call,refresh,getHome,translate,openTrust,
-  {explain,mayLeave=()=>true,onSection=()=>{}}) {
+  {explain,leave=next=>next(),onSection=()=>{}}) {
   const t=translate;
   const can=permission=>getHome().me.permissions.includes(permission);
   // Draws the panel to return to after an action, from the latest home.
@@ -31,7 +31,7 @@ globalThis.createPanels = function createPanels(root,call,refresh,getHome,transl
   function panel(title,...nodes) {
     openTrust?.(null);
     root.hidden=false;
-    root.replaceChildren(btn('close',()=>{if(mayLeave()) close();},'ghost'),el('h2',title),...nodes);
+    root.replaceChildren(btn('close',()=>leave(close),'ghost'),el('h2',title),...nodes);
     root.scrollTop=0;
     root.querySelector('button')?.focus();
   }
@@ -333,7 +333,7 @@ globalThis.createPanels = function createPanels(root,call,refresh,getHome,transl
     show(product,row?()=>latest(row):()=>standards(product));
     panel(t(product)+' · '+t(row?'edit':'create'));
     if(!row) root.append(group(...presets.filter(e=>e.product===product).map(ex=>
-      btn(t('preset')+' · '+ex.name,()=>{if(mayLeave()) editor(product,null,ex);}))));
+      btn(t('preset')+' · '+ex.name,()=>leave(()=>editor(product,null,ex))))));
     const form=el('form',null,{className:'editor'});
     const save=act(row?'edit':'create','/standards'+(row?'/'+row.standard_id:''),()=>({
       name:name.value,description:description.value,product,severity:severity.value,enforcement_mode:mode.value,

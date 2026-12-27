@@ -86,7 +86,7 @@
     },
     "feedback":{
       "buttons":"Every async button runs BlastoUI.runAction: idle, busy, then success or error. Errors stay beside the button with Retry.",
-      "forms":"Usage caps and standard drafts show Unsaved changes, Saving, Saved or Not saved. Leaving a changed form asks first.",
+      "forms":"Usage caps and standard drafts show Unsaved changes, Saving, Saved or Not saved. Leaving a changed form asks first in the Blasto UI dialog, never with the browser's own confirm, prompt or alert. Nothing opens, closes or signs out before the person agrees. Cancel and Escape keep the form and its text.",
       "status":"Status strips show the last result, live sync, emergency stops and batch progress.",
       "toasts":"One region per page. Used when the result has no place beside the control.",
       "commit":"Retry always needs a click. Never retry a write automatically."

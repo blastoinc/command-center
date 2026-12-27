@@ -15,7 +15,7 @@ import {preferredLanguage} from './locale'
 import {Guardrails,discoverTrust,type Flags,type Screen} from './trust'
 import {SignIn,SignInCard,SignInErrorBanner,clearSignedOut,markSignedOut,shouldAutoSignIn,silentLoginUrl,
   takeSignInError,takeSilentCheck,wasSignedOut,type Auth} from './signin'
-import {ActionButton,StatusStrip,SubmitButton,ThemeControl,explain,kit,mayLeave,submitForm} from './ui'
+import {ActionButton,StatusStrip,SubmitButton,ThemeControl,explain,kit,leave,sendForm} from './ui'
 import {AccountMenu,MenuButton,NavSheet,TopBar} from './shell'
 import {themeSync} from './theme'
 import {TICK,freshness} from './live'
@@ -37,7 +37,7 @@ type Panels={
 }
 type Factory=(element:HTMLElement,call:typeof request,refresh:()=>Promise<boolean>,home:()=>Home|null,
   translate:(key:string)=>string,open:(screen:Screen|null)=>void,
-  ui:{explain:(error:unknown)=>Error,mayLeave:()=>boolean,onSection:(section:string|null)=>void})=>Panels
+  ui:{explain:(error:unknown)=>Error,leave:(next:()=>void)=>void,onSection:(section:string|null)=>void})=>Panels
 const factory=(globalThis as unknown as {createPanels:Factory}).createPanels
 const language=()=>preferredLanguage(localStorage.getItem('language'),navigator.language)
 const lang=language()
@@ -150,8 +150,8 @@ function App(){
   async function check(){
     if(!await refresh())throw Error(t('signInErrorNetwork'))
   }
-  async function signOut(){
-    if(!mayLeave(t))return
+  const signOut=()=>leave(t,()=>void endSession())
+  async function endSession(){
     sequence.current++
     clear()
     setLeaving(true)
@@ -185,12 +185,15 @@ function App(){
     }catch{}
     await refresh(early)
   }
-  // Leaving a changed form asks first.
-  const go=(next:()=>void)=>()=>{if(mayLeave(t))next()}
+  // Leaving a changed form asks first. The session can end while the question is open.
+  const go=(next:()=>void)=>()=>{
+    const inside=current.current!==null
+    leave(t,()=>{if(inside===(current.current!==null))next()})
+  }
   useEffect(()=>{
     kit().initTheme({onChange:theme.save})
     panels.current=factory(drawer.current!,request,()=>refresh(),()=>current.current,t,open,
-      {explain:error=>explain(error,t),mayLeave:()=>mayLeave(t),onSection:setSection})
+      {explain:error=>explain(error,t),leave:next=>leave(t,next),onSection:setSection})
     void boot().finally(()=>{ready.current=true})
     const timer=setInterval(()=>{if(ready.current)updates.tick(streaming.current&&current.current!==null)},TICK)
     function look(){
@@ -280,11 +283,12 @@ function App(){
       </section>
       {home.modules.chief&&<form className="chief card" onSubmit={e=>{
         e.preventDefault()
-        if(prompt.trim()&&mayLeave(t))submitForm(e,async form=>{
+        const form=e.currentTarget
+        if(prompt.trim())go(()=>sendForm(form,async form=>{
           const text=fieldText(form)
           await panels.current?.run('/chief-of-staff/turn',{prompt:text})
           setPrompt(typed=>typed===text?'':typed)
-        },{pending:t('sending')})
+        },{pending:t('sending')}))()
       }}>
         <label>{t('chief')}<input name="prompt" placeholder={t('ask')} value={prompt} onChange={e=>setPrompt(e.target.value)}/></label>
         <div className="action-group">

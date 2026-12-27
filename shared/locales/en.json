@@ -280,6 +280,7 @@
   "themeSaved": "Theme saved to your profile",
   "themeLocal": "Theme saved in this browser only",
   "discardChanges": "You have unsaved changes. Leave without saving?",
+  "discardConfirm": "Leave without saving",
   "signingOut": "Signing out…",
   "live": "Live",
   "reconnecting": "Reconnecting",
