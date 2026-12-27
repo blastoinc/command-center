@@ -7,6 +7,8 @@ import {decide,invokeProfile,isReply,json,names,send,type Reply} from './blasto-
 const utf8=new TextEncoder()
 type Step=Reply|null
 const reason=(code:string)=>send(decide<Reply>('identity.outcome',{code}))
+/** Carries the Core session ID to the tenant and to Core. */
+export const sessionHeader='X-Blasto-Session'
 const isBearer=(authorization:string)=>/^Bearer\b/i.test(authorization)
 
 async function browserAuthFailure(request:Request,response:Response) {
@@ -111,6 +113,19 @@ async function callerClaims(request:Request,env:SsoConfig):Promise<Claims|null> 
   } catch {
     return null
   }
+}
+/** The caller's Core session ID, or null. Never log it, store it or pass it to the program. */
+export async function sessionId(request:Request,env:SsoConfig) {
+  const sid=(await callerClaims(request,env))?.sid
+  return typeof sid==='string'?sid:null
+}
+/** Asks Core to answer a Chief of Staff turn. The client secret proves this app and sid names the person. */
+export async function coreTurn(env:SsoConfig,sid:string,payload:object,signal?:AbortSignal) {
+  const {base,client}=settings(env)
+  const pair=[client,env.CORE_SSO_CLIENT_SECRET!].map(encodeURIComponent).join(':')
+  return coreFetch(env,new Request(base+'/api/v1/ai/route',{method:'POST',redirect:'error',signal,
+    headers:{authorization:'Basic '+btoa(pair),'content-type':'application/json',[sessionHeader]:sid},
+    body:JSON.stringify({api_version:'1',task:'command_center.turn',...payload})}))
 }
 export async function browserSession(request:Request,env:SsoConfig) {
   const claims=await browserClaims(request,env)

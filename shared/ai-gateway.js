@@ -82,7 +82,7 @@ class Gateway {
           Object.assign(u,step.usage);
           if(step.do==='fail') return fail(step);
           if(step.do==='retry') continue;
-          const reply=await this.call(payload,step.remaining,reserve);
+          const reply=await this.call(payload,step.remaining,reserve,request.provider);
           let result;
           try {result=decide('gateway.settle',{m,u,estimate,lane,attempt,...reply.facts});}
           catch(error) {
@@ -100,14 +100,14 @@ class Gateway {
     });
   }
   /** One provider call with a deadline. Any failure becomes a fact for the settlement. */
-  async call(payload,remaining,reserve) {
+  async call(payload,remaining,reserve,provider=this.provider) {
     let timer;
     const controller=new AbortController();
     reserve(1);
     try {
       assertModel(this.model);
       const result=await Promise.race([
-        this.provider(payload,controller.signal),
+        provider(payload,controller.signal),
         new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(new Error());},remaining);})
       ]);
       const {status,model_id,text,input_tokens,cached_tokens,output_tokens}=result;

@@ -350,6 +350,12 @@ test(refused("license.plan", '{"/configured":"shttp://admin.test","/admin/protoc
 test(ask("edge.open", '{"/method":"sPOST","/type":"sapplication/json","/source":"shttps://evil.test","/url/origin":"shttps://a.test"}') === '{"ok":{"mode":"POST-json-cross","preview":false,"preflight":false}}');
 test(ask("edge.open", '{"/method":"sGET"}') === '{"ok":{"mode":"GET-public","preview":false,"preflight":false}}');
 test(ask("edge.local", '{"/url/hostname":"sa.test","/url/protocol":"shttp:","/local":"strue"}') === '{"ok":{"local":false,"secure":true}}');
+// Core answers a Chief of Staff turn only without ASTRA and with Core sign-in.
+test(ask("edge.forward", '{"/route":"stenant","/method":"sPOST","/path":"s/chief-of-staff/turn","/length":"n20","/astra":"b0","/sso":"b1"}') === '{"ok":{"headers":[],"session_only":false,"core_ai":true,"locale":"en"}}');
+test(ask("edge.forward", '{"/route":"stenant","/method":"sPOST","/path":"s/chief-of-staff/turn","/length":"n20","/astra":"b1","/sso":"b1"}') === '{"ok":{"headers":[],"session_only":false,"core_ai":false,"locale":"en"}}');
+test(ask("edge.forward", '{"/route":"stenant","/method":"sPOST","/path":"s/chief-of-staff/turn","/length":"n20","/astra":"b0","/sso":"b0"}') === '{"ok":{"headers":[],"session_only":false,"core_ai":false,"locale":"en"}}');
+test(ask("edge.forward", '{"/route":"stenant","/method":"sPOST","/path":"s/home","/length":"n20","/astra":"b0","/sso":"b1"}') === '{"ok":{"headers":[],"session_only":false,"core_ai":false,"locale":"en"}}');
+test(ask("edge.forward", '{"/route":"stenant","/method":"sGET","/path":"s/chief-of-staff/turn","/length":"n20","/astra":"b0","/sso":"b1"}') === '{"ok":{"headers":[],"session_only":false,"core_ai":false,"locale":"en"}}');
 test(ask("tenant.alarm", '{"/event":"ssuspended"}') === '{"ok":60000}');
 
 // Adapters.

@@ -38,6 +38,7 @@ tag = "v1"
 new_sqlite_classes = ["Tenant"]
 # Remove unused service blocks.
 # ASTRA and ADAPTERS bindings take precedence over their HTTPS base URLs.
+# Without ASTRA and ASTRA_URL, Blasto Core answers the Chief of Staff with its OpenAI key.
 # Optional Core binding. With CORE_SSO_URL set, sign-in requests from this Worker to Core use it.
 # It also enables Trust & Guardrails, for which Core must accept the caller's own credential.
 # [[services]]

@@ -48,6 +48,10 @@ An ended session, changed role or changed permission takes effect in the browser
 
 If you deployed the earlier identity Worker, delete it after you switch and remove its IDENTITY binding. Its owner account is not moved to Core.
 
+## Chief of Staff AI
+
+The Chief of Staff uses the AI in Blasto Core when browser sign-in is set up and neither an ASTRA binding nor ASTRA_URL is configured. Command Center holds no AI key. Update Core to a version with `POST /api/v1/ai/route`, then add an OpenAI key in Core under Connections & Secrets or set OPENAI_API_KEY there. Core uses the person's own key first and applies their Trust limits. Without a key, the Chief of Staff reports that it is unavailable and everything else keeps working.
+
 ## Database
 
 Setup uses Hyperdrive with MySQL on Workers and MySQL on Node or Docker. Command Center screens do not ask for a database.

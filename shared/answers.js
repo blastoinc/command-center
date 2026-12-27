@@ -202,7 +202,7 @@ const answers={
   'edge.route':either(reply,word('auth','theme','session')),
   'edge.session':either(none,reply),
   'edge.surface':passed,
-  'edge.forward':either(refusal,shape({headers:list(filled),session_only:flag,locale:filled})),
+  'edge.forward':either(refusal,shape({headers:list(filled),session_only:flag,core_ai:flag,locale:filled})),
   'edge.core':list(filled),
   'edge.failure':refusal,
   'edge.service':filled,

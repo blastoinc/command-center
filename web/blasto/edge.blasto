@@ -83,7 +83,10 @@ export function forwardPlan(f: Facts): string {
             headers = '["authorization","cookie","origin","accept-language"]';
         }
     }
-    return done(object([pair("headers", headers), pair("session_only", flag(core)),
+    // Without an ASTRA service, Blasto Core answers the turn for the person's own session.
+    const asks = text(f, "/method") === "POST" && text(f, "/path") === "/chief-of-staff/turn";
+    const ai = asks && !isTrue(f, "/astra") && isTrue(f, "/sso");
+    return done(object([pair("headers", headers), pair("session_only", flag(core)), pair("core_ai", flag(ai)),
         textPair("locale", text(f, "/language").startsWith("es") ? "es" : "en")]));
 }
 export function coreHeaders(f: Facts): string {
