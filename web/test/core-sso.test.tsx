@@ -506,6 +506,9 @@ it('renders a localized Core sign-in link',()=>{
     expect(html).toContain(catalog.signInCore)
     expect(html).not.toContain('<input')
     expect(html).not.toContain('role="alert"')
+    // The shared card starts with the heading. The top bar already shows the logo and the app name.
+    expect(html).toMatch(/^<div class="blasto-signin[^"]*"><section class="blasto-signin-card"><h1[^>]*>/)
+    expect(html).not.toMatch(/<img|Command Center/)
   }
 })
 it('renders a prominent red alert for every failed sign-in',()=>{
@@ -522,6 +525,8 @@ it('renders a prominent red alert for every failed sign-in',()=>{
       expect(html).toContain('role="alert"')
       expect(html).toContain('aria-live="assertive"')
       expect(html).toContain('class="signin-error"')
+      expect(html.indexOf('</h1>')).toBeLessThan(html.indexOf('role="alert"'))
+      expect(html.indexOf('role="alert"')).toBeLessThan(html.indexOf('href="/api/auth/sso/login"'))
       expect(html).toContain(catalog.signInErrorTitle)
       expect(html).toContain(catalog[keys[code]])
     }

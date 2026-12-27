@@ -1,4 +1,4 @@
-import {useEffect,useRef} from 'react'
+import {useEffect,useRef,type ReactNode} from 'react'
 
 export type Auth={authenticated:boolean,sso_enabled:boolean,sso_login_url:string,sso_silent_check:boolean}
 
@@ -83,10 +83,15 @@ export function SignInErrorBanner({error,t}:{error:string,t:(key:string)=>string
   </div>
 }
 
+/** The shared Blasto UI sign-in card. The top bar already names the app. */
+export function SignInCard({children}:{children:ReactNode}){
+  return <div className="blasto-signin signin"><section className="blasto-signin-card">{children}</section></div>
+}
+
 export function SignIn({auth,t,error}:{auth:Auth,t:(key:string)=>string,error?:string}){
-  return <section className="signin card">
+  return <SignInCard>
+    <h1 className="page-title">{t('signIn')}</h1>
     <SignInErrorBanner error={error||''} t={t}/>
-    <h2>{t('signIn')}</h2>
     <a className="btn btn-primary" href={auth.sso_login_url} onClick={()=>clearSignedOut()}>{t('signInCore')}</a>
-  </section>
+  </SignInCard>
 }

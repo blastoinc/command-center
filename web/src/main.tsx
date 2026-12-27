@@ -13,7 +13,7 @@ import helpEn from '../docs/en.md?raw'
 import helpEs from '../docs/es.md?raw'
 import {preferredLanguage} from './locale'
 import {Guardrails,discoverTrust,type Flags,type Screen} from './trust'
-import {SignIn,SignInErrorBanner,clearSignedOut,markSignedOut,shouldAutoSignIn,silentLoginUrl,
+import {SignIn,SignInCard,SignInErrorBanner,clearSignedOut,markSignedOut,shouldAutoSignIn,silentLoginUrl,
   takeSignInError,takeSilentCheck,wasSignedOut,type Auth} from './signin'
 import {ActionButton,StatusStrip,SubmitButton,ThemeControl,explain,kit,mayLeave,submitForm} from './ui'
 import {AccountMenu,MenuButton,NavSheet,TopBar} from './shell'
@@ -264,11 +264,11 @@ function App(){
     <main>
     {leaving&&<StatusStrip kind="info" label={t('signingOut')} lang={lang} progress/>}
     {!home&&!auth&&!failed&&!leaving&&<StatusStrip kind="info" label={t('loading')} lang={lang} progress/>}
-    {failed&&<section className="signin card">
+    {failed&&<SignInCard>
       {failed==='license_unavailable'?<p role="alert">{t(failed)}</p>:
         <SignInErrorBanner error={signInError||'network'} t={t}/>}
       <ActionButton action={check} pending={t('checking')}>{t('retry')}</ActionButton>
-    </section>}
+    </SignInCard>}
     {auth&&!home&&!leaving&&<SignIn auth={auth} t={t} error={signInError}/>}
     {home&&<>
       <section className="overview hero-banner">
