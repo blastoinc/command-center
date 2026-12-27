@@ -10,7 +10,7 @@ import sync from '../../shared/sync-hub.js'
 import access from '../../shared/rbac.js'
 import trust from '../../shared/trust-guardrails.js'
 import {settings,verifyBearer,type Binding,type SsoConfig} from './sso.ts'
-import {browserSession,handleAuth,profileTheme,ssoEnabled} from './core-sso.ts'
+import {browserSession,coreTurn,handleAuth,profileTheme,sessionHeader,sessionId,ssoEnabled} from './core-sso.ts'
 
 type Data = Record<string, any>
 export type Env = SsoConfig & LicenseEnv & {
@@ -200,7 +200,8 @@ async function answer(request:Request,env:Env) {
       if(preview instanceof Response)return preview
       const raw=input??(method==='GET'||preview?'':await request.text())
       const credential=session!.credential as string|null
-      const plan=decide<Reply|{headers:string[],session_only:boolean,locale:string}>('edge.forward',{route,length:raw.length,
+      const plan=decide<Reply|{headers:string[],session_only:boolean,core_ai:boolean,locale:string}>('edge.forward',{route,length:raw.length,
+        method,path,astra:Boolean(env.ASTRA||env.ASTRA_URL),sso:ssoEnabled(env),
         core:Boolean(env.CORE),credential,language:headers.get('accept-language')??''})
       if(isReply(plan)) return send(plan)
       const packet={session,method,path,memory,
@@ -213,6 +214,8 @@ async function answer(request:Request,env:Env) {
         const sent=name==='cookie'&&plan.session_only?value?.split(/; */).find(item=>item.startsWith('cc_session=')):value
         if(sent) dispatch.headers.set(name,sent)
       }
+      const sid=plan.core_ai?await sessionId(request,env):null
+      if(sid) dispatch.headers.set(sessionHeader,sid)
       return await env.TENANTS.get(env.TENANTS.idFromName(tenant)).fetch(dispatch)
     } catch(e){return failure(e)}
   }
@@ -223,6 +226,7 @@ export default {
   }
 }
 
+const answered=(response:Response)=>response.ok?response.json():{status:response.status}
 function database(env:Env):Database|undefined {
   const {use}=configure('edge.storage',{bound:Boolean(env.DATABASE),backend:env.STORAGE_BACKEND,db:Boolean(env.DB)})
   return use==='bound'?env.DATABASE:use==='d1'?d1(env.DB!):undefined
@@ -274,10 +278,7 @@ export class Tenant {
   private init(initial:Data) {
     const options:any={...initial,model:this.env.ASTRA_MODEL_ID,
       log:(event:Data)=>console.info(JSON.stringify(event)),
-      provider:async(payload:Data,signal:AbortSignal)=>{
-        const response=await service(this.env,'ASTRA',payload,signal)
-        return response.ok?response.json():{status:response.status}
-      }}
+      provider:async(payload:Data,signal:AbortSignal)=>answered(await service(this.env,'ASTRA',payload,signal))}
     return this.plane=new core.ControlPlane(options)
   }
   private canDispatch(plane=this.plane) {
@@ -472,7 +473,9 @@ export class Tenant {
           permissions:principal.permissions
         })
       }
+      const sid=request.headers.get(sessionHeader)
       const call=plane.session(identity,{custom,surface,locale,navigation,adapter:adapter===true,
+        provider:sid?async(payload:Data,signal:AbortSignal)=>answered(await coreTurn(this.env,sid,payload,signal)):undefined,
         core:this.env.CORE?coreClient(this.env.CORE,request):undefined})
       const step=decide<Reply|string>('tenant.step',{method,path,p:principal,adapter:adapter===true,
         r:body&&{tenant_id:body.tenant_id,product:body.product,product_scope:body.product_scope,store_ids:body.store_ids,

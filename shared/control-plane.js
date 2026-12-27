@@ -127,9 +127,9 @@ class ControlPlane {
     s.bots=[...s.bots.filter(x=>x.bot_id!==bot.bot_id),bot];
     this.changed({resource:bot});
   }
-  /** @param {{surface:string, locale?:string, custom?:object, adapter?:boolean, core?:Function, navigation?:object}} options */
+  /** @param {{surface:string, locale?:string, custom?:object, adapter?:boolean, core?:Function, provider?:Function, navigation?:object}} options */
   session(identity,options) {
-    const {surface,locale='en',custom={},adapter=false,core,navigation}=options||{};
+    const {surface,locale='en',custom={},adapter=false,core,provider,navigation}=options||{};
     const s=this.#state;
     const p=this.#open(identity,custom,surface);
     const {key,modules,tools}=decide('plane.session',{p,m:s.manifest});
@@ -248,7 +248,7 @@ class ControlPlane {
         product,scope,live:live&&{name:live.name,version:live.version},drift:drift.slice(0,limits.drift),
         draft:draft&&{name:draft.name,change_summary:draft.change_summary}})));
       const answer=await this.gateway.run(s.manifest,{kind:'conversation',prompt:input.prompt,locale,surface,
-        voice:input.voice===true,prefix,context});
+        voice:input.voice===true,prefix,context,provider});
       if(usage(s.manifest,s.ledger,this.now()).warnings.length>warned) this.changed({admins:true});
       const {tool,text}=answer;
       const shown=tool&&(tool.kind==='bot'?h.bots:h.standards).find(r=>idOf(r)===tool.id);

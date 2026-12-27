@@ -87,6 +87,57 @@ const account={id:'x',username:'pat',email:'pat@example.test',role:'owner',permi
 let sso:Awaited<ReturnType<typeof setup>>
 beforeEach(async()=>{sso=await setup()})
 
+describe('Chief of Staff through Core',()=>{
+  const turn=(headers:Record<string,string>,prompt='Brief me')=>sso.send('/api/chief-of-staff/turn',{prompt},headers)
+  function answerTurns(reply:()=>Response){
+    const seen:Request[]=[]
+    const {network}=sso,other=network.getMockImplementation()!
+    network.mockImplementation(async(input,init)=>{
+      const request=new Request(input,init)
+      if(request.url!==core+'/api/v1/ai/route') return other(request)
+      seen.push(request)
+      return reply()
+    })
+    return seen
+  }
+  const summary=()=>Response.json({ok:true,model:'provider-model',model_id:'astra-6.3-ultra',text:'Summary'})
+  it('asks as the signed-in person with the client secret',async()=>{
+    const cookie=await sso.signIn(),seen=answerTurns(summary)
+    const response=await turn({cookie})
+    expect(await response.json()).toMatchObject({text:'Summary'})
+    const native=await sso.sign({...sso.user,aud:'command-center-desktop',azp:'command-center-desktop',surface:'desktop'})
+    expect(await (await turn({authorization:'Bearer '+native})).json()).toMatchObject({text:'Summary'})
+    expect(seen).toHaveLength(2)
+    for(const request of seen){
+      expect(request.headers.get('authorization')).toBe('Basic '+btoa(client+':'+sso.secret))
+      expect(request.headers.get('x-blasto-session')).toBe(sso.sid)
+      expect(request.headers.get('cookie')).toBeNull()
+      expect(request.redirect).toBe('error')
+    }
+    const sent=await seen[0].text()
+    expect(JSON.parse(sent)).toMatchObject({api_version:'1',task:'command_center.turn',model_id:'astra-6.3-ultra',
+      locale:'en',prompt:'Brief me',max_output_tokens:640})
+    expect(sent).not.toContain(sso.sid)
+    expect(sent).not.toContain(sso.secret)
+  })
+  it('reports an outage when Core refuses and rejects another model',async()=>{
+    const cookie=await sso.signIn()
+    answerTurns(()=>Response.json({code:'AI_NOT_CONFIGURED'},{status:503}))
+    expect(await (await turn({cookie})).json()).toMatchObject({error:'outage'})
+    answerTurns(()=>Response.json({model_id:'other',text:'Summary'}))
+    expect((await turn({cookie})).status).toBe(503)
+  })
+  it('keeps a configured ASTRA service and refuses signed-out callers',async()=>{
+    const cookie=await sso.signIn(),seen=answerTurns(summary)
+    sso.env.ASTRA={fetch:async()=>Response.json({model_id:'astra-6.3-ultra',text:'Binding'})}
+    expect(await (await turn({cookie})).json()).toMatchObject({text:'Binding'})
+    delete sso.env.ASTRA
+    sso.state.live=false
+    expect((await turn({})).status).toBe(401)
+    expect(seen).toHaveLength(0)
+  })
+})
+
 describe('browser sign-in through Core',()=>{
   it('starts an authorization code flow with S256',async()=>{
     const {response,target}=await sso.start()

@@ -83,8 +83,17 @@ export function forwardPlan(f: Facts): string {
             headers = '["authorization","cookie","origin","accept-language"]';
         }
     }
-    return done(object([pair("headers", headers), pair("session_only", flag(core)),
+    // Without an ASTRA service, Blasto Core answers the turn for the person's own session.
+    const asks = text(f, "/method") === "POST" && text(f, "/path") === "/chief-of-staff/turn";
+    const ai = asks && !isTrue(f, "/astra") && isTrue(f, "/sso");
+    return done(object([pair("headers", headers), pair("session_only", flag(core)), pair("core_ai", flag(ai)),
         textPair("locale", text(f, "/language").startsWith("es") ? "es" : "en")]));
+}
+// How Core answers a Chief of Staff turn. The host adds the client secret and the session ID.
+export function coreTurnPlan(f: Facts): string {
+    if (!isTrue(f, "/sso") || !isTrue(f, "/session")) return fail(403);
+    return done('{"method":"POST","path":"/api/v1/ai/route","redirect":"error","authorization":"Basic",'
+        + '"session_header":"X-Blasto-Session","content_type":"application/json","api_version":"1","task":"command_center.turn"}');
 }
 export function coreHeaders(f: Facts): string {
     if (!truthy(f, "/surface")) return done("[]");
