@@ -121,13 +121,8 @@ it('returns license status only, refuses settings writes, and keeps intake keys 
   expect((await send('GET','keys')).status).toBe(200)
 })
 
-it('exposes only safe Core refusal details and keeps supportive S4 resources',async()=>{
+it('keeps the status of a Core refusal and none of its details',async()=>{
   const {send,respond}=await setup()
-  const safety={code:'safety_blocked',error:'Reason',safe_response:'Support\nResources'}
-  respond(()=>Response.json({...safety,ok:false,category:'S4',debug:'private'},{status:403}))
-  const result=await send('POST','bugs',bug)
-  expect(result.status).toBe(403)
-  expect(await result.json()).toEqual(safety)
   for(const status of [401,403,409,429]){
     respond(()=>Response.json({error:'private'},{status}))
     const failure=await send('GET','bugs')

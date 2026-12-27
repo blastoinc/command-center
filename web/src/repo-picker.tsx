@@ -5,7 +5,7 @@ import './repo-picker.css'
 type Translate=(key:string)=>string
 type Request=(method:string,path:string,body?:unknown)=>Promise<any>
 type Repo={full_name:string,private:boolean,html_url:string}
-type Failure={code?:string,error?:string,reason?:string,safe_response?:string,status?:number}
+type Failure={status?:number}
 const repoPattern='[a-zA-Z0-9_.\\-]{1,100}/[a-zA-Z0-9_.\\-]{1,100}'
 const namePattern=/^[a-zA-Z0-9_.\-]{1,100}$/
 let repoCache:Repo[]|undefined
@@ -39,8 +39,6 @@ function createdName(value:unknown){
 
 function createFailure(t:Translate,error:unknown){
   const failure=(error??{}) as Failure
-  if(failure.code==='safety_blocked'||failure.error==='safety_blocked')
-    return [failure.reason||failure.error,failure.safe_response].filter(Boolean).join('\n')
   const key=failure.status===401||failure.status===403?'access':failure.status===409?'conflict':
     failure.status===429?'rate':failure.status===400?'invalid':failure.status===413?'imageError':'unavailable'
   return t('intake_'+key)
