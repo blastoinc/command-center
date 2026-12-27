@@ -4,7 +4,7 @@ import {resolve} from 'node:path'
 import {act} from 'react'
 import {createRoot,type Root} from 'react-dom/client'
 import {afterEach,beforeEach,expect,it,vi} from 'vitest'
-import {ActionButton,SubmitButton,ThemeControl,explain,kit,mayLeave,submitForm} from '../src/ui'
+import {ActionButton,SubmitButton,ThemeControl,explain,kit,leave,submitForm} from '../src/ui'
 import {MenuButton,NavSheet} from '../src/shell'
 import {themeSync} from '../src/theme'
 import {Guardrails} from '../src/trust'
@@ -68,7 +68,23 @@ it('never shows raw server text',()=>{
 })
 
 it('tracks unsaved, failed and saved forms and asks before leaving',async()=>{
-  const confirm=vi.spyOn(window,'confirm').mockReturnValue(false)
+  const browser=vi.spyOn(window,'confirm')
+  HTMLDialogElement.prototype.showModal=function(){this.open=true}
+  HTMLDialogElement.prototype.close=function(){this.open=false;this.dispatchEvent(new Event('close'))}
+  const next=vi.fn()
+  // Asks twice, answers the one question that opens and tells whether the page moved on.
+  const leaves=async(yes=false)=>{
+    next.mockClear()
+    leave(t,next);leave(t,next)
+    const questions=document.querySelectorAll('dialog.blasto-dialog')
+    if(!questions.length)return next.mock.calls.length===2
+    expect([questions.length,next.mock.calls.length]).toEqual([1,0])
+    expect(questions[0].querySelector('p')!.textContent).toBe(en.discardChanges)
+    named(yes?en.discardConfirm:'Cancel').click()
+    await settle()
+    expect(document.querySelector('dialog.blasto-dialog')).toBeNull()
+    return next.mock.calls.length===1
+  }
   let fail=true
   const save=vi.fn(async(form:HTMLFormElement)=>{
     const {value}=form.querySelector('input')!
@@ -79,13 +95,14 @@ it('tracks unsaved, failed and saved forms and asks before leaving',async()=>{
     onSubmit={e=>submitForm(e,save,{track:true})}><input/><SubmitButton>Save</SubmitButton><span className="form-status"/></form>))
   const form=find<HTMLFormElement>('form'),input=find<HTMLInputElement>('input')
   const submit=async()=>{act(()=>{form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))});await settle()}
-  expect(mayLeave(t)).toBe(true)
+  expect(await leaves()).toBe(true)
   act(()=>{input.dispatchEvent(new Event('input',{bubbles:true}))})
-  expect(mayLeave(t)).toBe(false)
-  expect(confirm).toHaveBeenCalledWith(en.discardChanges)
+  expect(await leaves()).toBe(false)
+  expect(form.dataset.formState).toBe('dirty')
+  expect(await leaves(true)).toBe(true)
   await submit()
   expect(form.dataset.formState).toBe('error')
-  expect(mayLeave(t)).toBe(false)
+  expect(await leaves()).toBe(false)
   // Retry sends what the form shows now.
   fail=false
   input.value='edited'
@@ -93,7 +110,8 @@ it('tracks unsaved, failed and saved forms and asks before leaving',async()=>{
   await settle()
   await expect(save.mock.results.at(-1)!.value).resolves.toBe('edited')
   expect(form.dataset.formState).toBe('saved')
-  expect(mayLeave(t)).toBe(true)
+  expect(await leaves()).toBe(true)
+  expect(browser).not.toHaveBeenCalled()
 })
 
 it('opens the navigation sheet, locks scrolling and returns focus',()=>{
@@ -175,6 +193,26 @@ it('opens Trust in the configured Core destination',async()=>{
   act(()=>root.render(<Guardrails flags={{kill_switch:true}} owner lang="en" t={t} request={request as any} screen={{tab:'kill_switch'}} open={()=>{}}/>))
   await settle()
   expect(find<HTMLAnchorElement>('.trust a').href).toBe('https://core.tenant.test/')
+})
+
+it('keeps a changed panel open until the person agrees to leave it',async()=>{
+  HTMLDialogElement.prototype.showModal=function(){this.open=true}
+  HTMLDialogElement.prototype.close=function(){this.open=false;this.dispatchEvent(new Event('close'))}
+  const drawer=find('aside')
+  const panels=(globalThis as any).createPanels(drawer,vi.fn(),async()=>true,()=>({me:{permissions:[]}}),t,null,
+    {explain:(error:unknown)=>explain(error,t),leave:(next:()=>void)=>leave(t,next)})
+  panels.help('# Help')
+  const form=document.createElement('form')
+  form.innerHTML='<input value="Draft">'
+  drawer.append(form)
+  kit().setFormDirty(form,'dirty')
+  for(const [label,hidden] of [['Cancel',false],[en.discardConfirm,true]] as const){
+    drawer.querySelector('button')!.click()
+    expect(drawer.hidden).toBe(false)
+    named(label).click()
+    await settle()
+    expect([drawer.hidden,form.isConnected]).toEqual([hidden,!hidden])
+  }
 })
 
 it('keeps nested rules and typed operands when a standard is saved',async()=>{

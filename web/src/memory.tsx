@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState,type ReactNode} from 'react'
-import {ActionButton,SubmitButton,explain,kit,mayLeave,submitForm,type Translate} from './ui'
+import {ActionButton,SubmitButton,explain,kit,leave,submitForm,type Translate} from './ui'
 import './memory.css'
 
 const base='/context/system'
@@ -205,7 +205,7 @@ function MemoryScope({scope,select,t,lang,request}:Props&{scope:Scope,select:(s:
     {tabs&&<nav aria-label={t('scope')}>
       {(['user','global'] as const).map(value=>
         <button type="button" key={value} className="btn btn-secondary" aria-pressed={value===scope} disabled={busy}
-          onClick={()=>{if(scope!==value&&mayLeave(t))select(value)}}>{t('memory_'+value)}</button>)}
+          onClick={()=>{if(scope!==value)leave(t,()=>select(value))}}>{t('memory_'+value)}</button>)}
     </nav>}
     {!editable&&<p>{t('memory_readOnly')}</p>}
     {!company&&toggle}
