@@ -1,3 +1,4 @@
+import './blasto-ui/blasto-fonts.css'
 import './blasto-ui/blasto-ui.css'
 import './blasto-ui/blasto-ui.js'
 import {AppSwitcher,type SwitcherState} from './switcher'

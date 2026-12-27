@@ -13,9 +13,9 @@ const t=(key:string)=>es[key]
 const ids=['command-center','core','vibe','pulse','bots','admin']
 const names=['Command Center','Blasto Core','Blasto Vibe','Blasto Pulse','Blasto Bots','Blasto Admin']
 const descriptions={
-  en:['Manage everything in one place','Choose AI models and run tasks','Build software with AI',
+  en:['Manage everything in one place','Settings and connections','Build software with AI',
     'Find problems worth solving','Create bots that help your team','Manage licenses and billing'],
-  es:['Administre todo en un solo lugar','Elija modelos de IA y ejecute tareas','Cree software con IA',
+  es:['Administre todo en un solo lugar','Configuración y conexiones','Cree software con IA',
     'Encuentre problemas por resolver','Cree bots que ayuden a su equipo','Administre licencias y facturación']
 }
 const apps:Destination[]=ids.map((id,i)=>({id,name:names[i],icon_key:id,web_url:'https://'+id+'.test',uri_scheme:null,sso_handoff:true}))
@@ -111,7 +111,7 @@ it('orders the top bar the same way as every Blasto app',()=>{
 
 it('takes the bar height, menu width and phone layout from the shared kit',()=>{
   const kit=read('src/blasto-ui/blasto-ui.css'),own=read('src/switcher.css')+read('src/styles.css')
-  expect(JSON.parse(read('src/blasto-ui/version.json')).version).toBe('2.1.0')
+  expect(JSON.parse(read('src/blasto-ui/version.json')).version).toBe('2.2.0')
   expect(kit).toContain('--blasto-topbar-h: 56px')
   expect(kit).toMatch(/\.blasto-app-menu \{[^}]*width: 280px/)
   expect(kit).toMatch(/@media \(min-width: 768px\) \{\s*\.blasto-topbar-menu \{ display: none; \}/)
