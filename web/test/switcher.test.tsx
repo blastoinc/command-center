@@ -111,7 +111,7 @@ it('orders the top bar the same way as every Blasto app',()=>{
 
 it('takes the bar height, menu width and phone layout from the shared kit',()=>{
   const kit=read('src/blasto-ui/blasto-ui.css'),own=read('src/switcher.css')+read('src/styles.css')
-  expect(JSON.parse(read('src/blasto-ui/version.json')).version).toBe('2.3.0')
+  expect(JSON.parse(read('src/blasto-ui/version.json')).version).toBe('2.4.0')
   expect(kit).toContain('--blasto-topbar-h: 56px')
   expect(kit).toMatch(/\.blasto-app-menu \{[^}]*width: 280px/)
   expect(kit).toMatch(/@media \(min-width: 768px\) \{\s*\.blasto-topbar-menu \{ display: none; \}/)
