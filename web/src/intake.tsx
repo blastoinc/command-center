@@ -12,12 +12,10 @@ type Props={
   t:Translate, lang:string,
   request:(method:string,path:string,body?:unknown)=>Promise<any>
 }
-type Failure={code?:string,error?:string,reason?:string,safe_response?:string,status?:number}
+type Failure={code?:string,status?:number}
 const states=['new','scored','needs_info','ready','approved_for_pr','building','pr_opened','merged','rejected']
 
 function failureMessage(t:Translate,error:Failure){
-  if(error.code==='safety_blocked'||error.error==='safety_blocked')
-    return [error.reason||error.error,error.safe_response].filter(Boolean).join('\n')
   const key=error.status===401||error.status===403?'access':error.status===409?'conflict':
     error.status===429?'rate':error.status===400?'invalid':error.status===413||error.code==='image'?'imageError':'unavailable'
   return t('intake_'+key)

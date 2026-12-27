@@ -1,6 +1,6 @@
 // GitHub repository listing and creation are Core services. The host supplies
 // only verified principal facts, never a user-selected tenant, role or surface.
-import { Blocked, identifier, refusal, repository, segment } from "./intake.blasto";
+import { identifier, refusal, repository, segment } from "./intake.blasto";
 
 export interface GithubRequest {
     method: string; path: string; query: boolean; verified: boolean;
@@ -20,7 +20,6 @@ export interface Created {
 }
 export interface GithubReply {
     method: string; path: string; status: u32; body: string;
-    code: string; error: string; reason: string; safe_response: string;
 }
 
 export function repoName(value: string): boolean {
@@ -200,11 +199,6 @@ export function created(body: string): boolean {
 
 export function githubResponse(input: string): string {
     if (const res: GithubReply = JSON.parse(input)) {
-        if (res.code === "safety_blocked" || res.error === "safety_blocked") {
-            const reason = res.reason !== "" ? res.reason : res.error;
-            const block: Blocked = {code: "safety_blocked", error: reason, safe_response: res.safe_response};
-            return '{"status":403,"body":' + JSON.stringify(block) + '}';
-        }
         if (res.status >= 400 && res.status < 500) return refusal(res.status);
         if (res.method === "GET") {
             if (res.status === 200 && readRepos(res.body)) return "pass";

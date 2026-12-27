@@ -67,7 +67,7 @@ test(createBody('{"name":"app"}') === true);
 test(createBody('{"name":"app","org":"acme","description":"Tools","private":true,"auto_init":true}') === true);
 test(createBody('{"name":"app","token":"secret"}') === false);
 test(createBody('{"name":"app",}') === false);
-test(githubResponse('{"method":"GET","path":"/github/repos","status":200,"body":"[{\\"full_name\\":\\"a/b\\",\\"private\\":true,\\"html_url\\":\\"https://github.com/a/b\\"}]","code":"","error":"","reason":"","safe_response":""}') === "pass");
+test(githubResponse('{"method":"GET","path":"/github/repos","status":200,"body":"[{\\"full_name\\":\\"a/b\\",\\"private\\":true,\\"html_url\\":\\"https://github.com/a/b\\"}]"}') === "pass");
 test(route("POST-json-cross", "/api/intake/bugs") === "forbidden");
 test(route("write-other-same", "/api/intake/settings") === "forbidden");
 test(route("GET-public", "/api/health") === "public-health");

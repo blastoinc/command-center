@@ -111,8 +111,6 @@ Users with remediation access can apply an authorized target. The control plane 
 
 ### Blasto Core sessions
 
-Open-source [core-safety](https://github.com/blastoinc/core-safety) is always on in front of every Blasto Core deployment. It runs in enforce mode, blocks serious public safety harms and fails closed on content requests. Clients should show the reason returned with `safety_blocked` and display the supportive S4 `safe_response` with its crisis resources when present.
-
 Send the ID or access token as `Authorization: Bearer <JWT>`. The Worker reads `/.well-known/openid-configuration` beneath the issuer and requires its issuer and `jwks_uri` to match that issuer and its `/.well-known/jwks.json`. The JWT must identify a signing key by `kid` and use RS256 (at least 2048 bits) or ES256 (P-256).
 
 - Set `iss` to the exact issuer. Include an accepted client ID in `aud`: `command-center-desktop`, `command-center-mobile`, `CORE_SSO_CLIENT_ID` or `SSO_CLIENT_ID`. The desktop and mobile IDs need no configuration here. For multiple audiences, include `azp`. Whenever present, `azp` must equal that client ID. Send `iat`, `exp` and optional `nbf` as Unix seconds. Clock tolerance is 30 seconds.

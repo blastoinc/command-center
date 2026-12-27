@@ -119,18 +119,6 @@ it('opens a pull request automatically after approval and retries only on reques
   expect(button(en.retry)).toBeUndefined()
 })
 
-it('shows the safety reason and support text when an automatic pull request is blocked',async()=>{
-  request.mockImplementation(async(method)=>{
-    if(method==='POST')throw {code:'safety_blocked',error:'safety_blocked',reason:'Blocked for safety',
-      safe_response:'Support is available\nCall local services'}
-    return {feature_requests:[{...feature,state:'approved_for_pr'}]}
-  })
-  await render(<FeatureRequestQueue {...props}/>)
-  await act(async()=>{await vi.waitFor(()=>expect(find('p[role=alert]').textContent).toContain('Blocked for safety'))})
-  expect(find('p[role=alert]').textContent).toContain('Support is available\nCall local services')
-  expect(find('p[role=alert]').textContent).not.toContain('safety_blocked')
-})
-
 it('does not start the same automatic build twice after a refresh',async()=>{
   let release=()=>{}
   const pending=new Promise<void>(resolve=>{release=resolve})
@@ -219,9 +207,9 @@ it('submits a feature with image data after switching types and discards the bug
     target_repo:'a/b',expected_outcome:'Download',screenshot:'data:image/png;base64,iVBORw0KGgoAAAAN'})
 })
 
-it('rejects invalid files and displays Core safety reasons and S4 resources as text in the Spanish modal',async()=>{
+it('rejects invalid files and shows a Core refusal in the Spanish modal',async()=>{
   const close=vi.fn()
-  request.mockRejectedValue({code:'safety_blocked',error:'Motivo',safe_response:'Apoyo\n<recursos>'})
+  request.mockRejectedValue({status:403})
   await render(<SubmissionModal {...props} t={key=>es[key as keyof typeof es]} initial="bugs" close={close} submitted={vi.fn()}/>)
   change(find('[name=title]'),'Error')
   change(find('[name=description]'),'No carga')
@@ -236,9 +224,7 @@ it('rejects invalid files and displays Core safety reasons and S4 resources as t
   Object.defineProperty(find('[type=file]'),'files',{value:[]})
   await click(es.intake_send)
   expect(request).toHaveBeenCalledWith('POST','/intake/bugs',expect.objectContaining({title:'Error'}))
-  expect(find('[role=alert]').textContent).toContain('Motivo')
-  expect(find('[role=alert]').textContent).toContain('Apoyo\n<recursos>')
-  expect(find('recursos')).toBeNull()
+  expect(find('[role=alert]:not([hidden]) .action-error-message').textContent).toBe(es.intake_access)
   act(()=>{find('dialog').dispatchEvent(new Event('cancel',{cancelable:true}))})
   expect(close).toHaveBeenCalledOnce()
 })
