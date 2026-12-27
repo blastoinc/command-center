@@ -239,16 +239,9 @@ export function writeReply(method: string, path: string, tenant: string, body: s
 
 export interface CoreReply {
     method: string; path: string; tenant: string; status: u32; body: string;
-    code: string; error: string; reason: string; safe_response: string;
 }
-export interface Blocked { code: string; error: string; safe_response: string; }
 export function intakeResponse(input: string): string {
     if (const res: CoreReply = JSON.parse(input)) {
-        if (res.code === "safety_blocked" || res.error === "safety_blocked") {
-            const reason = res.reason !== "" ? res.reason : res.error;
-            const block: Blocked = {code: "safety_blocked", error: reason, safe_response: res.safe_response};
-            return '{"status":403,"body":' + JSON.stringify(block) + '}';
-        }
         if (res.status >= 400 && res.status < 500) return refusal(res.status);
         if (res.status < 200 || res.status >= 300) return refusal(503);
         if (res.method === "GET") {

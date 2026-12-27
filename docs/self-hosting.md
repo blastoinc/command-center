@@ -6,8 +6,6 @@ The [stack installer](https://github.com/blastoinc/stack-installer) is intended 
 
 ## Before rollout
 
-Open-source [core-safety](https://github.com/blastoinc/core-safety) is always on in front of every Blasto Core deployment. It runs in enforce mode, blocks serious public safety harms and fails closed on content requests. Clients should show the reason returned with `safety_blocked` and display the supportive S4 `safe_response` with its crisis resources when present.
-
 Confirm that Blasto Admin supports the check-in protocol below and obtain the base64url-encoded SPKI DER Ed25519 public key through a trusted channel. This repository contains the client side only. An incompatible endpoint or missing key will lock tenant access. Back up storage before deploying. Configure the same key and Admin origin on existing Workers. Durable Objects retain their existing snapshot and audit tables.
 
 Copy [.env.example](../.env.example) to a private .env file. Set BLASTO_LICENSE_KEY (the secret issued by Admin), LICENSE_ED25519_PUBLIC_KEY, CORE_SSO_URL and CORE_SSO_CLIENT_SECRET, as described in [Browser sign-in](#browser-sign-in). Bearer tokens that Core issues to the desktop and mobile apps (`command-center-desktop` and `command-center-mobile`) are accepted without further settings. For one more bearer client with its own client ID, also set SSO_CLIENT_ID. An existing deployment without Core sign-in can keep IDENTITY_URL, an HTTPS origin serving GET /session using the browser cookie or Authorization header. See the [authentication and model settings](../README.md) for required claims, surface binding, ASTRA_URL and ADAPTERS_URL.

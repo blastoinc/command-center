@@ -103,18 +103,17 @@ it('keeps the typed search when a controlled selection is cleared',async()=>{
   expect(find<HTMLInputElement>('[name=target_repo]').value).toBe('')
 })
 
-it('shows the Core safety reason when repository creation is blocked',async()=>{
+it('says why repository creation was refused',async()=>{
   request.mockImplementation(async method=>{
     if(method==='GET')return repos
-    throw {code:'safety_blocked',error:'Motivo',safe_response:'Apoyo\nRecursos',status:403}
+    throw {status:403}
   })
   await render(<form><RepoPicker t={t} request={request}/></form>)
   act(()=>find<HTMLInputElement>('[role=combobox]').focus())
   await act(async()=>button(en.intake_repoCreate).click())
   change(all('.repo-picker-new input:not([type=checkbox])')[0],'tools')
   await act(async()=>button(en.intake_repoCreateSubmit).click())
-  expect(find('.action-error-message').textContent).toContain('Motivo')
-  expect(find('.action-error-message').textContent).toContain('Apoyo\nRecursos')
+  expect(find('.action-error-message').textContent).toBe(en.intake_access)
 })
 
 it('retries repository creation with the fields currently on screen',async()=>{

@@ -21,8 +21,7 @@
   "intake": {
     "binding": "Authenticated CORE binding only. Same method and path. No query parameters. Use the verified session tenant and surface. Require the listed permission, and unrestricted owner or administrator access except for submissions. No CarPlay, adapter or custom IDENTITY sessions.",
     "responses": "Require exact success records for the verified tenant. Collections are complete and filtered locally. Use empty strings for missing previews or links and an empty list for no images. Responses are never cached.",
-    "errors": "A rejected Core call retains its 4xx status with an empty object, except for safety_blocked. Missing, malformed, mismatched or unreachable Core returns 503. A failed write may have taken effect. Refresh before any manual retry.",
-    "safety": {"$ref": "#/$defs/IntakeBlocked"}
+    "errors": "A rejected Core call retains its 4xx status with an empty object. Missing, malformed, mismatched or unreachable Core returns 503. A failed write may have taken effect. Refresh before any manual retry."
   },
   "trust_guardrails": {
     "provider": "Optional Core v1 session or bearer with fleet:manage. The Worker passes the verified surface. No identity overrides are accepted.",
@@ -702,14 +701,6 @@
         "tenant_id": {"$ref": "#/$defs/Id"}
       }
     },
-    "IntakeBlocked": {
-      "type": "object", "required": ["code", "error", "safe_response"], "additionalProperties": false,
-      "properties": {
-        "code": {"const": "safety_blocked"},
-        "error": {"type": "string"},
-        "safe_response": {"type": "string"}
-      }
-    },
     "ContextFailure": {
       "type": "object", "required": ["ok", "api_version", "error"],
       "properties": {
@@ -1341,8 +1332,7 @@
         "intake": {
     "binding": "Authenticated CORE binding only. Same method and path. No query parameters. Use the verified session tenant and surface. Require the listed permission, and unrestricted owner or administrator access except for submissions. No CarPlay, adapter or custom IDENTITY sessions.",
     "responses": "Require exact success records for the verified tenant. Collections are complete and filtered locally. Use empty strings for missing previews or links and an empty list for no images. Responses are never cached.",
-    "errors": "A rejected Core call retains its 4xx status with an empty object, except for safety_blocked. Missing, malformed, mismatched or unreachable Core returns 503. A failed write may have taken effect. Refresh before any manual retry.",
-    "safety": {"$ref": "#/$defs/IntakeBlocked"}
+    "errors": "A rejected Core call retains its 4xx status with an empty object. Missing, malformed, mismatched or unreachable Core returns 503. A failed write may have taken effect. Refresh before any manual retry."
   },
   "trust_guardrails": {"$ref": "#/$defs/TrustCapabilities"},
         "tools": {"type": "object", "properties": {"bot": {"$ref": "#/$defs/Strings"}, "standard": {"$ref": "#/$defs/Strings"}}}

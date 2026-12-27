@@ -84,8 +84,7 @@ async function coreBridge(binding:Binding|undefined,request:Request,method:strin
       data=await result.json() as Data
       status=result.status
     }
-    const output=invoke('intake-response',JSON.stringify({method,path,tenant,status,body:masked(data),
-      code:data.code??'',error:data.error??'',reason:data.reason??'',safe_response:data.safe_response??''}))
+    const output=invoke('intake-response',JSON.stringify({method,path,tenant,status,body:masked(data)}))
     if(output==='pass') return json(data)
     const answer=JSON.parse(output) as Reply
     return answer.status?send(answer):json(answer)
@@ -108,11 +107,7 @@ async function githubBridge(binding:Binding|undefined,request:Request,method:str
       data=await result.json()
       status=result.status
     }
-    const record=data&&typeof data==='object'&&!Array.isArray(data)?data as Data:{}
-    const output=invoke('github-response',JSON.stringify({method,path,status,body:JSON.stringify(data),
-      code:record.code??'',error:typeof record.error==='string'?record.error:'',
-      reason:typeof record.reason==='string'?record.reason:'',
-      safe_response:typeof record.safe_response==='string'?record.safe_response:''}))
+    const output=invoke('github-response',JSON.stringify({method,path,status,body:JSON.stringify(data)}))
     return output==='pass'?json(data,status):reply(output)
   }catch{
     return reply(invoke('github-response','{}'))
