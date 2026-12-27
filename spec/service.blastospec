@@ -62,7 +62,7 @@
       "fonts":"Outfit, Geist and Geist Mono come from blastoinc/branding/fonts, with their licenses. web/src/main.tsx loads blasto-fonts.css before the kit, and the build serves the files from /assets. No font comes from another site.",
       "sha256":{
         "blasto-ui.css":"0d6f55fb640678eedd1416b2ddb947b0a2952d9c8c391021697420fac9d0bd09",
-        "blasto-ui.js":"c5e280970e6f2ee0062b9a9c9d16e55efeab9d5a23be4158bf7355429df740e4",
+        "blasto-ui.js":"37eb58ee6a65c25587e098df925521863cd3d7b00967379ec734432e29580b20",
         "theme-head-snippet.html":"e54421472c564506c2eb04c2bb6c5d06719e98ed1bb0647e5c5d6fa51d27fdf6",
         "blasto-fonts.css":"12b75e3cf1bffd7ea6b6680b364ddeec69fe0eeb3038fd720a0b9cb123227b36",
         "fonts/outfit.woff2":"6c18d579fd87c3776be068b762cbc83fde3acb543d49eabd3ade842eb987e887",
