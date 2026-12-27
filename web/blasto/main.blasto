@@ -18,7 +18,7 @@ import { adminOperator, switcher } from "./navigation.blasto";
 import { admitted, authorizeUrl, backchannel, browserFailure, callbackPlan, challengeResult, cookieRule, coreRefusal, identityCatalog, identitySettings, issuerReady, landed, loginFields, loginPlan, loginReply, logoutReply, projectSession, sessionLives, sessionReply, signInOutcome, signingKey, silentReturn, tokenClaims, tokenHeader, trustedKeys } from "./identity.blasto";
 import { licenseAnswer, licenseFresh, licenseOutage, licensePlan, licenseState, licenseTerms, suspended } from "./billing.blasto";
 import { bucketReady, databaseUrl, fileReply, hyperdriveBinding, identityEndpoint, mailServer, nativeRoute, objectBackend, objectKey, openNative, tenantKey } from "./adapters.blasto";
-import { alarmDelay, coreHeaders, exportHeaders, failureReply, forwardPlan, localAnswer, mailMessage, nativeStorage, openRequest, routeStep, serviceUrl, sessionStep, surfaceStep, tenantOpen, tenantState, tenantStep, workerStorage } from "./edge.blasto";
+import { alarmDelay, coreHeaders, coreTurnPlan, exportHeaders, failureReply, forwardPlan, localAnswer, mailMessage, nativeStorage, openRequest, routeStep, serviceUrl, sessionStep, surfaceStep, tenantOpen, tenantState, tenantStep, workerStorage } from "./edge.blasto";
 
 // The host supplies method and header facts only. No credential crosses the bridge.
 // Decisions follow the same rule: a password, token, session ID or secret arrives as a
@@ -204,6 +204,7 @@ function edgeDecision(op: string, f: Facts): string {
     if (op === "edge.surface") return surfaceStep(f);
     if (op === "edge.forward") return forwardPlan(f);
     if (op === "edge.core") return coreHeaders(f);
+    if (op === "edge.turn") return coreTurnPlan(f);
     if (op === "edge.failure") return failureReply(f);
     if (op === "edge.service") return serviceUrl(f);
     if (op === "edge.storage") return workerStorage(f);
@@ -356,6 +357,9 @@ test(ask("edge.forward", '{"/route":"stenant","/method":"sPOST","/path":"s/chief
 test(ask("edge.forward", '{"/route":"stenant","/method":"sPOST","/path":"s/chief-of-staff/turn","/length":"n20","/astra":"b0","/sso":"b0"}') === '{"ok":{"headers":[],"session_only":false,"core_ai":false,"locale":"en"}}');
 test(ask("edge.forward", '{"/route":"stenant","/method":"sPOST","/path":"s/home","/length":"n20","/astra":"b0","/sso":"b1"}') === '{"ok":{"headers":[],"session_only":false,"core_ai":false,"locale":"en"}}');
 test(ask("edge.forward", '{"/route":"stenant","/method":"sGET","/path":"s/chief-of-staff/turn","/length":"n20","/astra":"b0","/sso":"b1"}') === '{"ok":{"headers":[],"session_only":false,"core_ai":false,"locale":"en"}}');
+test(ask("edge.turn", '{"/sso":"b1","/session":"b1"}') === '{"ok":{"method":"POST","path":"/api/v1/ai/route","redirect":"error","authorization":"Basic","session_header":"X-Blasto-Session","content_type":"application/json","api_version":"1","task":"command_center.turn"}}');
+test(refused("edge.turn", '{"/sso":"b0","/session":"b1"}') === true);
+test(refused("edge.turn", '{"/sso":"b1","/session":"b0"}') === true);
 test(ask("tenant.alarm", '{"/event":"ssuspended"}') === '{"ok":60000}');
 
 // Adapters.

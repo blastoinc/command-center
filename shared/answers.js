@@ -204,6 +204,8 @@ const answers={
   'edge.surface':passed,
   'edge.forward':either(refusal,shape({headers:list(filled),session_only:flag,core_ai:flag,locale:filled})),
   'edge.core':list(filled),
+  'edge.turn':shape({method:word('POST'),path:x=>filled(x)&&x.startsWith('/api/'),redirect:word('error'),authorization:word('Basic'),
+    session_header:filled,content_type:filled,api_version:filled,task:filled}),
   'edge.failure':refusal,
   'edge.service':filled,
   'edge.storage':setting({use:word('bound','d1','local')}),

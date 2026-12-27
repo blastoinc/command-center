@@ -140,7 +140,7 @@
       "core":{"path":"POST /api/v1/ai/route","task":"command_center.turn","api_version":"1","contract":"core.jobs.v1",
         "authentication":"HTTP Basic with CORE_SSO_CLIENT_ID and CORE_SSO_CLIENT_SECRET, plus the caller's Core session ID in X-Blasto-Session",
         "requires":"Browser sign-in through Core and no ASTRA binding or ASTRA_URL",
-        "rule":"web/blasto/edge.blasto edge.forward core_ai. The Worker resolves the session ID again from the caller's verified credential and sends it to the tenant only for this turn. Never log it, store it or pass it to the program. Every failure is an outage or capacity error and never selects another model."}}},
+        "rule":"web/blasto/edge.blasto edge.forward core_ai and edge.turn, which returns the request's path, headers, API version and task without credentials. The Worker resolves the session ID again from the caller's verified credential and sends it to the tenant only for this turn. Never log it, store it or pass it to the program. Every failure is an outage or capacity error and never selects another model."}}},
   "authentication": {
     "provider":"blastoinc/core/spec/sso-broker.blasto.json","protocol":"oidc","pkce":"S256","app":"command_center",
     "env":{"url":"CORE_SSO_URL","client_id":"CORE_SSO_CLIENT_ID","client_secret":"CORE_SSO_CLIENT_SECRET"},
