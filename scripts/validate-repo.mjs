@@ -69,7 +69,7 @@ assert(read('web/index.html').includes('<title>Command Center Web</title>'));
 const kit=s.ui.kit;
 assert.equal(json(kit.path+'/version.json').version,kit.version);
 for(const [name,hash] of Object.entries(kit.sha256))
-  assert.equal(createHash('sha256').update(read(kit.path+'/'+name)).digest('hex'),hash,name+' differs from '+kit.source);
+  assert.equal(createHash('sha256').update(readFileSync(kit.path+'/'+name)).digest('hex'),hash,name+' differs from '+kit.source);
 const page=read('web/index.html');
 assert(page.includes('<link rel="icon" type="image/svg+xml" href="/repo-icons/'+s.id+'.svg">'));
 assert(page.includes('<head>'+read(kit.path+'/theme-head-snippet.html')),'The theme snippet must come first in <head>');

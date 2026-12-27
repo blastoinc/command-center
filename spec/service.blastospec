@@ -57,12 +57,17 @@
   },
   "ui":{
     "kit":{
-      "source":"blastoinc/branding/ui","version":"2.1.0","path":"web/src/blasto-ui",
+      "source":"blastoinc/branding/ui","version":"2.2.0","path":"web/src/blasto-ui",
       "rule":"Vendored byte for byte. Do not edit the copies. Update the files, version and sha256 together. scripts/validate-repo.mjs fails when a copy drifts.",
+      "fonts":"Outfit, Geist and Geist Mono come from blastoinc/branding/fonts, with their licenses. web/src/main.tsx loads blasto-fonts.css before the kit, and the build serves the files from /assets. No font comes from another site.",
       "sha256":{
-        "blasto-ui.css":"5197fa12824c5e737d53b1ede1795a5f45d1425d4d6916fb468974813cbb4e1e",
-        "blasto-ui.js":"5869dde415d893b622290c476608b72e79b72e8419dba4a2c48ebf0769a179e1",
-        "theme-head-snippet.html":"e54421472c564506c2eb04c2bb6c5d06719e98ed1bb0647e5c5d6fa51d27fdf6"
+        "blasto-ui.css":"b498e1fcf123a8bc8c0c56f2d754281ddc2d428c5969302f08f5f3eab717022e",
+        "blasto-ui.js":"68f4b6226a770e3514842961de0d637d944026f5248c4ec35c4882dc66f5ff0a",
+        "theme-head-snippet.html":"e54421472c564506c2eb04c2bb6c5d06719e98ed1bb0647e5c5d6fa51d27fdf6",
+        "blasto-fonts.css":"12b75e3cf1bffd7ea6b6680b364ddeec69fe0eeb3038fd720a0b9cb123227b36",
+        "fonts/outfit.woff2":"6c18d579fd87c3776be068b762cbc83fde3acb543d49eabd3ade842eb987e887",
+        "fonts/geist.woff2":"19f9c92546aa300c312235e3125af1b81394d8db9a4bc4a425cd5b641d2d54e1",
+        "fonts/geist-mono.woff2":"684ad5b531f81d43c1e8c7038262d5db7cdc1f68006e04d6c7769efa8d33c8cc"
       }
     },
     "files":["web/index.html","web/src/ui.tsx","web/src/theme.ts","web/src/main.tsx","web/src/panels.js","web/src/markdown-render.js","web/src/markdown-render.d.ts","web/src/markdown.tsx","web/src/trust.tsx","web/src/billing.tsx","web/src/signin.tsx","web/src/styles.css","web/src/memory.tsx","web/src/memory.css"],
