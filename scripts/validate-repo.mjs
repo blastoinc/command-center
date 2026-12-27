@@ -71,6 +71,7 @@ assert.equal(json(kit.path+'/version.json').version,kit.version);
 for(const [name,hash] of Object.entries(kit.sha256))
   assert.equal(createHash('sha256').update(read(kit.path+'/'+name)).digest('hex'),hash,name+' differs from '+kit.source);
 const page=read('web/index.html');
+assert(page.includes('<link rel="icon" type="image/svg+xml" href="/repo-icons/'+s.id+'.svg">'));
 assert(page.includes('<head>'+read(kit.path+'/theme-head-snippet.html')),'The theme snippet must come first in <head>');
 for(const name of s.ui.module.attributes) assert(page.includes(name+'="'+s.id+'"'),name);
 const web=read('web/src/main.tsx');
