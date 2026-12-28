@@ -1,37 +1,36 @@
+import {call} from '../services'
+
 export type Row=Record<string,any>
-export type Statement=[sql:string,...values:(string|number)[]]
+/** A database that web/blasto/tenants.blasto reaches with one of these bindings or addresses. */
 export interface Database {
   mysql?:boolean
-  /** Runs every statement in one transaction and returns the rows of each. */
-  batch(statements:Statement[]):Promise<Row[][]>
+  access:{DB?:D1Binding,HYPERDRIVE?:object,MYSQL_URL?:string}
 }
 export type Saved={snapshot:Row[],audit:Row[]}
 
-type Prepared={bind(...values:unknown[]):Prepared}
-export type D1Binding={
-  prepare(sql:string):Prepared
-  batch(statements:Prepared[]):Promise<{results?:Row[]}[]>
-}
-export function d1(binding:D1Binding):Database{
-  return {
-    async batch(statements){
-      const results=await binding.batch(statements.map(([sql,...values])=>
-        values.length?binding.prepare(sql).bind(...values):binding.prepare(sql)))
-      return results.map(r=>r.results??[])
-    }
-  }
-}
+export type D1Binding={prepare(sql:string):unknown,batch(statements:any[]):Promise<unknown>}
+export const d1=(DB:D1Binding):Database=>({access:{DB}})
 
 export class StorageError extends Error {
   constructor(){super('Storage unavailable')}
 }
-async function run(db:Database,statements:Statement[]){
-  try{return await db.batch(statements)}
+// Each call opens its own connection. Never open more than this many at once.
+const most=10
+const queues=new WeakMap<Database,{busy:number,waiting:(()=>void)[]}>()
+async function run<T=object>(db:Database,op:string,facts:object={},rows?:object):Promise<T>{
+  let queue=queues.get(db)
+  if(!queue) queues.set(db,queue={busy:0,waiting:[]})
+  if(queue.busy<most) queue.busy++
+  else await new Promise<void>(next=>queue.waiting.push(next))
+  try{return await call<T>('store.'+op,{mysql:Boolean(db.mysql),...facts},db.access,rows&&JSON.stringify(rows))}
   catch(e){
-    // Driver messages can quote stored values, so log only the code.
-    const {code,name}=e as {code?:string,name?:string}
-    console.error(JSON.stringify({event:'storage_error',code:code??name}))
+    // A reason from the program never holds an address, SQL or a stored value.
+    console.error(JSON.stringify({event:'storage_error',code:(e as Error).message}))
     throw new StorageError()
+  }finally{
+    const next=queue.waiting.shift()
+    if(next) next()
+    else queue.busy--
   }
 }
 
@@ -42,14 +41,7 @@ const prepared=new WeakMap<Database,Promise<unknown>>()
 function prepare(db:Database){
   let ready=prepared.get(db)
   if(!ready){
-    const options=db.mysql?' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4':''
-    const tenant='tenant VARCHAR(200) NOT NULL'
-    ready=run(db,[
-      `CREATE TABLE IF NOT EXISTS cc_tenant(${tenant}, revision BIGINT NOT NULL, PRIMARY KEY(tenant))${options}`,
-      `CREATE TABLE IF NOT EXISTS cc_snapshot(${tenant}, part INT NOT NULL, value MEDIUMTEXT NOT NULL, PRIMARY KEY(tenant,part))${options}`,
-      `CREATE TABLE IF NOT EXISTS cc_audit(${tenant}, seq INT NOT NULL, part INT NOT NULL, value MEDIUMTEXT NOT NULL, PRIMARY KEY(tenant,seq,part))${options}`,
-      `CREATE TABLE IF NOT EXISTS cc_license(${tenant}, value MEDIUMTEXT NOT NULL, PRIMARY KEY(tenant))${options}`
-    ].map((sql):Statement=>[sql]))
+    ready=run(db,'prepare')
     prepared.set(db,ready)
     ready.catch(()=>prepared.delete(db))
   }
@@ -58,45 +50,89 @@ function prepare(db:Database){
 /** Hex keys of all tenants with saved state. */
 export async function tenantKeys(db:Database){
   await prepare(db)
-  const [rows]=await run(db,[['SELECT tenant FROM cc_tenant']])
-  return rows.map(r=>String(r.tenant))
+  const keys:string[]=[]
+  for(;;){
+    const rows=await run<Row[]>(db,'tenants',{after:keys.at(-1)??''})
+    if(!rows.length) return keys
+    keys.push(...rows.map(r=>String(r.tenant)))
+  }
 }
 
+// One call holds up to 1 MiB of text, which the program quotes again for the database.
+const callSize=400000,callRows=250
+const encoder=new TextEncoder()
+type Rows={snapshot:string[],audit:string[]}
+/** Rows in groups that each fit one call. Each row is the inside of a JSON list. */
+function groups(rows:Rows){
+  const all:Rows[]=[]
+  let size=Infinity,count=0
+  for(const kind of ['snapshot','audit'] as const) for(const row of rows[kind]){
+    const weight=encoder.encode(JSON.stringify(row)).length
+    if(size+weight>callSize||count===callRows){
+      all.push({snapshot:[],audit:[]})
+      size=count=0
+    }
+    all.at(-1)![kind].push(row)
+    size+=weight
+    count++
+  }
+  return all
+}
+const inside=(...values:(string|number)[])=>JSON.stringify(values).slice(1,-1)
+const day=(ago=0)=>'stage-'+new Date(Date.now()-ago*86400000).toISOString().slice(0,10)
+
+/** One tenant. web/blasto/tenants.blasto holds the SQL and makes the calls. */
 export class TenantStore {
   license?:string
   private key=''
   private revision=0
   constructor(private db:Database){}
+  private open(create=false){
+    return run<{revision:number,license:string|null}>(this.db,'open',{key:this.key,create})
+  }
+  private async pages(audit:boolean){
+    const rows:Row[]=[]
+    for(let seq=-1,part=-1;;){
+      const page=await run<Row[]>(this.db,'page',{key:this.key,audit,seq,part})
+      if(!page.length) return rows
+      rows.push(...page)
+      const last=page.at(-1)!
+      part=last.part
+      if(audit) seq=last.seq
+    }
+  }
   async load(tenant:string):Promise<Saved>{
     this.key=encode(tenant)
     await prepare(this.db)
-    const [,[head],snapshot,audit,[license]]=await run(this.db,[
-      [`INSERT ${this.db.mysql?'IGNORE':'OR IGNORE'} INTO cc_tenant VALUES (?,0)`,this.key],
-      ['SELECT revision FROM cc_tenant WHERE tenant=?',this.key],
-      ['SELECT value FROM cc_snapshot WHERE tenant=? ORDER BY part',this.key],
-      ['SELECT seq,value FROM cc_audit WHERE tenant=? ORDER BY seq,part',this.key],
-      ['SELECT value FROM cc_license WHERE tenant=?',this.key]
-    ])
-    this.revision=Number(head.revision)
-    this.license=license?.value
-    return {snapshot,audit}
+    // Pages are separate queries, so read again if another process saved in between.
+    for(let attempt=0,start=await this.open(true);attempt<3;attempt++){
+      const saved={snapshot:await this.pages(false),audit:await this.pages(true)}
+      const end=await this.open()
+      if(end.revision===start.revision){
+        this.revision=end.revision
+        this.license=end.license??undefined
+        return saved
+      }
+      start=end
+    }
+    throw new StorageError()
   }
   async save(snapshot:string[],offset:number,entries:string[][]){
     const next=this.revision+1
-    await run(this.db,[
-      ['UPDATE cc_tenant SET revision=revision+1 WHERE tenant=?',this.key],
-      // If another writer moved the revision, this duplicate key aborts the transaction.
-      ['INSERT INTO cc_tenant SELECT tenant,revision FROM cc_tenant WHERE tenant=? AND revision<>?',this.key,next],
-      ['DELETE FROM cc_snapshot WHERE tenant=?',this.key],
-      ...snapshot.map((value,part):Statement=>['INSERT INTO cc_snapshot VALUES (?,?,?)',this.key,part,value]),
-      ...entries.flatMap((parts,i)=>parts.map((value,part):Statement=>
-        ['INSERT INTO cc_audit VALUES (?,?,?,?)',this.key,offset+i,part,value]))
-    ])
+    let calls=groups({snapshot:snapshot.map((value,part)=>inside(part,value)),
+      audit:entries.flatMap((parts,i)=>parts.map((value,part)=>inside(offset+i,part,value)))})
+    let stage:string|undefined
+    if(calls.length>1){
+      // Too much for one call. Put it aside first, then move all of it in one transaction.
+      stage=day()+'-'+crypto.randomUUID()
+      for(const [i,rows] of calls.entries()) await run(this.db,'stage',{stage,...(i?{}:{expired:day(1)})},rows)
+      calls=[]
+    }
+    await run(this.db,'save',{key:this.key,next,stage},calls[0]??{snapshot:[],audit:[]})
     this.revision=next
   }
-  async setLicense(value?:string){
-    await run(this.db,[value===undefined?['DELETE FROM cc_license WHERE tenant=?',this.key]:
-      ['REPLACE INTO cc_license VALUES (?,?)',this.key,value]])
-    this.license=value
+  async setLicense(license?:string){
+    await run(this.db,'license',{key:this.key,license})
+    this.license=license
   }
 }

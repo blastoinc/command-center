@@ -1,0 +1,159 @@
+import { execute as myExecute, query as myQuery, queryOne as myRow, transaction as myTransaction } from "blasto:mysql";
+import { execute as d1Execute, query as d1Query, queryOne as d1Row, transaction as d1Transaction } from "blasto:sql";
+import { Facts, copyPair, done, isTrue, object, pair, quote, raw, text, textPair, truthy } from "./facts.blasto";
+
+// Tenants in MySQL or Cloudflare D1. /mysql names the database and /key the tenant, in hex.
+// Every function returns its result, or "!" and a reason that never holds an address, SQL or a value.
+export interface Rows { snapshot: string[]; audit: string[]; }
+
+export function change(f: Facts, sql: string, values: string): string {
+    if (isTrue(f, "/mysql")) {
+        if (const count = myExecute(sql, values)) { return count.toString(); } else (const reason) { return "!" + reason; }
+    }
+    if (const count = d1Execute(sql, values)) { return count.toString(); } else (const reason) { return "!" + reason; }
+}
+export function one(f: Facts, sql: string, values: string): string {
+    if (isTrue(f, "/mysql")) {
+        if (const row = myRow(sql, values)) { return row; } else (const reason) { return "!" + reason; }
+    }
+    if (const row = d1Row(sql, values)) { return row; } else (const reason) { return "!" + reason; }
+}
+export function many(f: Facts, sql: string, values: string): string {
+    if (isTrue(f, "/mysql")) {
+        if (const rows = myQuery(sql, values)) { return rows; } else (const reason) { return "!" + reason; }
+    }
+    if (const rows = d1Query(sql, values)) { return rows; } else (const reason) { return "!" + reason; }
+}
+export function together(f: Facts, statements: string): string {
+    if (isTrue(f, "/mysql")) {
+        if (const counts = myTransaction(statements)) { return counts; } else (const reason) { return "!" + reason; }
+    }
+    if (const counts = d1Transaction(statements)) { return counts; } else (const reason) { return "!" + reason; }
+}
+
+export function failed(answer: string): boolean { return answer.startsWith("!"); }
+export function problem(answer: string): string { return done(object([textPair("error", answer.stripPrefix("!"))])); }
+export function settled(answer: string): string { return failed(answer) ? problem(answer) : done("{}"); }
+// NOW() keeps Hyperdrive from answering with a saved copy. D1 has no such copy.
+export function fresh(f: Facts): string { return isTrue(f, "/mysql") ? ", NOW() AS fresh" : ""; }
+export function key(f: Facts): string { return raw(f, "/key"); }
+
+export function makeTables(f: Facts): string {
+    const options = isTrue(f, "/mysql") ? " ENGINE=InnoDB DEFAULT CHARSET=utf8mb4" : "";
+    for (const table of [
+        "cc_tenant(tenant VARCHAR(200) NOT NULL, revision BIGINT NOT NULL, PRIMARY KEY(tenant))",
+        "cc_snapshot(tenant VARCHAR(200) NOT NULL, part INT NOT NULL, value MEDIUMTEXT NOT NULL, PRIMARY KEY(tenant,part))",
+        "cc_audit(tenant VARCHAR(200) NOT NULL, seq INT NOT NULL, part INT NOT NULL, value MEDIUMTEXT NOT NULL, PRIMARY KEY(tenant,seq,part))",
+        "cc_license(tenant VARCHAR(200) NOT NULL, value MEDIUMTEXT NOT NULL, PRIMARY KEY(tenant))",
+    ]) {
+        const made = change(f, "CREATE TABLE IF NOT EXISTS " + table + options, "[]");
+        if (failed(made)) return problem(made);
+    }
+    return done("{}");
+}
+
+// The keys after /after, page by page. The host starts the pending work of each tenant with them.
+export function tenantKeys(f: Facts): string {
+    const rows = many(f, "SELECT tenant" + fresh(f) + " FROM cc_tenant WHERE tenant > ? ORDER BY tenant LIMIT 1000", "[" + raw(f, "/after") + "]");
+    return failed(rows) ? problem(rows) : rows;
+}
+
+export function openTenant(f: Facts): string {
+    if (isTrue(f, "/create")) {
+        const made = change(f, "INSERT " + (isTrue(f, "/mysql") ? "IGNORE" : "OR IGNORE") + " INTO cc_tenant VALUES (?,0)", "[" + key(f) + "]");
+        if (failed(made)) return problem(made);
+    }
+    const row = one(f, "SELECT revision, (SELECT value FROM cc_license WHERE tenant = ?) AS license" + fresh(f) + " FROM cc_tenant WHERE tenant = ?", "[" + key(f) + "," + key(f) + "]");
+    return failed(row) ? problem(row) : done(row);
+}
+
+// Rows in order after /seq and /part. A reply has a size limit, so ask for fewer rows when they are long.
+export function pageOf(f: Facts): string {
+    const audit = isTrue(f, "/audit");
+    const sql = audit
+        ? "SELECT seq, part, value" + fresh(f) + " FROM cc_audit WHERE tenant = ? AND (seq > ? OR (seq = ? AND part > ?)) ORDER BY seq, part LIMIT "
+        : "SELECT part, value" + fresh(f) + " FROM cc_snapshot WHERE tenant = ? AND part > ? ORDER BY part LIMIT ";
+    const seq = raw(f, "/seq");
+    const values = "[" + key(f) + "," + (audit ? seq + "," + seq + "," : "") + raw(f, "/part") + "]";
+    let answer = "!no rows were asked for";
+    for (const limit of [250, 60, 15, 4, 1]) {
+        answer = many(f, sql + limit.toString(), values);
+        if (!answer.startsWith("!the reply exceeds")) return failed(answer) ? problem(answer) : answer;
+    }
+    return problem(answer);
+}
+
+export function step(sql: string, params: string): string {
+    return object([textPair("sql", sql), pair("params", "[" + params + "]")]);
+}
+// Each row is the inside of a JSON list. D1 takes at most 100 values in one statement.
+export function inserts(table: string, marks: string, owner: string, rows: string[]): string {
+    const all: string[] = [];
+    let params = "";
+    let places = "";
+    let used: u32 = 0;
+    for (const row of rows) {
+        const next = owner + "," + row;
+        params = used === 0 ? next : params + "," + next;
+        places = used === 0 ? marks : places + "," + marks;
+        used += 1;
+        if (used === 25) {
+            all.push(step("INSERT INTO " + table + " VALUES " + places, params));
+            used = 0;
+        }
+    }
+    if (used > 0) all.push(step("INSERT INTO " + table + " VALUES " + places, params));
+    return all.join(",");
+}
+export function added(owner: string, rows: Rows): string {
+    return [inserts("cc_snapshot", "(?,?,?)", owner, rows.snapshot), inserts("cc_audit", "(?,?,?,?)", owner, rows.audit)].filter(entry => entry !== "").join(",");
+}
+
+// Save everything or nothing. If another writer moved the revision, the second statement repeats
+// a key and undoes the list. A large save waits under the key /stage until this moves it.
+export function saveList(f: Facts, rows: Rows): string {
+    const all: string[] = [];
+    all.push(step("UPDATE cc_tenant SET revision = revision + 1 WHERE tenant = ?", key(f)));
+    all.push(step("INSERT INTO cc_tenant SELECT tenant, revision FROM cc_tenant WHERE tenant = ? AND revision <> ?", key(f) + "," + raw(f, "/next")));
+    all.push(step("DELETE FROM cc_snapshot WHERE tenant = ?", key(f)));
+    if (truthy(f, "/stage")) {
+        all.push(step("UPDATE cc_snapshot SET tenant = ? WHERE tenant = ?", key(f) + "," + raw(f, "/stage")));
+        all.push(step("UPDATE cc_audit SET tenant = ? WHERE tenant = ?", key(f) + "," + raw(f, "/stage")));
+    }
+    const rest = added(key(f), rows);
+    if (rest !== "") all.push(rest);
+    return "[" + all.join(",") + "]";
+}
+
+// Nothing reads a waiting row before the save that names its key. A save that never finished
+// leaves rows behind, so the first call of a later one drops those from before /expired.
+export function stageList(f: Facts, rows: Rows): string {
+    const all: string[] = [];
+    if (truthy(f, "/expired")) {
+        all.push(step("DELETE FROM cc_snapshot WHERE tenant >= 'stage-' AND tenant < ?", raw(f, "/expired")));
+        all.push(step("DELETE FROM cc_audit WHERE tenant >= 'stage-' AND tenant < ?", raw(f, "/expired")));
+    }
+    const rest = added(raw(f, "/stage"), rows);
+    if (rest !== "") all.push(rest);
+    return "[" + all.join(",") + "]";
+}
+
+export function saveLicense(f: Facts): string {
+    if (raw(f, "/license") === "") return settled(change(f, "DELETE FROM cc_license WHERE tenant = ?", "[" + key(f) + "]"));
+    return settled(change(f, "REPLACE INTO cc_license VALUES (?,?)", "[" + key(f) + "," + raw(f, "/license") + "]"));
+}
+
+export function tenantStore(op: string, f: Facts, data: string): string {
+    if (op === "store.prepare") return makeTables(f);
+    if (op === "store.tenants") return tenantKeys(f);
+    if (op === "store.open") return openTenant(f);
+    if (op === "store.page") return pageOf(f);
+    if (op === "store.license") return saveLicense(f);
+    if (const rows: Rows = JSON.parse(data)) {
+        if (op === "store.stage") return settled(together(f, stageList(f, rows)));
+        if (op === "store.save") return settled(together(f, saveList(f, rows)));
+    } else {
+        return "";
+    }
+    return "";
+}
