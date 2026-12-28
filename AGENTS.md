@@ -21,4 +21,4 @@ All Cloudflare Worker application logic in this repository must stay written in 
 - `web/worker/` holds only I/O: WebCrypto, `fetch`, bindings, storage, mail, streams and timers. The files in `shared/` only pass facts to the program and apply its answers. `shared/blasto.js` runs it.
 - List the shape of every answer in `shared/answers.js`. A trap, invalid JSON or any other shape must refuse the request with 503. Never treat a missing or unexpected answer as allowed.
 - Pass a password, token, session ID or secret to the program only as a fact such as "set", never as its value.
-- After a change, run `npm run test:blasto` and `npm run build:blasto` in `web/`, then include `program.wasm` and `SHA256SUMS`. Keep `worker_router` in spec/service.blastospec aligned.
+- After a change, run `npm run test:blasto` and `npm run build:blasto` in `web/`, then include every changed file in `web/generated/blasto`. The `services` program contacts other services. Pass its passwords and keys only in the env of `call` in `web/worker/services.ts`. Keep `worker_router` in spec/service.blastospec aligned.

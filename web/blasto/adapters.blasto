@@ -1,4 +1,4 @@
-import { Facts, allow, done, flag, isNumber, isTrue, object, pair, text, textPair, truthy, whole } from "./facts.blasto";
+import { Facts, allow, done, flag, isTrue, object, pair, readWhole, text, textPair, truthy } from "./facts.blasto";
 import { storageError } from "./edge.blasto";
 
 // Rules for the storage, object and mail adapters and the native server. The host opens the
@@ -43,12 +43,17 @@ export function objectKey(f: Facts): string {
 }
 
 // A sign-in or the submission port requires STARTTLS unless the connection already uses TLS.
+// Without a user name the server is a relay. Only a relay on another port gets unencrypted mail.
 export function mailServer(f: Facts): string {
-    if (!isTrue(f, "/host")) return storageError("Missing SMTP_HOST");
+    const host = text(f, "/host");
+    if (host === "") return storageError("Missing SMTP_HOST");
     const secure = text(f, "/secure") === "true";
-    const submission = truthy(f, "/port") ? isNumber(f, "/port") && whole(f, "/port", 0) === 587 : !secure;
-    return done(object([pair("tls", flag(secure)), pair("port", secure ? "465" : "587"),
-        pair("starttls", flag(!secure && (isTrue(f, "/user") || submission)))]));
+    const port = truthy(f, "/port") ? readWhole(text(f, "/port"), 0) : secure ? 465 : 587;
+    if (port < 1 || port > 65535) return storageError("Invalid SMTP_PORT");
+    const place = host.includes(":") && !host.startsWith("[") ? "[" + host + "]" : host;
+    const user = isTrue(f, "/user");
+    return done(object([textPair("url", (secure ? "smtps://" : "smtp://") + place + ":" + port.toString()), pair("relay", flag(!user)),
+        pair("starttls", flag(!secure && (user || port === 587)))]));
 }
 
 export function hostHeader(value: string): boolean {

@@ -5,9 +5,7 @@ export interface Objects {
   put(key:string,data:Uint8Array):Promise<void>
   delete(key:string):Promise<void>
 }
-export type Mail={from:string,to:string,raw:string}
+export type Mail={from:string,to:string,subject:string,text:string}
 export type Sender=(to:string,subject:string,text:string)=>Promise<void>
 /** The program rejects addresses and subjects that could add header lines. */
-export function message(from:string,to:string,subject:string,text:string):Mail{
-  return {from,to,raw:decide('edge.mail',{from,to,subject,text})}
-}
+export function ready(mail:Mail){decide('edge.mail',mail)}

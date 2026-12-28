@@ -1,0 +1,29 @@
+import { Facts, fail } from "./facts.blasto";
+import { sendMail } from "./mail.blasto";
+
+// Calls to other services. The rules in main.blasto decide first. The host keeps every
+// password and key, and adds one only while it opens the connection.
+function decide(op: string, f: Facts): string {
+    return op === "mail.send" ? sendMail(f) : fail(500);
+}
+
+function main(op: string, input: string): void {
+    if (const f: Facts = JSON.parse(input)) {
+        console.log(decide(op, f));
+    } else {
+        console.log(fail(500));
+    }
+}
+
+// Tests never open a connection, so a well-formed call ends with that reason.
+function ask(op: string, entries: string): string {
+    const f: Facts = JSON.parse('{"a":{' + entries + '},"b":{},"c":{},"d":{},"e":{},"f":{},"g":{},"h":{},"i":{},"j":{},"k":{},"l":{},"m":{},"n":{},"o":{},"p":{}}');
+    return decide(op, f);
+}
+function offline(): string { return '{"ok":{"error":"Mail: the network is off in tests"}}'; }
+function mail(): string { return '"/from":"sa@b.test","/to":"sc@d.test","/subject":"sHi \\"you\\"","/text":"sOne\\nTwo"'; }
+test(ask("mail.send", mail() + ',"/relay":"b0","/starttls":"b1"') === offline());
+test(ask("mail.send", mail() + ',"/relay":"b1","/starttls":"b1"') === offline());
+test(ask("mail.send", mail() + ',"/relay":"b1","/starttls":"b0"') === offline());
+test((ask("mail.send", '"/from":"sa@b.test","/to":"sc@d.test\\r\\nBcc: x@y.test","/subject":"s","/text":"s"') !== offline()) === true);
+test(ask("mail.other", mail()) === '{"fail":500}');

@@ -3,7 +3,7 @@
   "runtimes": ["cloudflare", "node", "docker"],
   "api_prefix":"/api/",
   "worker_router":{
-    "source":["web/blasto/main.blasto","web/blasto/access.blasto","web/blasto/adapters.blasto","web/blasto/auth.blasto","web/blasto/billing.blasto","web/blasto/bots.blasto","web/blasto/chief.blasto","web/blasto/edge.blasto","web/blasto/entitlements.blasto","web/blasto/facts.blasto","web/blasto/gateway.blasto","web/blasto/github.blasto","web/blasto/identity.blasto","web/blasto/import-formats.blasto","web/blasto/import.blasto","web/blasto/intake.blasto","web/blasto/memory.blasto","web/blasto/navigation.blasto","web/blasto/plane.blasto","web/blasto/rules.blasto","web/blasto/standards.blasto","web/blasto/system-context.blasto","web/blasto/trust.blasto"],
+    "source":["web/blasto/main.blasto","web/blasto/access.blasto","web/blasto/adapters.blasto","web/blasto/auth.blasto","web/blasto/billing.blasto","web/blasto/bots.blasto","web/blasto/chief.blasto","web/blasto/edge.blasto","web/blasto/entitlements.blasto","web/blasto/facts.blasto","web/blasto/gateway.blasto","web/blasto/github.blasto","web/blasto/identity.blasto","web/blasto/import-formats.blasto","web/blasto/import.blasto","web/blasto/intake.blasto","web/blasto/mail.blasto","web/blasto/memory.blasto","web/blasto/navigation.blasto","web/blasto/plane.blasto","web/blasto/rules.blasto","web/blasto/services.blasto","web/blasto/standards.blasto","web/blasto/system-context.blasto","web/blasto/trust.blasto"],
     "build":"web/scripts/build-blasto.mjs",
     "target":"wasm32-wasip1",
     "artifact":"web/generated/blasto/program.wasm",
@@ -11,6 +11,13 @@
       "source":"web/blasto/profile/main.blasto",
       "artifact":"web/generated/blasto/profile/program.wasm",
       "routing":"After the primary router checks write headers, refine only tenant candidates using the method and pathname. Validate theme_preference and compute synced in Blasto using only JSON-encoded preference fields."
+    },
+    "services":{
+      "source":"web/blasto/services.blasto",
+      "artifact":"web/generated/blasto/services/program.wasm",
+      "host":["web/generated/blasto/services/host.mjs","web/generated/blasto/services/node.mjs","web/worker/services.ts"],
+      "compiler":"blastoinc/blasto@a7bfeaac43fc134cf6ab844518146777bf680eea",
+      "calls":"mail.send writes one plain-text message and sends it through the SMTP server that adapter.smtp chose. A sign-in, and a server on port 587, get nothing before a TLS connection. The compiled host reads the address, user name and password from its env and never passes them to the program. A trap or any other answer than the shape in shared/answers.js fails with 503."
     },
     "runtime":["shared/blasto.js","shared/answers.js","web/worker/blasto-runtime.ts","web/worker/blasto-program.ts","web/worker/blasto-node.mjs","web/worker/blasto-embedded.mjs"],
     "invocation":"Use fresh memory, argv and stdout for each request. Pass the method category, header presence and write checks plus the URL pathname. Keep the initial route independent of credentials, body and query values. Separate intake and GitHub commands process verified scope, query presence and JSON in fresh memory. Decision commands take a JSON fact map and return one ok or fail envelope. The host checks each answer against the shape listed for its operation in shared/answers.js and refuses with 503 on a trap, invalid JSON or any other shape. Mask API keys and issued secrets before intake checks. Never pass session credentials or print key material.",

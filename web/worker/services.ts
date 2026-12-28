@@ -1,0 +1,16 @@
+// Runs the program that contacts other services. Pass passwords, keys and bindings in env. The
+// compiled host reads them there, and they never reach the program.
+import program from '#blasto-services'
+import bridge from '../../shared/blasto.js'
+import {run} from '../generated/blasto/services/host.mjs'
+
+/** One call by web/blasto/services.blasto. Throws a refusal, the message that it returns, or status 503
+ * if the program stops or its answer does not have the shape in shared/answers.js. */
+export async function call<T=any>(op:string,facts:unknown,env:object):Promise<T>{
+  let output:string
+  try{output=await run(program,[op,bridge.facts(facts) as string],env)}
+  catch(error){throw new bridge.ProgramError(error)}
+  const answer=bridge.read(op,output)
+  if(answer.error) throw Error(answer.error)
+  return answer as T
+}

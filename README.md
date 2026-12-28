@@ -36,7 +36,7 @@ GitHub Actions runs the shared checks and handles dependency installation, web t
 
 ### Blasto Worker router
 
-The Worker and native server use `web/generated/blasto/program.wasm` for routing and every other rule, from sign-in and licensing to permissions, standards and replies. `web/generated/blasto/profile/program.wasm` handles profile routes and theme preferences. The TypeScript in `web/worker` and the JavaScript in `shared` only do I/O and pass facts to these modules. CI and Wrangler can use both release modules without Rust. To change a rule, install Blasto 0.8.0 and Rust with the `wasm32-wasip1` target. Set `BLASTO_BIN` to select a compiler outside your PATH.
+The Worker and native server use `web/generated/blasto/program.wasm` for routing and every other rule, from sign-in and licensing to permissions, standards and replies. `web/generated/blasto/profile/program.wasm` handles profile routes and theme preferences. `web/generated/blasto/services` contacts other services, starting with the mail server. Its host files come from the compiler. The TypeScript in `web/worker` and the JavaScript in `shared` only do I/O and pass facts to these modules. CI and Wrangler can use all release modules without Rust. To change a rule, install Rust with the `wasm32-wasip1` target and build Blasto from commit `a7bfeaac43fc134cf6ab844518146777bf680eea` of blastoinc/blasto. No release has the mail features yet. Set `BLASTO_BIN` to select a compiler outside your PATH.
 
 ```sh
 cd web

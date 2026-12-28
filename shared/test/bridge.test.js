@@ -59,7 +59,8 @@ test('refuses unknown text from the routers and intake checks',()=>{
 test('lists exactly the operations that the program answers',()=>{
   const source=fs.readFileSync(path.join(__dirname,'../../web/blasto/main.blasto'),'utf8');
   const decisions=source.slice(source.indexOf('function catalog()'),source.indexOf('function main('));
-  const named=new Set([...decisions.matchAll(/op === "([a-z.]+)"/g)].map(x=>x[1]));
+  const calls=fs.readFileSync(path.join(__dirname,'../../web/blasto/services.blasto'),'utf8');
+  const named=new Set([...(decisions+calls).matchAll(/op === "([a-z.]+)"/g)].map(x=>x[1]));
   assert.deepEqual([...named].sort(),operations.toSorted());
   assert.equal(expects('toString',true),false);
   assert.equal(expects('other',true),false);

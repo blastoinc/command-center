@@ -1,0 +1,32 @@
+import { send } from "blasto:smtp";
+import { Facts, copyPair, done, isTrue, object, text, textPair } from "./facts.blasto";
+
+// The message has passed edge.mail, and adapter.smtp chose how to connect.
+export function letter(f: Facts): string {
+    const lines = text(f, "/text").replaceAll("\r\n", "\n").replaceAll("\r", "\n").replaceAll("\n", "\r\n");
+    return object([copyPair(f, "from", "/from"), copyPair(f, "to", "/to"), copyPair(f, "subject", "/subject"), textPair("body", lines)]);
+}
+// A reason never holds an address, a password or the message.
+export function unsent(reason: string): string { return done(object([textPair("error", "Mail: " + reason)])); }
+
+export function sendMail(f: Facts): string {
+    if (!isTrue(f, "/relay")) {
+        if (const sent = send(letter(f), { startTls: true })) {
+            return done("{}");
+        } else (const reason) {
+            return unsent(reason);
+        }
+    }
+    if (isTrue(f, "/starttls")) {
+        if (const sent = send(letter(f), { relay: true, startTls: true })) {
+            return done("{}");
+        } else (const reason) {
+            return unsent(reason);
+        }
+    }
+    if (const sent = send(letter(f), { relay: true })) {
+        return done("{}");
+    } else (const reason) {
+        return unsent(reason);
+    }
+}

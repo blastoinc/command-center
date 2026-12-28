@@ -1,7 +1,9 @@
 {
   "name":"command-center-web","version":"1.0.0","private":true,"type":"module",
   "engines":{"node":">=22.12"},
-  "imports":{"#blasto-program":{"embedded":"./worker/blasto-embedded.mjs","default":"./worker/blasto-program.ts"}},
+  "imports":{
+    "#blasto-program":{"embedded":"./worker/blasto-embedded.mjs","default":"./worker/blasto-program.ts"},
+    "#blasto-services":{"embedded":"./worker/services-embedded.mjs","default":"./worker/services-program.ts"}},
   "scripts":{
     "build:blasto":"node scripts/build-blasto.mjs",
     "test:blasto":"node scripts/build-blasto.mjs --test-only",

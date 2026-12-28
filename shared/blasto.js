@@ -137,8 +137,9 @@ function line(module,op,...values) {
   return answer;
 }
 /** Ask the program for one decision. Throws the refusal that it returns. */
-function decide(op,input) {
-  const output=answerOf(current(),1048576,'decide:'+op,facts(input));
+function decide(op,input) { return read(op,answerOf(current(),1048576,'decide:'+op,facts(input))); }
+/** Check one answer. Programs that contact another service answer in the same way. */
+function read(op,output) {
   let answer;
   try {answer=JSON.parse(output);} catch(error) {throw new ProgramError(error);}
   if(!isObject(answer)) throw new ProgramError();
@@ -164,4 +165,4 @@ function matches(patterns) {
   }));
 }
 const measure=value=>facts(value,true);
-module.exports={measure,bind,line,ProgramError,decide,catalog,matches,errors};
+module.exports={measure,bind,line,facts,read,ProgramError,decide,catalog,matches,errors};
