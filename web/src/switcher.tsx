@@ -21,9 +21,11 @@ function navigate(app:Destination,event:Modifier){
 }
 const isLocal=(hostname:string)=>hostname==='localhost'||hostname==='127.0.0.1'
 
-/** Always all six apps in the shared order. Entitled URLs win over the public ones for this environment.
+/** Cloud uses only the signed workspace addresses. Other environments keep all six public links.
  * The list only links to pages that check access themselves, so it grants nothing. */
 export function menuApps(entitled?:Destination[],{hostname,origin}:{hostname:string,origin:string}=location):SwitcherApp[]{
+  const cloud=kit().workspaceApps(entitled,{hostname})
+  if(cloud)return cloud
   const urls=new Map(entitled?.map(app=>[app.id,app.web_url]))
   if(!urls.get(CURRENT_APP)&&isLocal(hostname))urls.set(CURRENT_APP,origin)
   return kit().getDefaultApps({hostname}).map(app=>({...app,web_url:urls.get(app.id)||app.web_url}))

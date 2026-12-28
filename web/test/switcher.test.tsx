@@ -111,7 +111,7 @@ it('orders the top bar the same way as every Blasto app',()=>{
 
 it('takes the bar height, menu width and phone layout from the shared kit',()=>{
   const kit=read('src/blasto-ui/blasto-ui.css'),own=read('src/switcher.css')+read('src/styles.css')
-  expect(JSON.parse(read('src/blasto-ui/version.json')).version).toBe('2.4.1')
+  expect(JSON.parse(read('src/blasto-ui/version.json')).version).toBe('2.5.0')
   expect(kit).toContain('--blasto-topbar-h: 56px')
   expect(kit).toMatch(/\.blasto-app-menu \{[^}]*width: 280px/)
   expect(kit).toMatch(/@media \(min-width: 768px\) \{\s*\.blasto-topbar-menu \{ display: none; \}/)
@@ -225,4 +225,11 @@ it('keeps the last list on 5xx, retries on focus and shows the public list after
   expect(urls()).toEqual(entitled)
   await act(async()=>root.render(<AppSwitcher session={null} load={load} t={t}/>))
   expect(urls()).toEqual(open)
+})
+
+it('keeps Cloud menus and shortcuts inside the signed workspace',()=>{
+  const cloud={hostname:'alpha.command.blasto.dev',origin:'https://alpha.command.blasto.dev'}
+  expect(menuApps([],cloud).map(app=>app.web_url)).toEqual([cloud.origin,'https://alpha.core.blasto.dev'])
+  const selected=[...apps,{...apps[1],web_url:'https://alpha.core.blasto.dev'}]
+  expect(menuApps(selected,cloud).map(app=>app.id)).toEqual(['core'])
 })

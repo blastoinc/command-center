@@ -23,6 +23,7 @@ type Kit={
   initNavSheet(sheet:HTMLElement):void
   closeNavSheet():void
   getDefaultApps(opts?:{hostname?:string}):SwitcherApp[]
+  workspaceApps(apps:unknown,opts?:{hostname?:string}):SwitcherApp[]|null
   initAppSwitcher(opts:{trigger:HTMLElement,currentApp:string,apps:SwitcherApp[]}):SwitcherControl
   setPreference(pref:Theme,opts?:{notify:boolean}):Theme
   initTheme(opts:{onChange:(pref:Theme)=>void}):Theme
