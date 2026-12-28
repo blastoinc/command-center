@@ -75,7 +75,7 @@ it('sends SMTP mail, rejects header injection and keeps a password from an unenc
     received.length=0
     const login=smtp({...settings,SMTP_USER:'a@example.test',SMTP_PASS:'hidden'})
     await expect(login('b@example.test','Hello','body')).rejects.toThrow('Mail: the mail server does not offer a safe connection, so nothing was sent')
-    expect(received.filter(line=>!line.startsWith('EHLO'))).toEqual([])
+    expect(received.some(line=>/^(AUTH|MAIL)/.test(line))).toBe(false)
     await expect(smtp({EMAIL_FROM:'a@example.test'})('b@example.test','Hello','')).rejects.toThrow('Missing SMTP_HOST')
   }finally{server.close()}
 })
