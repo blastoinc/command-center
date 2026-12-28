@@ -35,7 +35,7 @@
     "web":["web/index.html","web/src/main.tsx","web/src/styles.css","web/src/switcher.tsx","web/src/switcher.css","web/src/shell.tsx","web/src/billing.tsx","web/public/repo-icons/*.svg"],
     "header":"The shared 56px .blasto-topbar plus the safe-area inset on every Command Center web page. From 768px: 9-dot app switcher, Command Center logo and name, page title, spacer, page actions, then account and Sign out on the far right. Below 768px the menu button replaces the switcher on the far left. The billing page has no menu, so its switcher stays.",
     "behavior":"BlastoUI.initAppSwitcher fills one 280px menu and the phone navigation sheet from the same list: icon, name, a short description in the page language and a checkmark with aria-current=page on Command Center. Every tap target is at least 44px. Close on Escape or outside click and return focus. Cmd/Ctrl+K opens a dialog with local substring search. A tapped link opens explicitly after the sheet closes, because iPhone Safari drops a navigation whose link is hidden during the tap. Refresh with authenticated home, sync events and throttled foreground resume. Keep only principal-scoped in-memory state.",
-    "web_list":"Always show all six apps in the order above, signed in or out. Use a web_url from GET /api/entitlements when there is one. Fill every other app from BlastoUI.getDefaultApps: *.dev.blasto.dev on development hosts and *.blasto.dev everywhere else. On localhost Command Center keeps its own origin. A missing session, 401, network error or empty list shows the full public list. The list grants no access, because each app checks its own session.",
+    "web_list":"Blasto Cloud only shows signed HTTPS origins with the current customer label and the matching app host. Exclude Admin and other workspaces. Menus and keyboard shortcuts fall back to the current app and its own Core when the signed list is unavailable. Other deployments show all six apps in the order above, signed in or out. Use a web_url from GET /api/entitlements when there is one. Fill every other app from BlastoUI.getDefaultApps: *.dev.blasto.dev on development hosts and *.blasto.dev everywhere else. On localhost Command Center keeps its own origin. A missing session, 401, network error or empty list shows the full public list. The list grants no access, because each app checks its own session.",
     "tests":["shared/test/app-switcher.test.js","web/test/switcher.test.tsx","web/test/app.test.tsx","web/test/billing.test.tsx","web/test/sso.test.ts","web/test/native.test.ts"]
   },
   "delivery":{
@@ -57,12 +57,12 @@
   },
   "ui":{
     "kit":{
-      "source":"blastoinc/branding/ui","version":"2.4.1","path":"web/src/blasto-ui",
+      "source":"blastoinc/branding/ui","version":"2.5.0","path":"web/src/blasto-ui",
       "rule":"Vendored byte for byte. Do not edit the copies. Update the files, version and sha256 together. scripts/validate-repo.mjs fails when a copy drifts.",
       "fonts":"Outfit, Geist and Geist Mono come from blastoinc/branding/fonts, with their licenses. web/src/main.tsx loads blasto-fonts.css before the kit, and the build serves the files from /assets. No font comes from another site.",
       "sha256":{
-        "blasto-ui.css":"b0b6c1de15024325a221b0191da5bdba7df8041887075dc9297b2da28fb72d6a",
-        "blasto-ui.js":"f1d0959e46ad13482525280e46b7f4080ce70316a81db1d1e2d6cb1186c7b6ca",
+        "blasto-ui.css":"9061a7108441aa9f7bc5e842499f81a0d10b9e8559c4ff22d4077d5953d15601",
+        "blasto-ui.js":"daecf40e76060ab8739a2c3f1416ab4ed6606c9c9a93900f6f781a25c2d967db",
         "theme-head-snippet.html":"e54421472c564506c2eb04c2bb6c5d06719e98ed1bb0647e5c5d6fa51d27fdf6",
         "blasto-fonts.css":"12b75e3cf1bffd7ea6b6680b364ddeec69fe0eeb3038fd720a0b9cb123227b36",
         "fonts/outfit.woff2":"6c18d579fd87c3776be068b762cbc83fde3acb543d49eabd3ade842eb987e887",

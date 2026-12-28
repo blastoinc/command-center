@@ -69,3 +69,9 @@ test('every public destination matches the closed v1 contract',()=>{
       web_url:'https://'+id.const+'.test',sso_handoff:true};
   }));
 });
+
+test('managed links require the signed address under the workspace label',()=>{
+  const instance_urls={core:'https://alpha.core.blasto.dev','command-center':'https://alpha.command.blasto.dev',
+    admin:'https://alpha.admin.blasto.dev',bots:'https://beta.bots.blasto.dev'};
+  assert.deepEqual(visible({instance_urls,operator:true}),['command-center','core']);
+});
