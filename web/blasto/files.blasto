@@ -1,0 +1,32 @@
+import { delete as removeObject, getBytes, put } from "blasto:s3";
+import { Facts, done, object, text, textPair } from "./facts.blasto";
+
+// Files in an S3 bucket. adapter.bucket and adapter.key have checked the settings and the name.
+// A file travels as base64 text. It is printed alone, because joining long text would stop the program.
+export function fileState(state: string): string { return done(object([textPair("state", state)])); }
+export function fileFound(file: string): string { return file === "" ? fileState("empty") : file; }
+export function fileProblem(reason: string): string {
+    return reason === "no object is saved under this key" ? fileState("missing") : done(object([textPair("error", "Object storage: " + reason)]));
+}
+
+export function readFile(f: Facts): string {
+    if (const file = getBytes(text(f, "/bucket"), text(f, "/key"), { timeoutMs: 60000, allowHttp: true })) {
+        return fileFound(file);
+    } else (const reason) {
+        return fileProblem(reason);
+    }
+}
+export function writeFile(f: Facts, file: string): string {
+    if (const saved = put(text(f, "/bucket"), text(f, "/key"), file, { headers: { "Content-Type": "application/octet-stream;base64" }, timeoutMs: 60000, allowHttp: true })) {
+        return done("{}");
+    } else (const reason) {
+        return fileProblem(reason);
+    }
+}
+export function removeFile(f: Facts): string {
+    if (const gone = removeObject(text(f, "/bucket"), text(f, "/key"), { timeoutMs: 60000, allowHttp: true })) {
+        return done("{}");
+    } else (const reason) {
+        return fileProblem(reason);
+    }
+}

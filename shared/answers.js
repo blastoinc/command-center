@@ -230,7 +230,9 @@ const answers={
   'adapter.route':step({health:any,missing:any,api:shape({limit:count}),file:shape({path:filled,type:filled,cache:filled})}),
 
   // web/blasto/services.blasto answers these. It contacts another service itself.
-  'mail.send':setting()
+  'mail.send':setting(),
+  'object.get':either(shape({state:word('missing','empty')}),shape({state:word('found'),file:filled}),shape({error:filled})),
+  'object.put':setting(),'object.delete':setting()
 };
 
 const json=value=>{try{return JSON.parse(value);}catch{return undefined;}};

@@ -1,15 +1,20 @@
 import { Facts, fail } from "./facts.blasto";
+import { fileFound, fileProblem, readFile, removeFile, writeFile } from "./files.blasto";
 import { sendMail } from "./mail.blasto";
 
 // Calls to other services. The rules in main.blasto decide first. The host keeps every
 // password and key, and adds one only while it opens the connection.
-function decide(op: string, f: Facts): string {
-    return op === "mail.send" ? sendMail(f) : fail(500);
+function decide(op: string, f: Facts, file: string): string {
+    if (op === "mail.send") return sendMail(f);
+    if (op === "object.get") return readFile(f);
+    if (op === "object.put") return writeFile(f, file);
+    if (op === "object.delete") return removeFile(f);
+    return fail(500);
 }
 
-function main(op: string, input: string): void {
+function main(op: string, input: string, file: string): void {
     if (const f: Facts = JSON.parse(input)) {
-        console.log(decide(op, f));
+        console.log(decide(op, f, file));
     } else {
         console.log(fail(500));
     }
@@ -18,12 +23,19 @@ function main(op: string, input: string): void {
 // Tests never open a connection, so a well-formed call ends with that reason.
 function ask(op: string, entries: string): string {
     const f: Facts = JSON.parse('{"a":{' + entries + '},"b":{},"c":{},"d":{},"e":{},"f":{},"g":{},"h":{},"i":{},"j":{},"k":{},"l":{},"m":{},"n":{},"o":{},"p":{}}');
-    return decide(op, f);
+    return decide(op, f, "SGk=");
 }
-function offline(): string { return '{"ok":{"error":"Mail: the network is off in tests"}}'; }
+function offline(name: string): string { return '{"ok":{"error":"' + name + ': the network is off in tests"}}'; }
 function mail(): string { return '"/from":"sa@b.test","/to":"sc@d.test","/subject":"sHi \\"you\\"","/text":"sOne\\nTwo"'; }
-test(ask("mail.send", mail() + ',"/relay":"b0","/starttls":"b1"') === offline());
-test(ask("mail.send", mail() + ',"/relay":"b1","/starttls":"b1"') === offline());
-test(ask("mail.send", mail() + ',"/relay":"b1","/starttls":"b0"') === offline());
-test((ask("mail.send", '"/from":"sa@b.test","/to":"sc@d.test\\r\\nBcc: x@y.test","/subject":"s","/text":"s"') !== offline()) === true);
+test(ask("mail.send", mail() + ',"/relay":"b0","/starttls":"b1"') === offline("Mail"));
+test(ask("mail.send", mail() + ',"/relay":"b1","/starttls":"b1"') === offline("Mail"));
+test(ask("mail.send", mail() + ',"/relay":"b1","/starttls":"b0"') === offline("Mail"));
+test((ask("mail.send", '"/from":"sa@b.test","/to":"sc@d.test\\r\\nBcc: x@y.test","/subject":"s","/text":"s"') !== offline("Mail")) === true);
 test(ask("mail.other", mail()) === '{"fail":500}');
+
+function stored(): string { return '"/bucket":"sfiles","/key":"sa/b c"'; }
+test(ask("object.get", stored()) === offline("Object storage"));
+test(ask("object.put", stored()) === offline("Object storage"));
+test(ask("object.delete", stored()) === offline("Object storage"));
+test((fileFound("") === '{"ok":{"state":"empty"}}' && fileFound("SGk=") === "SGk=") === true);
+test(fileProblem("no object is saved under this key") === '{"ok":{"state":"missing"}}');
