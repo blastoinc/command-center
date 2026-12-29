@@ -35,6 +35,9 @@ function wrap(socket, ready, upgrade) {
     opened,
     closed,
     async close() { socket.destroy() },
+    // A connection at rest lets the program end.
+    ref() { socket.ref() },
+    unref() { socket.unref() },
     startTls({ verify = true } = {}) {
       if (!upgrade) throw new Error('this connection cannot become secure')
       return wrap(secure(upgrade, { socket, rejectUnauthorized: verify }), 'secureConnect')

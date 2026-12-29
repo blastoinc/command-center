@@ -1266,28 +1266,96 @@ async function host_mysql(request, env) {
     if (!hyperdrive) return `!environment variable ${request.extra} is not a valid database address`
     if (!hyperdrive.known) return `!environment variable ${request.extra} needs ssl-mode VERIFY_IDENTITY, REQUIRED or DISABLED`
   } else if (!/^mysql:/.test(hyperdrive.connectionString)) return `!${request.binding} must point to a MySQL database`
-  let socket
+  let session
   let timer
+  let over = false
   const late = new Promise((_, reject) => {
     timer = setTimeout(() => reject('the database took too long to answer'), 30000)
   })
   // A string is a fixed reason. Anything else could hold private details.
   try {
     const statements = mysqlStatements(request)
-    const opened = next => {
-      socket = next
-      socket.closed?.catch(() => {})
-      return socket
+    const work = async () => {
+      session = hyperdrive.address && await mysqlTake(hyperdrive.address)
+      // The caller already has an answer, so do not start now.
+      if (over) return session?.close()
+      if (!session) {
+        const socket = await hyperdrive.connect()
+        if (over) return socket.close()
+        session = mysqlSession(socket, hyperdrive)
+        await session.login()
+      }
+      return session.answer(request.action, statements)
     }
-    opened(await hyperdrive.connect())
-    return '=' + await Promise.race([mysqlRun(socket, hyperdrive, request.action, statements, opened), late])
+    return '=' + await Promise.race([work(), late])
   } catch (error) {
     return '!' + (typeof error === 'string' ? error : 'could not connect to the database')
   } finally {
     clearTimeout(timer)
+    over = true
     // Closing also undoes a transaction that did not finish.
-    try { socket?.close()?.catch(() => {}) } catch {}
+    if (session && !mysqlKeep(hyperdrive.address, session)) session.close()
   }
+}
+
+// A server with its own address for the database keeps up to ten connections
+// for the next calls, each for 30 seconds without work and ten minutes in all.
+// A Worker may not use a connection in another request. Hyperdrive keeps the
+// connections for it.
+const mysqlKept = new Map()
+
+function mysqlKeep(address, session) {
+  if (!address || !session.keepable() || Date.now() - session.born > 600000) return false
+  const kept = mysqlKept.get(address) ?? []
+  if (kept.length >= 10) return false
+  mysqlKept.set(address, kept)
+  const entry = { session }
+  const drop = () => {
+    clearTimeout(entry.timer)
+    const at = kept.indexOf(entry)
+    if (at === -1) return
+    kept.splice(at, 1)
+    if (!kept.length && mysqlKept.get(address) === kept) mysqlKept.delete(address)
+    session.close()
+  }
+  // Clear everything this call left behind before another call can have it.
+  entry.ready = mysqlWithin(session.clear(), 5000).then(() => {
+    entry.cleared = Date.now()
+    // A waiting connection must not keep the server from stopping.
+    session.rest(true)
+    entry.timer = setTimeout(drop, 30000)
+    entry.timer.unref?.()
+  }).catch(drop)
+  // Replaces the one from the last call, so nothing piles up.
+  session.drop = drop
+  kept.push(entry)
+  return true
+}
+
+// Find a connection that still works. No statement has been sent yet, so it is
+// safe to go on with another one. After this, a failure is never tried again.
+async function mysqlTake(address) {
+  for (let kept; (kept = mysqlKept.get(address))?.length;) {
+    const entry = kept.pop()
+    if (!kept.length) mysqlKept.delete(address)
+    await entry.ready
+    clearTimeout(entry.timer)
+    const { session, cleared } = entry
+    if (cleared) {
+      session.rest(false)
+      try {
+        if (Date.now() - cleared > 1000) await mysqlWithin(session.ping(), 2000)
+        if (session.keepable()) return session
+      } catch {}
+    }
+    session.close()
+  }
+}
+
+function mysqlWithin(work, time) {
+  let timer
+  const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('late')), time) })
+  return Promise.race([work, late]).finally(() => clearTimeout(timer))
 }
 
 // Read mysql://user:password@host:3306/database. Hyperdrive has its own safe
@@ -1303,7 +1371,7 @@ function mysqlPlace(text) {
     const secure = mode === 'DISABLED' ? null : { verify: mode === 'VERIFY_IDENTITY' }
     const at = { hostname, port: Number(url.port || 3306) }
     return {
-      user, password, database, secure,
+      address: text, user, password, database, secure,
       known: ['DISABLED', 'REQUIRED', 'VERIFY_IDENTITY'].includes(mode),
       connect: async () => (await blastoConnect())(at, { secureTransport: secure ? 'starttls' : 'off', allowHalfOpen: false }),
     }
@@ -1387,7 +1455,24 @@ function mysqlFill(sql, values, badValues, place = '') {
   return filled
 }
 
-async function mysqlRun(socket, login, action, statements, opened) {
+// One connection, used by one call at a time.
+function mysqlSession(socket, login) {
+  let open = true
+  let ready = false
+  const watch = next => {
+    socket = next
+    const end = () => {
+      if (socket !== next) return
+      open = false
+      session.drop?.()
+    }
+    socket.closed?.then(end, end)
+  }
+  watch(socket)
+  // The last reply arrived whole, so the next message starts a new one.
+  let whole = false
+  // The rest of a queryOne reply has not been read.
+  let one = false
   let reader = socket.readable.getReader()
   let writer = socket.writable.getWriter()
   // Keep every character, even an invisible mark at the start.
@@ -1415,7 +1500,10 @@ async function mysqlRun(socket, login, action, statements, opened) {
     sequence = head[3] + 1
     if (length > 2 * mysqlLimit) throw mysqlTooLarge
     const packet = await take(length)
-    if (packet[0] === 0xff) throw mysqlReason(packet)
+    if (packet[0] === 0xff) {
+      whole = true
+      throw mysqlReason(packet)
+    }
     return packet
   }
   function send(...parts) {
@@ -1461,18 +1549,29 @@ async function mysqlRun(socket, login, action, statements, opened) {
     sequence += 1
     reader.releaseLock()
     writer.releaseLock()
-    const safe = opened(socket.startTls(login.secure))
-    reader = safe.readable.getReader()
-    writer = safe.writable.getWriter()
+    watch(socket.startTls(login.secure))
+    reader = socket.readable.getReader()
+    writer = socket.writable.getWriter()
   }
 
-  await mysqlLogin(receive, send, login, protect)
+  // Start a new exchange with one command.
+  async function command(code, text = '') {
+    sequence = 0
+    whole = one = false
+    await send([code], new TextEncoder().encode(text))
+    return receive()
+  }
+  // Commands without rows have one reply.
+  async function simple(code, text) {
+    const reply = await command(code, text)
+    if (reply[0] !== 0) throw new Error('protocol')
+    whole = true
+  }
   // Return the change count and, for a query, the rows as JSON text.
   async function run(sql, wanted) {
-    sequence = 0
-    await send([3], new TextEncoder().encode(sql))
-    const first = await receive()
+    const first = await command(3, sql)
     if (first[0] === 0) {
+      whole = true
       const ok = cells(first)
       ok.skip(1)
       return { count: ok.length(), rows: [] }
@@ -1496,7 +1595,10 @@ async function mysqlRun(socket, login, action, statements, opened) {
     let total = 2
     for (;;) {
       const packet = await receive()
-      if (packet[0] === 0xfe && packet.length < 9) return { count: 0, rows }
+      if (mysqlEnd(packet)) {
+        whole = true
+        return { count: 0, rows }
+      }
       if (!wanted) continue
       const row = cells(packet)
       const fields = new Map()
@@ -1508,11 +1610,14 @@ async function mysqlRun(socket, login, action, statements, opened) {
       total += new TextEncoder().encode(line).length + 1
       if (total > mysqlLimit) throw mysqlTooLarge
       rows.push(line)
-      if (wanted === 1) return { count: 0, rows }
+      if (wanted === 1) {
+        one = true
+        return { count: 0, rows }
+      }
     }
   }
 
-  async function answer() {
+  async function perform(action, statements) {
     if (action !== 'transaction') {
       const { count, rows } = await run(statements[0].sql, { query: Infinity, queryOne: 1 }[action])
       if (action === 'execute') return String(count)
@@ -1536,16 +1641,50 @@ async function mysqlRun(socket, login, action, statements, opened) {
     await run('COMMIT')
     return JSON.stringify(counts)
   }
-  try {
-    const reply = await answer()
-    // Say goodbye. The answer is already here, so ignore a failure.
-    sequence = 0
-    send([1]).catch(() => {})
-    return reply
-  } catch (error) {
-    throw typeof error === 'string' ? error : 'the database call failed'
+  const session = {
+    born: Date.now(),
+    // What to do if the connection ends while it waits.
+    drop: undefined,
+    async login() {
+      await mysqlLogin(receive, send, login, protect)
+      ready = true
+    },
+    async answer(action, statements) {
+      try {
+        return await perform(action, statements)
+      } catch (error) {
+        throw typeof error === 'string' ? error : 'the database call failed'
+      }
+    },
+    // Only connections from node.mjs can wait without keeping a server busy.
+    // Without a database in the address, nothing could undo a USE statement.
+    // After queryOne, clear reads the end of the reply.
+    keepable: () => open && ready && login.database && (whole || one) && typeof socket.unref === 'function',
+    // Undo open work, locks, temporary tables and settings. This also resets
+    // the character set, so ask for the one from the sign-in again. It keeps a
+    // database that USE picked, so go back to the one in the address.
+    async clear() {
+      if (!whole && !mysqlEnd(await receive())) throw new Error('more rows')
+      one = false
+      await simple(0x1f)
+      await simple(2, login.database)
+      await simple(3, 'SET NAMES utf8mb4 COLLATE utf8mb4_general_ci')
+    },
+    ping: () => simple(0x0e),
+    rest: idle => idle ? socket.unref() : socket.ref(),
+    close() {
+      // Say goodbye. The answer is already here, so ignore a failure.
+      if (whole || one) {
+        sequence = 0
+        send([1]).catch(() => {})
+      }
+      try { socket.close()?.catch(() => {}) } catch {}
+    },
   }
+  return session
 }
+
+const mysqlEnd = packet => packet[0] === 0xfe && packet.length < 9
 
 async function mysqlLogin(receive, send, { user, password, database, secure }, protect) {
   const encode = text => new TextEncoder().encode(text)
