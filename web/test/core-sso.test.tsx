@@ -526,7 +526,8 @@ it.each([undefined,'command-center-native'])('accepts the desktop and mobile cli
   if(extra) Object.assign(env,{SSO_CLIENT_ID:extra,CORE_SSO_CLIENT_ID:client})
   const spec=JSON.parse(readFileSync(new URL('../../spec/service.blastospec',import.meta.url),'utf8'))
   expect(nativeClients).toEqual(['command-center-desktop','command-center-mobile'])
-  expect(spec.authentication.native_client_ids).toEqual(nativeClients)
+  expect(spec.invariants.find((x:{id:string})=>x.id==='authentication.native_client_ids').rule)
+    .toBe('Native client IDs: '+nativeClients.join(', ')+'.')
   const check=async(claims:object,header={})=>{
     const headers={Authorization:'Bearer '+await sign({...user,...claims},header)}
     const session:any=await (await send('/api/auth/session',undefined,headers)).json()
