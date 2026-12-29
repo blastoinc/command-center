@@ -1,7 +1,9 @@
-// License checks. The program reads the terms and decides. This file verifies the Ed25519
-// signature, calls Blasto Admin and keeps the cache. The license key never reaches the program.
+// License checks. web/blasto/licenses.blasto calls Blasto Admin and verifies the Ed25519 signature,
+// and billing.blasto reads the terms and decides. This file keeps the cache and passes the license
+// key to the compiled host, which adds it to the check-in. The key never reaches the program.
 import {decide,isReply,send,type Reply} from './blasto-runtime'
 import {site} from './local'
+import {call} from './services'
 import type {StorageContext} from './index'
 
 export type LicenseEnv={
@@ -13,23 +15,12 @@ export type LicenseEnv={
   LICENSE_OFFLINE_GRACE_HOURS?:string
 }
 const utf8=new TextEncoder()
-function bytes(value:string){
-  if(!/^[\w-]+$/.test(value)) throw Error()
-  const base64=value.replace(/-/g,'+').replace(/_/g,'/')
-  const decoded=atob(base64)
-  if(btoa(decoded).replace(/=+$/,'')!==base64) throw Error()
-  return Uint8Array.from(decoded,c=>c.charCodeAt(0))
-}
 const graceOf=(env:LicenseEnv)=>Number(env.LICENSE_OFFLINE_GRACE_HOURS??72)
 type LicenseState='active'|'grace'|'suspended_unpaid'
 export type LicenseGrant={products:string[],instance_urls?:Record<string,string>}
 export async function verify(env:LicenseEnv,tenant:string,signed:string){
-  const parts=signed.split('.')
-  if(parts.length!==2) throw Error()
-  const [payload,signature]=parts
-  const key=await crypto.subtle.importKey('spki',bytes(env.LICENSE_ED25519_PUBLIC_KEY||''),'Ed25519',false,['verify'])
-  if(!await crypto.subtle.verify('Ed25519',key,bytes(signature),utf8.encode(payload))) throw Error()
-  const m=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes(payload)))
+  const {manifest}=await call<{manifest:string}>('license.open',{signed,public_key:env.LICENSE_ED25519_PUBLIC_KEY},{})
+  const m=JSON.parse(manifest)
   const {issuedAt,nextCheckInAt,expires_at}=m
   const facts={tenant,m,grace:graceOf(env),times:{issuedAt:Date.parse(issuedAt),nextCheckInAt:Date.parse(nextCheckInAt),
     expires_at:typeof expires_at==='string'?Date.parse(expires_at):undefined}}
@@ -75,32 +66,33 @@ export async function check(env:LicenseEnv,cache:LicenseCache,tenant:string,forc
       if(previous&&decide('license.fresh',{force,state:previous(now),now,checked:entry.checkedAt})) return allow(previous)
     }
   }catch{}
-  let response:Response|undefined
+  let answer:{status?:number,signed?:string}={}
   try{
-    const init:RequestInit={method:'POST',redirect:'manual',
-      headers:{'Content-Type':'application/json'},body:JSON.stringify({license_key,tenant_id:plan.tenant||undefined}),
-      signal:AbortSignal.timeout(5000)}
-    response=await (env.ADMIN?env.ADMIN.fetch(plan.checkin,init):fetch(plan.checkin,init))
-  }catch{}
-  const status=response?.status
+    answer=await call('admin.checkin',{checkin:plan.checkin,tenant:plan.tenant,bound:Boolean(env.ADMIN)},
+      {BLASTO_LICENSE_KEY:license_key,ADMIN:env.ADMIN})
+  }catch(e){
+    // Only a missing answer from Admin counts as an outage. A program that stopped is refused.
+    if((e as {status?:number}).status===503) throw e
+  }
+  const {status,signed}=answer
   const next=decide<'read'|'previous'|Reply>('license.outage',{status,state:previous?.(Date.now())})
   if(isReply(next)) return send(next)
   if(next==='previous') return allow(previous!)
   let grant:string|undefined
   let approved:typeof previous
   try{
-    const {signed}=await response!.json() as {signed:string}
+    if(!signed) throw Error()
     const evaluate=await verify(env,plan.tenant,signed)
     const checkedAt=Date.now()
     const link=evaluate.renewUrl
     const renew=typeof link==='string'&&URL.canParse(link)?new URL(link):undefined
-    const answer=decide<{grant:boolean,renewUrl?:string}>('license.answer',{status,state:evaluate(checkedAt),
+    const terms=decide<{grant:boolean,renewUrl?:string}>('license.answer',{status,state:evaluate(checkedAt),
       renew:renew&&{...site(renew),href:renew.href}})
-    if(answer.grant){
+    if(terms.grant){
       grant=JSON.stringify({signed,fingerprint,checkedAt})
       approved=evaluate
     }
-    renewUrl=answer.renewUrl??renewUrl
+    renewUrl=terms.renewUrl??renewUrl
   }catch{}
   await cache.set(grant)
   return approved?allow(approved):deny()

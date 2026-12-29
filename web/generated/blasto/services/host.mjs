@@ -494,6 +494,573 @@ async function host_sign(sign, env) {
   return host_rest({ ...request, path, defaultBase: base, baseEnv: '', extra: [...request.extra, ...added] }, env)
 }
 
+// Send one checked request with Workers fetch. A reply starts with "=" for
+// text or "!" for a reason. Reasons never repeat an address or a secret.
+async function host_http(request, env, run) {
+  const { shape, maxBytes } = request
+  if (shape === 'next') return run.open.get(request.stream)?.next() ?? '='
+  if (shape === 'close') {
+    run.open.get(request.stream)?.close()
+    run.open.delete(request.stream)
+    return '=OK'
+  }
+  const full = shape === 'full' || shape === 'fullBase64'
+  const service = request.serviceBinding ? env?.[request.serviceBinding] : null
+  if (request.serviceBinding && typeof service?.fetch !== 'function') {
+    return `!missing service binding ${request.serviceBinding}`
+  }
+  const secrets = []
+  for (const [name, prefix, key] of request.secrets) {
+    const secret = env?.[key]
+    if (typeof secret !== 'string' || !secret) return `!missing environment variable ${key}`
+    if (!/^[\t -~]*$/.test(secret)) return `!environment variable ${key} is not a valid header value`
+    secrets.push([name, prefix + secret])
+  }
+  if (request.basicEnv) {
+    let secret = env?.[request.basicEnv]
+    if (typeof secret !== 'string' || !secret) return `!missing environment variable ${request.basicEnv}`
+    if (!secret.includes(':')) secret += ':'
+    if (!/^[\t -~]*$/.test(secret)) return `!environment variable ${request.basicEnv} is not a valid header value`
+    secrets.push(['Authorization', 'Basic ' + btoa(secret)])
+  }
+  let bodyText = request.body || ''
+  if (request.jsonEnv?.length) {
+    // The program checked the body. It is a form or a JSON object.
+    const fields = []
+    for (const [name, key] of request.jsonEnv) {
+      const secret = env?.[key]
+      if (typeof secret !== 'string' || !secret) return `!missing environment variable ${key}`
+      fields.push(request.form
+        ? String(new URLSearchParams([[name, secret]]))
+        : `${JSON.stringify(name)}:${JSON.stringify(secret)}`)
+    }
+    if (request.form) bodyText = [...fields, ...bodyText ? [bodyText] : []].join('&')
+    else bodyText = `{${fields}${bodyText === '{}' ? '' : ','}${bodyText.slice(1)}`
+  }
+  let address = request.url
+  if (request.queryEnv?.length) {
+    const url = new URL(address)
+    for (const [name, key] of request.queryEnv) {
+      const secret = env?.[key]
+      if (typeof secret !== 'string' || !secret) return `!missing environment variable ${key}`
+      url.searchParams.set(name, secret)
+    }
+    address = url.href
+  }
+  const sent = request.bodyBase64
+    ? Uint8Array.from(atob(request.bodyBase64), c => c.charCodeAt(0))
+    : bodyText || undefined
+  // One limit covers every try, redirect and wait.
+  const end = Date.now() + request.timeoutMs
+  // A stream may take longer than one limit. Its limit covers the start and
+  // then each wait for more text.
+  const control = shape === 'stream' || shape === 'socket' ? new AbortController() : null
+  const signal = control?.signal ?? AbortSignal.timeout(request.timeoutMs)
+  const timer = control && setTimeout(() => control.abort(), request.timeoutMs)
+  const problem = (reason, again = false) => ({ reason: '!' + reason, again })
+
+  async function attempt() {
+    let { method } = request
+    let url = new URL(address)
+    let body = sent
+    let dropped = false
+    let trusted = true
+    for (let followed = 0; ; followed++) {
+      const headers = new Headers(request.headers)
+      if (dropped) headers.delete('content-type')
+      if (trusted) for (const [name, value] of secrets) headers.set(name, value)
+      // A redirect could carry a secret header to another site. Follow one
+      // only when asked, with the checks below.
+      const options = { method, headers, body, redirect: 'manual', signal }
+      // A redirect to another site leaves the bound Worker for good.
+      const response = service && trusted
+        ? await service.fetch(url.href, options)
+        : await fetch(url.href, options)
+      const { status } = response
+      const place = response.headers.get('location')
+      const moved = [301, 302, 303, 307, 308].includes(status)
+      if (!moved || place === null || !request.redirects) return read(response, url.href)
+      await response.body?.cancel()
+      if (followed === request.redirects) return problem('too many redirects')
+      let next
+      try {
+        next = new URL(place, url)
+      } catch {}
+      const safe = next && (next.protocol === 'https:' || next.protocol === url.protocol)
+      if (!safe || next.username || next.password) {
+        return problem('a redirect leads to an address that is not safe to open')
+      }
+      // Another site never sees a secret, even if it sends the call back.
+      trusted &&= next.origin === url.origin
+      // Follow the same rules as a browser. Only 307 and 308 repeat a POST.
+      if ((status === 303 && method !== 'HEAD') || (status < 303 && method === 'POST')) {
+        method = 'GET'
+        body = undefined
+        dropped = true
+      }
+      url = next
+    }
+  }
+
+  async function read(response, url) {
+    const { status, ok } = response
+    if (shape === 'socket' && status === 101) {
+      clearTimeout(timer)
+      return { text: run.opened(response) }
+    }
+    const again = status === 429 || status >= 500
+    const retryAfter = response.headers.get('retry-after')
+    if (!ok && !full) {
+      await response.body?.cancel()
+      return { ...problem(`HTTP ${status}`, again), retryAfter }
+    }
+    if (shape === 'socket') {
+      await response.body?.cancel()
+      return problem('the server did not open a WebSocket')
+    }
+    if (control) {
+      clearTimeout(timer)
+      run.open.set(request.stream, blastoHttpStream(request, run, response.body, control))
+      return { text: '=' }
+    }
+    const chunks = []
+    let size = 0
+    for await (const chunk of response.body ?? []) {
+      size += chunk.byteLength
+      if (size > maxBytes) {
+        const limit = maxBytes % 1048576 ? `${maxBytes} bytes` : `${maxBytes / 1048576} MiB`
+        return problem(`the reply exceeds ${limit}`)
+      }
+      chunks.push(chunk)
+    }
+    const bytes = new Uint8Array(size)
+    let offset = 0
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset)
+      offset += chunk.byteLength
+    }
+    const base64 = () => {
+      let binary = ''
+      for (let i = 0; i < size; i += 8192) {
+        binary += String.fromCharCode(...bytes.subarray(i, i + 8192))
+      }
+      return btoa(binary)
+    }
+    if (shape === 'base64') return { text: '=' + base64() }
+    let text = null
+    if (shape !== 'fullBase64') {
+      try {
+        text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
+      } catch {}
+      if (text?.includes('\0')) text = null
+    }
+    if (!full) return text === null ? problem('the reply is not UTF-8 text') : { text: '=' + text }
+    const headers = new Map()
+    for (const [name, value] of response.headers) {
+      headers.set(name, headers.has(name) ? `${headers.get(name)}, ${value}` : value)
+    }
+    const reply = {
+      status,
+      headers: Object.fromEntries(headers),
+      body: text ?? '',
+      bodyBase64: text === null ? base64() : '',
+      url,
+    }
+    return { text: '=' + JSON.stringify(reply), again, retryAfter }
+  }
+
+  // Read Retry-After as seconds or as a date, and return milliseconds.
+  function hint(value) {
+    if (/^\d+$/.test(value?.trim() ?? '')) return Number(value) * 1000
+    const date = / GMT$/.test(value ?? '') ? Date.parse(value) : NaN
+    return Number.isNaN(date) ? null : Math.max(0, date - Date.now())
+  }
+
+  for (let tries = 0; ; tries++) {
+    let result
+    try {
+      result = await attempt()
+    } catch (error) {
+      const late = error?.name === 'TimeoutError' || signal.aborted
+      result = problem(late ? 'request timed out' : 'request failed', !late)
+    }
+    const wait = hint(result.retryAfter) ?? Math.min(request.retryDelayMs * 2 ** tries, 30000)
+    if (!result.again || tries === request.retries || Date.now() + wait >= end) {
+      clearTimeout(timer)
+      return result.text ?? result.reason
+    }
+    await new Promise(resolve => setTimeout(resolve, wait))
+  }
+}
+
+// Read ahead a little, so one answer holds all the text that has arrived.
+function blastoHttpStream({ stream, maxBytes, timeoutMs }, run, body, control) {
+  const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+  const ahead = 262144
+  let text = ''
+  let size = 0
+  let done = body ? null : '='
+  let wake = () => {}
+  let resume = () => {}
+  const read = async () => {
+    try {
+      for await (const chunk of body) {
+        size += chunk.byteLength
+        if (size > maxBytes) return `!the reply exceeds ${maxBytes / 1048576} MiB`
+        let part
+        try {
+          part = decoder.decode(chunk, { stream: true })
+        } catch {}
+        if (part === undefined || part.includes('\0')) return '!the reply is not UTF-8 text'
+        text += part
+        // A part can hold only the start of a character.
+        if (text) wake()
+        if (text.length > ahead) await new Promise(ready => { resume = ready })
+      }
+    } catch {
+      return '!could not read the reply'
+    }
+    try {
+      decoder.decode()
+      return '='
+    } catch {
+      return '!the reply is not UTF-8 text'
+    }
+  }
+  if (body) {
+    read().then(result => {
+      done ??= result
+      wake()
+    })
+  }
+  const close = () => {
+    control.abort()
+    resume()
+  }
+  return {
+    close,
+    async next() {
+      if (!text && done === null) {
+        const timer = setTimeout(() => {
+          done ??= '!request timed out'
+          close()
+          wake()
+        }, timeoutMs)
+        await new Promise(ready => { wake = ready })
+        clearTimeout(timer)
+      }
+      if (text) {
+        const part = '=' + text
+        text = ''
+        resume()
+        return part
+      }
+      // Leaving the loop early cancels the rest of the reply.
+      run.open.delete(stream)
+      return done
+    },
+  }
+}
+
+// Read one value with JSON.parse. The Rust side has checked the pointer.
+async function host_json({ action, json, pointer, reasons }) {
+  const [invalid, missing, large] = reasons
+  let value
+  try {
+    value = JSON.parse(json)
+  } catch {
+    return action === 'validate' ? '=false' : '!' + invalid
+  }
+  if (action === 'validate') return '=true'
+  for (const part of pointer.split('/').slice(1)) {
+    const key = part.replaceAll('~1', '/').replaceAll('~0', '~')
+    const holds = Array.isArray(value)
+      ? /^(?:0|[1-9][0-9]*)$/.test(key)
+      : typeof value === 'object' && value !== null
+    if (!holds || !Object.hasOwn(value, key)) return '!' + missing
+    value = value[key]
+  }
+  if (typeof value === 'string') {
+    return value.includes('\0') ? '!the value is not plain text' : '=' + value
+  }
+  // JavaScript has already rounded a number this large.
+  let rounded = false
+  try {
+    const text = JSON.stringify(value, (_, item) => {
+      rounded ||= typeof item === 'number' && Math.abs(item) > Number.MAX_SAFE_INTEGER
+      return item
+    })
+    return rounded ? '!' + large : '=' + text
+  } catch {
+    return '!' + invalid
+  }
+}
+
+// Answer one checked request with Web Crypto. A reply starts with "=" for text
+// or "!" for a reason. Reasons never repeat a key or a text. Results match the
+// native program, so either one can read what the other made.
+async function host_crypto(request, env) {
+  const { action, text, expected, count, keyEnv, issuer, audience } = request
+  const data = new TextEncoder().encode(text)
+  const unreadable = '!the encrypted text was changed or the key is different'
+
+  const toHex = buffer =>
+    Array.from(new Uint8Array(buffer), byte => byte.toString(16).padStart(2, '0')).join('')
+  const fromHex = value => {
+    if (value.length % 2 || /[^0-9a-f]/i.test(value)) return null
+    const digits = i => parseInt(value.slice(2 * i, 2 * i + 2), 16)
+    return Uint8Array.from({ length: value.length / 2 }, (_, i) => digits(i))
+  }
+  const toBase64 = bytes => {
+    let binary = ''
+    for (let i = 0; i < bytes.length; i += 8192) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + 8192))
+    }
+    return btoa(binary)
+  }
+  const fromBase64 = value => {
+    try {
+      const binary = atob(value)
+      // atob allows spaces and missing padding. Native programs do not.
+      if (btoa(binary) !== value) return null
+      return Uint8Array.from(binary, char => char.charCodeAt(0))
+    } catch {
+      return null
+    }
+  }
+  // The web-safe alphabet has no padding. Accept exactly what toBase64Url makes.
+  const toBase64Url = bytes =>
+    toBase64(bytes).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '')
+  const fromBase64Url = value => {
+    if (/[^0-9a-z_-]/i.test(value)) return null
+    const standard = value.replaceAll('-', '+').replaceAll('_', '/')
+    return fromBase64(standard + '='.repeat((4 - (value.length % 4)) % 4))
+  }
+  const toText = bytes => {
+    try {
+      const decoded = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
+      if (!decoded.includes('\0')) return '=' + decoded
+    } catch {
+      // Bytes that are not text get the same reason as a NUL character.
+    }
+    return '!the decoded data is not UTF-8 text'
+  }
+
+  const secret = keyEnv ? env?.[keyEnv] : ''
+  if (keyEnv && (typeof secret !== 'string' || !secret)) {
+    return `!missing environment variable ${keyEnv}`
+  }
+  const macKey = (usage, hash = 'SHA-256') => {
+    const bytes = new TextEncoder().encode(secret)
+    return crypto.subtle.importKey('raw', bytes, { name: 'HMAC', hash }, false, [usage])
+  }
+  // Services send a code as hex digits or as base64. The length tells them apart.
+  const checkMac = async (hash, hexDigits) => {
+    const code = expected.length === hexDigits ? fromHex(expected) : fromBase64(expected)
+    if (!code) return '!the code is not valid base64'
+    // Web Crypto compares the codes without giving hints through timing.
+    return '=' + await crypto.subtle.verify('HMAC', await macKey('verify', hash), code, data)
+  }
+
+  // The size was checked, and only hex uses one of these lengths.
+  const unwrap = value => [64, 128].includes(value.length) || (value.length === 88 && !value.endsWith('='))
+    ? fromHex(value) : fromBase64Url(value.replace(/=+$/, '').replaceAll('+', '-').replaceAll('/', '_'))
+  const checkSignature = async () => {
+    const [signature, wrapped] = [expected, issuer].map(unwrap)
+    if (!signature || !wrapped) return '!the text is not valid base64'
+    // The fixed start of the wrapper names the kind of key.
+    if (wrapped.length !== 32 && toHex(wrapped.subarray(0, 12)) !== '302a300506032b6570032100') {
+      return '!use an Ed25519 public key, as hex or base64'
+    }
+    const key = await crypto.subtle.importKey('raw', wrapped.slice(-32), { name: 'Ed25519' }, false, ['verify'])
+    return '=' + await crypto.subtle.verify('Ed25519', key, signature, data)
+  }
+
+  // Each signing method for a token, with the kind of key it needs.
+  const methods = {
+    RS256: { kty: 'RSA', name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+    ES256: { kty: 'EC', crv: 'P-256', name: 'ECDSA', namedCurve: 'P-256', hash: 'SHA-256' },
+    EdDSA: { kty: 'OKP', crv: 'Ed25519', name: 'Ed25519' },
+  }
+  const toJson = bytes => {
+    const decoded = bytes ? toText(bytes) : '!'
+    try {
+      const value = decoded[0] === '=' ? JSON.parse(decoded.slice(1)) : null
+      return value && typeof value === 'object' && !Array.isArray(value) ? value : null
+    } catch {
+      return null
+    }
+  }
+  // Copy only the public parts that this method needs, and check their size.
+  const publicKey = async (key, method) => {
+    const point = value => typeof value === 'string' && fromBase64Url(value)?.length === 32
+    const { kty, crv } = method
+    if (key.kty !== kty || (crv && key.crv !== crv)) return null
+    let parts
+    if (kty === 'RSA') {
+      const n = typeof key.n === 'string' ? fromBase64Url(key.n) : null
+      // Ask for 2,048 to 8,192 bits, counted from the first bit that is set.
+      if (!n || n.length < 256 || n.length > 1024 || n[0] < (n.length === 256 ? 128 : 1)) return null
+      parts = { kty, n: key.n, e: key.e }
+    } else {
+      if (!point(key.x) || (kty === 'EC' && !point(key.y))) return null
+      parts = kty === 'EC' ? { kty, crv, x: key.x, y: key.y } : { kty, crv, x: key.x }
+    }
+    try {
+      return await crypto.subtle.importKey('jwk', parts, method, false, ['verify'])
+    } catch {
+      return null
+    }
+  }
+  const openToken = async () => {
+    const damaged = '!the token is damaged'
+    const parts = text.split('.')
+    const [headerBytes, claimBytes, signature] = parts.map(fromBase64Url)
+    const header = toJson(headerBytes)
+    if (!header || !claimBytes || !signature) return damaged
+    // The token names its method, so only accept methods with a public key. A
+    // token marked "none" or signed with a shared secret stops here.
+    if (typeof header.alg !== 'string' || !Object.hasOwn(methods, header.alg)) {
+      return '!the token must be signed with RS256, ES256 or EdDSA'
+    }
+    // A header marked critical changes the rules in a way we do not know.
+    if ('crit' in header) return '!the token needs a feature that is not supported'
+    const method = methods[header.alg]
+    const list = toJson(new TextEncoder().encode(expected))?.keys
+    if (!Array.isArray(list)) return '!the key list must be JSON with a list named keys'
+    const keys = []
+    for (const key of list) {
+      if (!key || typeof key !== 'object') continue
+      if ('kid' in header && key.kid !== header.kid) continue
+      if ('use' in key && key.use !== 'sig') continue
+      if ('alg' in key && key.alg !== header.alg) continue
+      const ready = await publicKey(key, method)
+      if (ready) keys.push(ready)
+    }
+    if (!keys.length) return '!no key in the list matches the token'
+    const signed = new TextEncoder().encode(parts[0] + '.' + parts[1])
+    let trusted = false
+    for (const key of keys) {
+      trusted ||= await crypto.subtle.verify(method, key, signature, signed)
+    }
+    if (!trusted) return '!the token was changed or signed by someone else'
+    const claims = toJson(claimBytes)
+    if (!claims) return damaged
+    if (claims.iss !== issuer) return '!the token came from a different issuer'
+    if (claims.aud !== audience && !(Array.isArray(claims.aud) && claims.aud.includes(audience))) {
+      return '!the token is for a different audience'
+    }
+    // Two clocks can differ a little, so allow one minute.
+    const now = Math.floor(Date.now() / 1000)
+    if (!Number.isFinite(claims.exp)) return '!the token has no end time'
+    if (now >= claims.exp + 60) return '!the token has expired'
+    if ('nbf' in claims && !(Number.isFinite(claims.nbf) && claims.nbf <= now + 60)) {
+      return '!the token is not valid yet'
+    }
+    return toText(claimBytes)
+  }
+  const newToken = async () => {
+    if (!Number.isFinite(toJson(data)?.exp)) {
+      return '!write the claims as a JSON object with an exp number'
+    }
+    // A variable often holds the key on one line, with \n for each line break.
+    const pem = /^-----BEGIN PRIVATE KEY-----([^-]*)-----END PRIVATE KEY-----$/
+    const body = pem.exec(secret.replaceAll('\\n', '\n').trim())?.[1]
+    const der = body ? fromBase64(body.replace(/\s+/g, '')) : null
+    for (const [alg, method] of Object.entries(der ? methods : {})) {
+      let key
+      try {
+        key = await crypto.subtle.importKey('pkcs8', der, method, false, ['sign'])
+      } catch {
+        continue
+      }
+      if (method.kty === 'RSA' && key.algorithm.modulusLength < 2048) break
+      const header = { alg, typ: 'JWT', ...(expected && { kid: expected }) }
+      const start = toBase64Url(new TextEncoder().encode(JSON.stringify(header)))
+      const signed = start + '.' + toBase64Url(data)
+      const code = await crypto.subtle.sign(method, key, new TextEncoder().encode(signed))
+      return '=' + signed + '.' + toBase64Url(new Uint8Array(code))
+    }
+    return `!environment variable ${keyEnv} must hold a PKCS#8 private key in PEM`
+  }
+
+  try {
+    switch (action) {
+      case 'sha256Bytes':
+        return '=' + toHex(await crypto.subtle.digest('SHA-256', fromHex(text)))
+      case 'sha256':
+        return '=' + toHex(await crypto.subtle.digest('SHA-256', data))
+      case 'sha512':
+        return '=' + toHex(await crypto.subtle.digest('SHA-512', data))
+      case 'hmacSha256':
+        return '=' + toHex(await crypto.subtle.sign('HMAC', await macKey('sign'), data))
+      case 'verifyHmacSha256':
+        return await checkMac('SHA-256', 64)
+      case 'hmacSha1':
+        return '=' + toHex(await crypto.subtle.sign('HMAC', await macKey('sign', 'SHA-1'), data))
+      case 'verifyHmacSha1':
+        return await checkMac('SHA-1', 40)
+      case 'verifyEd25519':
+        return await checkSignature()
+      case 'signJwt':
+        return await newToken()
+      case 'verifyJwt':
+        return await openToken()
+      case 'encrypt':
+      case 'decrypt': {
+        const bytes = secret.length === 64 ? fromHex(secret) : fromBase64(secret)
+        if (bytes?.length !== 32) {
+          return `!environment variable ${keyEnv} must hold a 32-byte key in base64 or hex`
+        }
+        const key = await crypto.subtle.importKey('raw', bytes, 'AES-GCM', false, [action])
+        if (action === 'encrypt') {
+          const iv = crypto.getRandomValues(new Uint8Array(12))
+          const sealed = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, data)
+          const joined = new Uint8Array(iv.length + sealed.byteLength)
+          joined.set(iv)
+          joined.set(new Uint8Array(sealed), iv.length)
+          return '=' + toBase64(joined)
+        }
+        const joined = fromBase64(text)
+        if (!joined || joined.length < 12) return unreadable
+        const iv = joined.subarray(0, 12)
+        let opened
+        try {
+          opened = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, joined.subarray(12))
+        } catch {
+          return unreadable
+        }
+        return toText(opened)
+      }
+      case 'randomBytes':
+        return '=' + toHex(crypto.getRandomValues(new Uint8Array(count)))
+      case 'randomUuid':
+        return '=' + crypto.randomUUID()
+      case 'base64Encode':
+        return '=' + toBase64(data)
+      case 'base64Decode': {
+        const bytes = fromBase64(text)
+        return bytes ? toText(bytes) : '!the text is not valid base64'
+      }
+      case 'base64UrlEncode':
+        return '=' + toBase64Url(data)
+      case 'base64UrlDecode': {
+        const bytes = fromBase64Url(text)
+        return bytes ? toText(bytes) : '!the text is not valid base64url'
+      }
+      case 'hexEncode':
+        return '=' + toHex(data)
+      case 'hexDecode': {
+        const bytes = fromHex(text)
+        return bytes ? toText(bytes) : '!the text is not valid hex'
+      }
+    }
+  } catch {
+    // Fall through, since an error could describe the input.
+  }
+  return '!the crypto call failed'
+}
+
 // Send one message through a mail server. The program already checked and wrote
 // the message. Reasons never repeat an address, a password or a server's text.
 async function host_smtp(request, env) {
@@ -1231,7 +1798,7 @@ async function blastoConnect() {
 export function useConnect(connect) {
   blastoOwn = connect
 }
-const hosts = { rest: host_rest, sign: host_sign, smtp: host_smtp, mysql: host_mysql, sql: host_sql }
+const hosts = { rest: host_rest, sign: host_sign, http: host_http, json: host_json, crypto: host_crypto, smtp: host_smtp, mysql: host_mysql, sql: host_sql }
 const maxCalls = 20
 const maxVisitCalls = 1000 // For one visitor who stays for a while.
 const maxParts = 10000 // Parts of open replies, which are not new calls.
