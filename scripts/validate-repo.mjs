@@ -10,6 +10,8 @@ import bots from '../shared/bot-control.js';
 import {surfaces} from '../shared/control-plane.js';
 import {sse} from '../shared/sync-hub.js';
 import trust from '../shared/trust-guardrails.js';
+import {validateServiceSpec} from './contracts.mjs';
+import {storage} from './setup.mjs';
 
 process.chdir(fileURLToPath(new URL('..',import.meta.url)));
 const read=file=>readFileSync(file,'utf8');
@@ -34,48 +36,66 @@ function scan(path){
 }
 scan('.');
 const s=json('spec/service.blastospec'), i=json('spec/i18n.blastospec');
-assert.equal(s.schema,'blasto.service.v5');
-assert.equal(s.version,5);
-assert.equal(s.id,'command-center');
-assert.equal(s.repository,'blastoinc/command-center');
-assert.deepEqual(s.repositories,{
-  web:s.repository,
-  api:s.repository,
+assert.deepEqual(validateServiceSpec(s).errors??[],[]);
+// Rules such as "Roles: owner, admin." hold the values that the code must match.
+const rules=new Map(s.invariants.map(x=>[x.id,x.rule]));
+const value=id=>{
+  assert(rules.has(id),'spec/service.blastospec needs the rule '+id);
+  return rules.get(id).replace(/^.*?: /,'').replace(/\.$/,'');
+};
+const list=id=>value(id).split(', ');
+const pairs=id=>Object.fromEntries(list(id).map(x=>x.split(' ')));
+const [service,context]=['command-center.api.v1','command-center.context.v1'].map(id=>s.provides.find(x=>x.id===id));
+const named=r=>r.method+' '+r.path.replace(/\{(\w+)\}/g,':$1');
+const routes=[...service.endpoints,...context.endpoints].map(named);
+assert.equal(s.service,'command-center');
+assert.equal(s.repo,'blastoinc/command-center');
+assert.deepEqual(pairs('repositories'),{
+  web:s.repo,
+  api:s.repo,
   desktop:'blastoinc/command-center-desktop',
   mobile:'blastoinc/command-center-mobile'
 });
-assert.equal(s.name,'Command Center');
-assert.deepEqual(Object.values(s.surfaces).map(x=>x.name),['Command Center','Command Center Mobile','Command Center Web']);
-assert.equal(s.ai.model_id,'astra-6.3-ultra');
-assert.equal(s.ai.model_id,ai.MODEL);
-assert.equal(s.ai.fallback,false);
+assert(rules.get('product').startsWith('Name: Command Center. '));
+assert.deepEqual(list('surfaces.names'),['Command Center','Command Center Mobile','Command Center Web']);
+assert.equal(value('ai.model_id'),'astra-6.3-ultra');
+assert.equal(value('ai.model_id'),ai.MODEL);
+assert.equal(value('ai.fallback'),'no');
 assert(read('web/wrangler.toml').includes('ASTRA_MODEL_ID = "astra-6.3-ultra"'));
-assert.deepEqual(s.rbac.permissions.toSorted(),rbac.permissions.toSorted());
-assert.deepEqual(s.rbac.roles.toSorted(),Object.keys(rbac.roles).sort());
-for(const [k,v] of Object.entries(engine.schema))assert.deepEqual(s.standards[k],v);
-assert.deepEqual(s.storage.recommended,{cloudflare:'hyperdrive',node:'mysql'});
-assert.deepEqual(Object.keys(s.storage.cloudflare),['hyperdrive','d1']);
-for(const runtime of ['cloudflare','node'])for(const name of Object.keys(s.storage[runtime]))
+assert.deepEqual(s.architecture.auth.rbac_scopes.toSorted(),rbac.permissions.toSorted());
+assert.deepEqual(list('rbac.roles').toSorted(),Object.keys(rbac.roles).sort());
+for(const [k,v] of Object.entries(engine.schema))assert.deepEqual(list('standards.'+k),v);
+assert.deepEqual(pairs('storage.recommended'),storage.recommended);
+// Setup and the spec list the same options with the same settings.
+for(const group of ['cloudflare','node','compatibility_flags'])
+  assert.deepEqual([...rules].filter(([id])=>id.startsWith('storage.'+group+'.')).map(([,rule])=>rule),
+    Object.entries(storage[group]).map(([name,option])=>name+' uses '+Object.entries(option)
+      .map(([key,x])=>key+': '+[x].flat().join(', ')).join('; ')+'.'));
+assert.deepEqual(Object.keys(storage.cloudflare),['hyperdrive','d1']);
+for(const runtime of ['cloudflare','node'])for(const name of Object.keys(storage[runtime]))
   assert(json('shared/locales/en.json')['setup_'+name],name);
-for(const option of Object.values(s.storage.cloudflare))read('web/'+option.main);
+for(const option of Object.values(storage.cloudflare))read('web/'+option.main);
 const guide=read('docs/self-hosting.md');
-for(const name of [...Object.keys(s.storage.cloudflare),...Object.keys(s.storage.node),...Object.keys(s.storage.existing)])
+for(const name of [...Object.keys(storage.cloudflare),...Object.keys(storage.node),'cloudflare'])
   assert(guide.includes('STORAGE_BACKEND='+name),name);
-assert(s.routes.every(r=>/^(GET|PATCH|POST|PUT|DELETE) \/api\/[\w:/-]+$/.test(r)));
-assert.equal(new Set(s.routes).size,s.routes.length);
+assert(routes.every(r=>/^(GET|PATCH|POST|PUT|DELETE) \/api\/[\w:/-]+$/.test(r)));
+assert.equal(new Set(routes).size,routes.length);
 for(const route of ['home','health','capabilities','rbac/me','bots','standards','audit','sync/stream','attention'])
-  assert(s.routes.includes('GET /api/'+route));
+  assert(routes.includes('GET /api/'+route));
 assert(read('web/index.html').includes('<title>Command Center Web</title>'));
-const kit=s.ui.kit;
+const kit={...Object.fromEntries(['source','version','path'].map(key=>[key,value('ui.kit.'+key)])),sha256:pairs('ui.kit.sha256')};
 assert.equal(json(kit.path+'/version.json').version,kit.version);
 for(const [name,hash] of Object.entries(kit.sha256))
   assert.equal(createHash('sha256').update(readFileSync(kit.path+'/'+name)).digest('hex'),hash,name+' differs from '+kit.source);
 const page=read('web/index.html');
-assert(page.includes('<link rel="icon" type="image/svg+xml" href="/repo-icons/'+s.id+'.svg">'));
+assert(page.includes('<link rel="icon" type="image/svg+xml" href="/repo-icons/'+s.service+'.svg">'));
 assert(page.includes('<head>'+read(kit.path+'/theme-head-snippet.html')),'The theme snippet must come first in <head>');
-for(const name of s.ui.module.attributes) assert(page.includes(name+'="'+s.id+'"'),name);
+for(const name of ['data-module','data-blasto-module']){
+  assert(rules.get('ui.module').includes(name),name);
+  assert(page.includes(name+'="'+s.service+'"'),name);
+}
 const web=read('web/src/main.tsx');
-assert(s.capabilities.includes('help-assistant'));
+assert(service.capabilities.includes('help-assistant'));
 for(const locale of ['en','es']){
   const file='docs/'+locale+'.md';
   assert(read('web/'+file).includes('Command Center Web'),file);
@@ -87,38 +107,38 @@ assert(read('web/src/panels.js').includes("panel(t('help')"));
 
 const api=json('contracts/api-v1.json');
 assert.equal(api.version,'v1');
-assert.deepEqual(api.routes.map(r=>r.method+' '+r.path).sort(),s.routes.toSorted());
-const context=s.provides.find(item=>item.id==='command-center.context.v1');
+assert.deepEqual(api.routes.map(named).sort(),routes.toSorted());
+assert.deepEqual(api.routes.filter(r=>r.public).map(named).sort(),service.endpoints.filter(r=>r.auth==='none').map(named).sort());
 assert.equal(context.api_version,'2026-12-22');
 assert.equal(api.system_context.api_version,context.api_version);
 assert.equal(api.$defs.ContextResponse.properties.api_version.const,context.api_version);
-assert.deepEqual(context.endpoints.map(r=>r.method+' '+r.path.replace('{id}',':id')).sort(),
-  s.routes.filter(route=>route.includes(' /api/context/system')).sort());
+assert.deepEqual(context.endpoints.map(named).sort(),
+  routes.filter(route=>route.includes(' /api/context/system')).sort());
 assert.deepEqual(context.capabilities,api.$defs.ContextCapabilities.items.enum);
 assert.deepEqual(context.capabilities,bridge.catalog().context);
-assert.deepEqual(context.entry.categories,api.$defs.ContextCategory.enum);
-assert.deepEqual(context.entry.source_services,api.$defs.ContextSource.enum);
-assert.deepEqual(context.sync.apps,api.$defs.ContextPeer.enum);
-assert.deepEqual(context.sync.status_fields,api.$defs.ContextPeerStatus.required);
-assert.deepEqual(context.import.formats,['auto',...api.$defs.ContextImportFormat.enum]);
-assert.deepEqual(context.import.statuses,api.$defs.ContextCandidate.properties.status.enum);
+assert.deepEqual(list('context.entry.categories'),api.$defs.ContextCategory.enum);
+assert.deepEqual(list('context.entry.source_services'),api.$defs.ContextSource.enum);
+assert.deepEqual(list('context.sync.apps'),api.$defs.ContextPeer.enum);
+assert.deepEqual(list('context.sync.status_fields'),api.$defs.ContextPeerStatus.required);
+assert.deepEqual(list('context.import.formats'),['auto',...api.$defs.ContextImportFormat.enum]);
+assert.deepEqual(list('context.import.statuses'),api.$defs.ContextCandidate.properties.status.enum);
 const limits=bridge.decide('memory.import.rules',{});
 const preview=bridge.decide('memory.open',{method:'POST',path:'/context/system/import/preview',
   tenant:'test',user_id:'reader',role:'viewer',body:{},nonce:'test'});
-assert.deepEqual(context.import.limits,{paste_bytes:limits.paste,upload_bytes:limits.upload,
+assert.deepEqual(Object.fromEntries(Object.entries(pairs('context.import.limits')).map(([k,v])=>[k,Number(v)])),{paste_bytes:limits.paste,upload_bytes:limits.upload,
   zip_unpacked_bytes:limits.unpacked,zip_entries:limits.files,candidates:limits.maxItems,
   candidate_length:api.$defs.ContextCandidate.properties.content.maxLength,ttl_seconds:preview.ttl/1000});
 assert.equal(api.$defs.ContextPreview.properties.items.maxItems,limits.maxItems);
 for(const locale of i.locales){
   const labels=json('shared/locales/'+locale.slice(0,2)+'.json');
-  for(const format of context.import.formats)for(const key of ['memory_format_','memory_hint_'])
+  for(const format of list('context.import.formats'))for(const key of ['memory_format_','memory_hint_'])
     assert(labels[key+format],key+format);
-  for(const status of context.import.statuses)assert(labels['memory_'+status],status);
+  for(const status of list('context.import.statuses'))assert(labels['memory_'+status],status);
 }
-assert(s.capabilities.includes('trust_guardrails'));
-assert.equal(s.trust_guardrails.base,trust.base);
-assert.equal(s.trust_guardrails.api_version,api.$defs.TrustCapabilities.properties.api_version.const);
-assert.deepEqual(s.trust_guardrails.flags,trust.flags);
+assert(service.capabilities.includes('trust_guardrails'));
+assert.equal(value('trust_guardrails.base'),trust.base);
+assert.equal(value('trust_guardrails.api_version'),api.$defs.TrustCapabilities.properties.api_version.const);
+assert.deepEqual(list('trust_guardrails.flags'),trust.flags);
 for(const flag of trust.flags)assert.equal(api.$defs.TrustCapabilities.properties[flag].type,'boolean');
 const forwarded=api.routes.filter(r=>r.path.startsWith(trust.base+'/'));
 assert.equal(forwarded.length,Object.keys(trust.routes).length);
@@ -159,7 +179,7 @@ assert.equal(stream.example,sse({refresh:true}));
 assert.equal(api.$defs.ModelId.const,ai.MODEL);
 assert.deepEqual(api.$defs.BotAction.properties.action.enum.toSorted(),Object.keys(bots.actions).sort());
 assert.deepEqual(api.$defs.Telemetry.properties.role_category.enum.toSorted(),bots.categories.toSorted());
-assert.deepEqual(api.$defs.Product.enum,s.standards.products);
+assert.deepEqual(api.$defs.Product.enum,list('standards.products'));
 assert.deepEqual(api.$defs.Scope.properties.type.enum,engine.schema.scope);
 assert.deepEqual(api.$defs.Severity.enum,engine.schema.severity);
 assert.deepEqual(api.$defs.EditStandard.properties.enforcement_mode.enum,engine.schema.enforcement_mode);
@@ -185,7 +205,7 @@ function parity(en,es){
   }
   return keys(en).length;
 }
-const strings=[...read(s.ui.kit.path+'/blasto-ui.js').match(/en: \{([\s\S]*?)\n    \}/)[1].matchAll(/(\w+): "/g)].map(m=>'ui_'+m[1]);
+const strings=[...read(kit.path+'/blasto-ui.js').match(/en: \{([\s\S]*?)\n    \}/)[1].matchAll(/(\w+): "/g)].map(m=>'ui_'+m[1]);
 assert(strings.length>0);
 assert.deepEqual(keys(json('shared/locales/en.json')).filter(k=>k.startsWith('ui_')),strings.sort());
 const common=parity(json('shared/locales/en.json'),json('shared/locales/es.json'));

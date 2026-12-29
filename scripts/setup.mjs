@@ -5,7 +5,19 @@ import {fileURLToPath,pathToFileURL} from 'node:url';
 
 const root=new URL('..',import.meta.url);
 const read=file=>readFileSync(new URL(file,root),'utf8');
-const storage=JSON.parse(read('spec/service.blastospec')).storage;
+// The storage rules in spec/service.blastospec describe these options. scripts/validate-repo.mjs compares them.
+export const storage={
+  recommended:{cloudflare:'hyperdrive',node:'mysql'},
+  cloudflare:{
+    hyperdrive:{engine:'mysql',main:'worker/hyperdrive.ts',table:'hyperdrive',binding:'HYPERDRIVE',id:'id'},
+    d1:{main:'worker/index.ts',table:'d1_databases',binding:'DB',id:'database_id'}
+  },
+  node:{mysql:{url:'DATABASE_URL'},sqlite:{path:'SQLITE_PATH'},postgres:{url:'DATABASE_URL'}},
+  compatibility_flags:{
+    fetch_redirect_error:{options:['hyperdrive','d1'],default_from:'2026-12-22'},
+    nodejs_compat:{options:['hyperdrive'],default_from:'2026-08-04'}
+  }
+};
 const hex='[0-9a-f]';
 const resources={
   hyperdrive:{

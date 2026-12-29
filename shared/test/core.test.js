@@ -236,8 +236,9 @@ test('AC-5.1 AC-5.2 AC-5.3 AC-5.4 AC-5.5 AC-5.6 adaptive modules, activation and
 });
 test('AC-1.1 official application names and shared model',()=>{
   const spec=JSON.parse(fs.readFileSync(path.join(__dirname,'../../spec/service.blastospec'),'utf8'));
-  assert.deepEqual(Object.values(spec.surfaces).map(x=>x.name),['Command Center','Command Center Mobile','Command Center Web']);
-  assert.equal(spec.ai.model_id,MODEL);
+  const rule=id=>spec.invariants.find(x=>x.id===id).rule;
+  assert.equal(rule('surfaces.names'),'App names: Command Center, Command Center Mobile, Command Center Web.');
+  assert.equal(rule('ai.model_id'),'Model ID: '+MODEL+'.');
 });
 test('subscription invalidation is scoped to the affected resource or private thread',async()=>{
   const c=plane({provider:async()=>({model_id:MODEL,text:'Summary'})});
