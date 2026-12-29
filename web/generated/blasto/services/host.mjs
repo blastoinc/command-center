@@ -524,6 +524,8 @@ async function host_http(request, env, run) {
     secrets.push(['Authorization', 'Basic ' + btoa(secret)])
   }
   let bodyText = request.body || ''
+  // Bytes that are not text can only be a form here. The fields go in front.
+  let bytes = request.bodyBase64 ? Uint8Array.from(atob(request.bodyBase64), c => c.charCodeAt(0)) : null
   if (request.jsonEnv?.length) {
     // The program checked the body. It is a form or a JSON object.
     const fields = []
@@ -534,7 +536,8 @@ async function host_http(request, env, run) {
         ? String(new URLSearchParams([[name, secret]]))
         : `${JSON.stringify(name)}:${JSON.stringify(secret)}`)
     }
-    if (request.form) bodyText = [...fields, ...bodyText ? [bodyText] : []].join('&')
+    if (bytes) bytes = new Uint8Array([...new TextEncoder().encode(fields.join('&') + '&'), ...bytes])
+    else if (request.form) bodyText = [...fields, ...bodyText ? [bodyText] : []].join('&')
     else bodyText = `{${fields}${bodyText === '{}' ? '' : ','}${bodyText.slice(1)}`
   }
   let address = request.url
@@ -547,9 +550,7 @@ async function host_http(request, env, run) {
     }
     address = url.href
   }
-  const sent = request.bodyBase64
-    ? Uint8Array.from(atob(request.bodyBase64), c => c.charCodeAt(0))
-    : bodyText || undefined
+  const sent = bytes ?? (bodyText || undefined)
   // One limit covers every try, redirect and wait.
   const end = Date.now() + request.timeoutMs
   // A stream may take longer than one limit. Its limit covers the start and
