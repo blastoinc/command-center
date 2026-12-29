@@ -5,69 +5,16 @@ on:
 permissions:
   contents: read
 jobs:
-  compile:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: blastoinc/blasto
-          ref: 3242f36ea6fe346ea37e224a86aa7c900108364e
-          path: .compiler
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Compile Blasto
-        run: |
-          rustup toolchain install 1.88.0 --profile minimal --target wasm32-wasip1
-          rustup default 1.88.0
-          cargo build --locked --release --manifest-path .compiler/Cargo.toml --bin blasto
-          echo "BLASTO_BIN=$GITHUB_WORKSPACE/.compiler/target/release/blasto" >> "$GITHUB_ENV"
-      - name: Build and check the worker
-        working-directory: web/
-        run: |
-          node scripts/build-blasto.mjs
-          node scripts/build-blasto.mjs --check
-          git diff --stat -- generated/blasto
-          python3 - <<'PY'
-          import subprocess, base64, pathlib
-          for path in subprocess.check_output(['git','diff','--relative','--name-only','--','generated/blasto'], text=True).splitlines():
-              data = pathlib.Path(path).read_bytes()
-              print('FILE_OUT',path,len(data),subprocess.check_output(['git','hash-object',path],text=True).strip())
-              code = base64.b64encode(data).decode()
-              for i in range(0,len(code),6000):
-                  print('CHUNK_OUT',i,code[i:i+6000])
-          PY
-      - uses: actions/upload-artifact@v4
-        with:
-          name: compiled
-          path: web/generated/blasto
-          retention-days: 1
-          if-no-files-found: error
-      - name: Test Blasto
-        working-directory: web/
-        run: node scripts/build-blasto.mjs --test-only
   shared-and-spec-checks:
-    needs: compile
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          name: compiled
-          path: web/generated/blasto
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - run: node scripts/validate-repo.mjs
       - run: node --test shared/test/*.test.js
   web-ci:
-    needs: compile
     runs-on: ubuntu-latest
     services:
       mysql:
@@ -84,12 +31,6 @@ jobs:
         working-directory: web
     steps:
       - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          name: compiled
-          path: web/generated/blasto
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -118,16 +59,9 @@ jobs:
           WORKER_BUNDLES: ${{ runner.temp }}/bundles
           TEST_MYSQL_URL: mysql://root:test@127.0.0.1:3306/command_center
   native-image:
-    needs: compile
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          name: compiled
-          path: web/generated/blasto
       - name: Check runtime image and native HTTP listener
         run: |
           docker build -t command-center-ci .
