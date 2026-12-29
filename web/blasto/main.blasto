@@ -14,7 +14,7 @@ import { attentionOrder, boardRows, consume, deskPin, homeExtras, notifies, open
 import { openTurn, planReply, turnBriefs, turnContext } from "./chief.blasto";
 import { admitAttempt, admits, laneAnswer, ledger, modelId, pinModel, planTurn, settle } from "./gateway.blasto";
 import { approvalNeeded, discovered, gateCommitted, gateDecision, gatePlan, isCsv, openTrust, previewCurrent, sendTrust, trustCatalog, trustRefusal, trustReply } from "./trust.blasto";
-import { adminOperator, switcher, cloudLink } from "./navigation.blasto";
+import { adminOperator, switcher } from "./navigation.blasto";
 import { admitted, authorizeUrl, backchannel, browserFailure, callbackPlan, challengeResult, cookieRule, coreRefusal, identityCatalog, identitySettings, issuerReady, landed, loginFields, loginPlan, loginReply, logoutReply, projectSession, sessionLives, sessionReply, signInOutcome, signingKey, silentReturn, tokenClaims, tokenHeader, trustedKeys } from "./identity.blasto";
 import { licenseAnswer, licenseFresh, licenseOutage, licensePlan, licenseState, licenseTerms, suspended } from "./billing.blasto";
 import { bucketReady, databaseUrl, fileReply, hyperdriveBinding, identityEndpoint, mailServer, nativeRoute, objectBackend, objectKey, openNative, tenantKey } from "./adapters.blasto";
@@ -49,9 +49,6 @@ function route(mode: string, path: string): string {
     return "tenant";
 }
 
-test(cloudLink("https://acme.core.blasto.dev", "command-center", "https://acme.command.blasto.dev") === true);
-test(cloudLink("https://acme.core.blasto.dev", "core", "https://other.core.blasto.dev") === false);
-test(cloudLink("https://acme.core.blasto.dev", "admin", "https://admin.blasto.dev") === false);
 test(route("GET", "/api/intake/settings") === "intake");
 test(route("GET", "/api/github/repos") === "github");
 test(route("POST-json-same", "/api/github/repos") === "github");

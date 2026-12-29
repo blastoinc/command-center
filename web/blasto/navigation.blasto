@@ -93,18 +93,9 @@ export function marker(state: string): string {
     }
     return hash.toString();
 }
-// Managed app addresses must match the customer label in the signed directory.
-export function cloudLink(core: string, id: string, url: string): boolean {
-    if (!core.endsWith(".core.blasto.dev")) return true;
-    const label = core.stripPrefix("https://").stripSuffix(".core.blasto.dev");
-    const app = id === "command-center" ? "command" : id;
-    return id !== "admin" && !label.includes(".") && hostLabels(label) &&
-        url === "https://" + label + "." + app + ".blasto.dev";
-}
 // Only the license verifier supplies products. Tenant roles never confer Admin access.
 export function switcher(f: Facts): string {
     let apps = "";
-    const core = safeOrigin(f, "/instances/core");
     for (const id of ["command-center", "core", "vibe", "pulse", "bots", "admin"]) {
         if (id === "admin") {
             if (!isTrue(f, "/operator")) continue;
@@ -113,7 +104,7 @@ export function switcher(f: Facts): string {
             continue;
         }
         const url = safeOrigin(f, (present(f, "/instances/" + id) ? "/instances/" : "/urls/") + id);
-        if (url === "" || !cloudLink(core, id, safeOrigin(f, "/instances/" + id))) continue;
+        if (url === "") continue;
         apps = joined(apps, object([textPair("id", id), textPair("name", appName(id)), textPair("icon_key", id),
             textPair("web_url", url), pair("uri_scheme", appScheme(id)), pair("sso_handoff", "true")]));
     }

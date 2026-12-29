@@ -224,7 +224,7 @@
     },
     {
       "id": "app_switcher.web_list",
-      "rule": "Web list: Blasto Cloud only shows signed HTTPS origins with the current customer label and the matching app host. Exclude Admin and other workspaces. Menus and keyboard shortcuts fall back to the current app and its own Core when the signed list is unavailable. Other deployments show all six apps in the order above, signed in or out. Use a web_url from GET /api/entitlements when there is one. Fill every other app from BlastoUI.getDefaultApps: *.dev.blasto.dev on development hosts and *.blasto.dev everywhere else. On localhost Command Center keeps its own origin. A missing session, 401, network error or empty list shows the full public list. The list grants no access, because each app checks its own session.",
+      "rule": "Web list: Always show all six apps in the order above, signed in or out. Use a web_url from GET /api/entitlements when there is one. Fill every other app from BlastoUI.getDefaultApps: *.dev.blasto.dev on development hosts and *.blasto.dev everywhere else. On localhost Command Center keeps its own origin. A missing session, 401, network error or empty list shows the full public list. The list grants no access, because each app checks its own session.",
       "severity": "must"
     },
     {
@@ -293,7 +293,7 @@
       "severity": "must"
     },
     {"id": "ui.kit.source", "rule": "Source: blastoinc/branding/ui.", "severity": "must"},
-    {"id": "ui.kit.version", "rule": "Version: 2.5.0.", "severity": "must"},
+    {"id": "ui.kit.version", "rule": "Version: 2.4.1.", "severity": "must"},
     {"id": "ui.kit.path", "rule": "Path: web/src/blasto-ui.", "severity": "must"},
     {
       "id": "ui.kit.rule",
@@ -307,7 +307,7 @@
     },
     {
       "id": "ui.kit.sha256",
-      "rule": "sha256: blasto-ui.css 9061a7108441aa9f7bc5e842499f81a0d10b9e8559c4ff22d4077d5953d15601, blasto-ui.js daecf40e76060ab8739a2c3f1416ab4ed6606c9c9a93900f6f781a25c2d967db, theme-head-snippet.html e54421472c564506c2eb04c2bb6c5d06719e98ed1bb0647e5c5d6fa51d27fdf6, blasto-fonts.css 12b75e3cf1bffd7ea6b6680b364ddeec69fe0eeb3038fd720a0b9cb123227b36, fonts/outfit.woff2 6c18d579fd87c3776be068b762cbc83fde3acb543d49eabd3ade842eb987e887, fonts/geist.woff2 19f9c92546aa300c312235e3125af1b81394d8db9a4bc4a425cd5b641d2d54e1, fonts/geist-mono.woff2 684ad5b531f81d43c1e8c7038262d5db7cdc1f68006e04d6c7769efa8d33c8cc.",
+      "rule": "sha256: blasto-ui.css b0b6c1de15024325a221b0191da5bdba7df8041887075dc9297b2da28fb72d6a, blasto-ui.js f1d0959e46ad13482525280e46b7f4080ce70316a81db1d1e2d6cb1186c7b6ca, theme-head-snippet.html e54421472c564506c2eb04c2bb6c5d06719e98ed1bb0647e5c5d6fa51d27fdf6, blasto-fonts.css 12b75e3cf1bffd7ea6b6680b364ddeec69fe0eeb3038fd720a0b9cb123227b36, fonts/outfit.woff2 6c18d579fd87c3776be068b762cbc83fde3acb543d49eabd3ade842eb987e887, fonts/geist.woff2 19f9c92546aa300c312235e3125af1b81394d8db9a4bc4a425cd5b641d2d54e1, fonts/geist-mono.woff2 684ad5b531f81d43c1e8c7038262d5db7cdc1f68006e04d6c7769efa8d33c8cc.",
       "severity": "must"
     },
     {
