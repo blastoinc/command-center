@@ -84,20 +84,17 @@ it('keeps files in an S3 bucket with signed path-style requests',async()=>{
   send.mockImplementation(async at=>{throw new TypeError('cannot reach '+at)})
   await expect(store.get('a')).rejects.toThrow(/^Object storage: the transfer failed$/)
   // A server that stops answering ends the transfer after 60 seconds, or later for a large file.
-  vi.useFakeTimers({toFake:['setTimeout','clearTimeout']})
-  try{
-    let waited=0
-    send.mockImplementation((_,init)=>new Promise((_,reject)=>{
-      const signal=init!.signal!
-      signal.addEventListener('abort',()=>reject(signal.reason))
-      queueMicrotask(()=>{while(!signal.aborted&&waited<1000){vi.advanceTimersByTime(1000);waited++}})
-    }))
-    await expect(store.get('a')).rejects.toThrow('the transfer failed')
-    expect(waited).toBe(60)
-    waited=0
-    await expect(store.put('a',new Uint8Array(1_000_000))).rejects.toThrow('the transfer failed')
-    expect(waited).toBe(70)
-  }finally{vi.useRealTimers()}
+  const limits:number[]=[],wait=setTimeout
+  vi.stubGlobal('setTimeout',(run:()=>void,ms=0)=>{if(ms>=60_000) limits.push(ms);return wait(run,ms>=60_000?0:ms)})
+  const stall=(signal:AbortSignal)=>new Promise<never>((_,reject)=>signal.addEventListener('abort',()=>reject(signal.reason)))
+  send.mockImplementation((_,init)=>stall(init!.signal!))
+  await expect(store.get('a')).rejects.toThrow('the transfer failed')
+  await expect(store.put('a',new Uint8Array(1_000_000))).rejects.toThrow('the transfer failed')
+  expect(limits).toEqual([60_000,70_000])
+  // The same goes for a reply that starts and then stops.
+  send.mockImplementation(async(_,init)=>Object.assign(new Response(null,{headers:{'Content-Length':'2000000'}}),{arrayBuffer:()=>stall(init!.signal!)}))
+  await expect(store.get('a')).rejects.toThrow('the transfer failed')
+  expect(limits.slice(2)).toEqual([60_000,80_000])
   expect(()=>s3({S3_BUCKET:'files'})).toThrow('Missing S3 configuration')
   // Without an endpoint the files go to Amazon.
   send.mockClear()
