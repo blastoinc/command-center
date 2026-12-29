@@ -10,9 +10,7 @@ export async function call<T=any>(op:string,facts:unknown,env:object,file=''):Pr
   let output:string
   try{output=await run(program,[op,bridge.facts(facts) as string,file],env)}
   catch(error){throw new bridge.ProgramError(error)}
-  // A file arrives alone as base64 text. Every other answer is a JSON envelope.
-  if(op==='object.get'&&/^[A-Za-z0-9+/]+={0,2}\n?$/.test(output)) output=JSON.stringify({ok:{state:'found',file:output.trim()}})
-  // So does a list of rows, which can be too long for the program to wrap.
+  // A list of rows arrives alone, because it can be too long for the program to wrap. Every other answer is a JSON envelope.
   if(output.startsWith('[')) output=`{"ok":${output}}`
   const answer=bridge.read(op,output)
   if(answer.error) throw Error(answer.error)

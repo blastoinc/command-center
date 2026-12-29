@@ -19,16 +19,29 @@ export function s3(env:NodeJS.ProcessEnv):Objects{
   const settings={AWS_REGION:region,AWS_ACCESS_KEY_ID:access,AWS_SECRET_ACCESS_KEY:secret,
     ...(endpoint?{S3_ENDPOINT_URL:new URL(endpoint).origin}:{})}
   configure('adapter.bucket',{access:Boolean(access),secret:Boolean(secret),bucket:Boolean(bucket)})
-  const go=(op:string,key:string,data?:Uint8Array)=>{
-    configure('adapter.key',{key,bytes:data?.length})
-    return call<{state?:string,file?:string}>(op,{bucket,key},settings,data&&Buffer.from(data).toString('base64'))
+  const go=<T=object>(op:string,key:string,facts:object={})=>{
+    configure('adapter.key',{key})
+    return call<T>(op,{bucket,key,...facts},settings)
+  }
+  // The program signs a link, so a file of any size goes straight to the server.
+  const send=async(key:string,data?:Uint8Array)=>{
+    const {link}=await go<{link:string}>('object.link',key,{save:data!==undefined})
+    let status:number,body:Uint8Array
+    try{
+      const response=await fetch(link,{method:data?'PUT':'GET',body:data&&Uint8Array.from(data),redirect:'manual'})
+      status=response.status
+      body=new Uint8Array(await response.arrayBuffer())
+    // The original error can hold the link, which works like a password.
+    }catch{throw Error('Object storage: the transfer failed')}
+    const reply=status===200?'':new TextDecoder().decode(body.subarray(0,4096))
+    const {state}=await go<{state:string}>('object.reply',key,{status,reply})
+    if(state==='done') return body
+    if(data) throw Error('Object storage: the file was not saved')
+    return null
   }
   return {
-    async get(key){
-      const {state,file=''}=await go('object.get',key)
-      return state==='missing'?null:new Uint8Array(Buffer.from(file,'base64'))
-    },
-    async put(key,data){await go('object.put',key,data)},
+    get:key=>send(key),
+    async put(key,data){await send(key,data)},
     async delete(key){await go('object.delete',key)}
   }
 }

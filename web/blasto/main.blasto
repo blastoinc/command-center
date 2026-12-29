@@ -370,8 +370,7 @@ test(ask("adapter.database", '{"/kind":"smysql","/protocol":"smysql:"}') === '{"
 test(ask("adapter.database", '{"/kind":"smysql","/protocol":"smysql:","/sslmode":"srequire"}') === '{"ok":{"error":"Invalid DATABASE_URL"}}');
 test(ask("adapter.tenant", '{"/key":"s61"}') === '{"ok":{}}');
 test(ask("adapter.tenant", '{"/key":"s../a"}') === '{"ok":{"error":"Invalid tenant key"}}');
-test(ask("adapter.key", '{"/key":"sa/b","/bytes":"n3145664"}') === '{"ok":{}}');
-test(ask("adapter.key", '{"/key":"sa/b","/bytes":"n3145665"}') === '{"ok":{"error":"Object storage: the file is too large"}}');
+test(ask("adapter.key", '{"/key":"sa/b"}') === '{"ok":{}}');
 test(ask("adapter.key", '{"/key":"sa/../b"}') === '{"ok":{"error":"Invalid object key"}}');
 test(ask("adapter.smtp", '{"/host":"smail.test"}') === '{"ok":{"url":"smtp://mail.test:587","relay":true,"starttls":true}}');
 test(ask("adapter.smtp", '{"/host":"smail.test","/secure":"strue","/user":"b1"}') === '{"ok":{"url":"smtps://mail.test:465","relay":false,"starttls":false}}');
