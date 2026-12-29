@@ -43,7 +43,7 @@ describe('native server',()=>{
     await writeFile(join(root,'dist/assets/index-aaaaaaaa.js'),'1')
     await writeFile(join(root,'dist/repo-icons/core.svg'),'<svg/>')
     // The same bundle settings as the Dockerfile.
-    await build({entryPoints:['worker/server.ts'],platform:'node',conditions:['embedded'],loader:{'.wasm':'binary'},
+    await build({entryPoints:['worker/server.ts'],platform:'node',conditions:['embedded'],external:['cloudflare:sockets'],loader:{'.wasm':'binary'},
       target:'node22',bundle:true,format:'esm',minify:true,outfile:join(root,'server.mjs'),logLevel:'error',
       banner:{js:"import{createRequire}from'node:module';const require=createRequire(import.meta.url);"}})
     const probe=createServer().listen(0,'127.0.0.1')
