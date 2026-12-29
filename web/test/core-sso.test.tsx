@@ -177,7 +177,7 @@ describe('browser sign-in through Core',()=>{
     const cookie=await signIn()
     const calls:Request[]=[]
     env.CORE={fetch:async request=>{
-      calls.push(request)
+      calls.push(request as Request)
       return Response.json({ok:true,tenant_id:'a'})
     }}
     const body={title:'Report',description:'No results',target_repo:'a/b'}
