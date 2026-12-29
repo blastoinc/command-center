@@ -1280,7 +1280,9 @@ async function host_mysql(request, env) {
       // The caller already has an answer, so do not start now.
       if (over) return session?.close()
       if (!session) {
-        session = mysqlSession(await hyperdrive.connect(), hyperdrive)
+        const socket = await hyperdrive.connect()
+        if (over) return socket.close()
+        session = mysqlSession(socket, hyperdrive)
         await session.login()
       }
       return session.answer(request.action, statements)
@@ -1326,7 +1328,8 @@ function mysqlKeep(address, session, { action, sql, values }) {
     entry.timer = setTimeout(drop, 30000)
     entry.timer.unref?.()
   }).catch(drop)
-  session.ended.then(drop)
+  // Replaces the one from the last call, so nothing piles up.
+  session.drop = drop
   kept.push(entry)
   return true
 }
@@ -1458,14 +1461,12 @@ function mysqlFill(sql, values, badValues, place = '') {
 function mysqlSession(socket, login) {
   let open = true
   let ready = false
-  let ended
-  const over = new Promise(done => { ended = done })
   const watch = next => {
     socket = next
     const end = () => {
       if (socket !== next) return
       open = false
-      ended()
+      session.drop?.()
     }
     socket.closed?.then(end, end)
   }
@@ -1642,9 +1643,10 @@ function mysqlSession(socket, login) {
     await run('COMMIT')
     return JSON.stringify(counts)
   }
-  return {
+  const session = {
     born: Date.now(),
-    ended: over,
+    // What to do if the connection ends while it waits.
+    drop: undefined,
     async login() {
       await mysqlLogin(receive, send, login, protect)
       ready = true
@@ -1678,6 +1680,7 @@ function mysqlSession(socket, login) {
       try { socket.close()?.catch(() => {}) } catch {}
     },
   }
+  return session
 }
 
 const mysqlEnd = packet => packet[0] === 0xfe && packet.length < 9
