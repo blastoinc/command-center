@@ -1,7 +1,8 @@
 // Browser sign-in through Blasto Core, the only account store. Core owns the sessions, so this Worker stores none.
 // The program decides every step and reply. This file holds the credentials and calls Core with them.
-import {bearerClaims,coreFetch,decode,envFacts,personFacts,project,requireValid,revoke,revoked,settings,verifyToken,
+import {bearerClaims,coreCall,coreFetch,decode,envFacts,personFacts,project,requireValid,revoke,revoked,settings,verifyToken,
   type Claims,type SsoConfig} from './sso.ts'
+import {call} from './services'
 import {decide,invokeProfile,isReply,json,names,send,type Reply} from './blasto-runtime'
 
 const utf8=new TextEncoder()
@@ -22,15 +23,11 @@ async function verifyTurnstile(request:Request,env:SsoConfig,token:string,hostna
   let ok=false
   let result:Claims={}
   try {
-    const ip=request.headers.get('CF-Connecting-IP')
-    const response=await fetch(names().identity.turnstile,{method:'POST',redirect:'error',
-      signal:AbortSignal.timeout(names().identity.timeout_ms),headers:{'content-type':'application/x-www-form-urlencoded'},
-      body:new URLSearchParams({secret:env.TURNSTILE_SECRET_KEY!.trim(),response:token,...(ip&&{remoteip:ip})})})
-    if(response.ok) {
-      const {success,hostname:host,action}=await response.json() as Claims
-      result={success,hostname:host,action}
-      ok=true
-    }
+    const {data}=await call<{data:Claims}>('turnstile.check',{address:request.headers.get('CF-Connecting-IP')??''},
+      {TURNSTILE_SECRET_KEY:env.TURNSTILE_SECRET_KEY!.trim(),TURNSTILE_RESPONSE:token})
+    const {success,hostname:host,action}=data
+    result={success,hostname:host,action}
+    ok=true
   } catch {}
   return decide<Step>('identity.challenge',{ok,result,hostname})
 }
@@ -135,6 +132,9 @@ export async function browserSession(request:Request,env:SsoConfig) {
   const claims=await browserClaims(request,env)
   return claims&&project(claims)
 }
+/** Best effort. This Worker already refuses the session. */
+const endSession=(env:SsoConfig,sid:string)=>coreCall<null>(env,'core.revoke',{},
+  {SESSION:sid,CORE_SSO_CLIENT_SECRET:env.CORE_SSO_CLIENT_SECRET}).catch(()=>{})
 async function refusal(response:Response,password=false) {
   const {error}=await response.json().catch(()=>({})) as {error?:string}
   return send(decide<Reply>('identity.refusal',{error,password}))
@@ -201,7 +201,7 @@ async function login(request:Request,url:URL,env:SsoConfig,cookies:string[]) {
   const {sid,access_token}=await response.json() as {sid:string,access_token:string}
   const claims=await introspect(env,sid)
   if(!claims) {
-    await post(env,'/revoke',{token:sid}).catch(()=>{})
+    await endSession(env,sid)
     return reason('access_denied')
   }
   const {cookie,body:reply}=decide<{cookie:boolean,body:object}>('identity.signedin',{surface,claims:personFacts(claims)})
@@ -216,7 +216,7 @@ async function logout(request:Request,url:URL,env:SsoConfig,cookies:string[]) {
     if(typeof sid!=='string') return
     revoke(sid)
     // Best effort. The browser also ends its Core session at logout_url.
-    await post(env,'/revoke',{token:sid}).catch(()=>{})
+    await endSession(env,sid)
   }))
   cookies.push(setCookie('session','',{clear:true}))
   return send(decide<Reply>('identity.logout',{env:envFacts(env),origin:url.origin}))
@@ -239,7 +239,7 @@ const themeField=(value:unknown)=>typeof value==='string'?JSON.stringify(value):
  * An older, refusing or unreachable Core returns synced false, so the browser keeps its own copy. */
 export async function profileTheme(route:'theme-read'|'theme-write',request:Request,env:SsoConfig,legacy:()=>Promise<unknown>) {
   let sid:unknown
-  const {browser,base}=settings(env)
+  const {browser}=settings(env)
   if(browser) {
     try {
       const claims=await callerClaims(request,env)
@@ -261,12 +261,11 @@ export async function profileTheme(route:'theme-read'|'theme-write',request:Requ
   }
   let saved='null'
   if(typeof sid==='string') try {
-    const response=await coreFetch(env,new Request(base+'/api/profile/theme',{method:request.method,redirect:'error',
-      headers:{authorization:'Bearer '+sid,...(write&&{'content-type':'application/json'})},
-      body:write?JSON.stringify({theme_preference:JSON.parse(theme)}):undefined,
-      signal:AbortSignal.timeout(names().identity.timeout_ms)}))
-    if(response.ok) saved=themeField((await response.json() as Claims|null)?.theme_preference)
-  } catch {}
+    const profile=await coreCall<Claims|null>(env,write?'theme.save':'theme.read',write?{theme:JSON.parse(theme)}:{},{SESSION:sid})
+    saved=themeField(profile?.theme_preference)
+  } catch(e) {
+    if((e as {status?:number}).status===503) throw e
+  }
   return json(JSON.parse(invokeProfile('result',theme,saved)))
 }
 

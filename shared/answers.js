@@ -26,6 +26,8 @@ const reply=shape({status:x=>Number.isInteger(x)&&x>=200&&x<=599,body:object});
 const refusal=x=>reply(x)&&x.status>=400;
 const passed=either(none,refusal);
 /** Settings answer with their values, or with the message of a startup error. */
+/** What another service sent, or why the call failed. */
+const fetched=check=>either(shape({data:check}),shape({error:filled}));
 const setting=(required={})=>either(x=>shape(required)(x)&&!Object.hasOwn(x,'error'),shape({error:filled}));
 
 const principal=shape({tenant_id:filled,user_id:filled,role:filled,store_ids:texts,team_ids:texts,permissions:texts,account:flag},
@@ -71,7 +73,7 @@ const answers={
   catalog:shape({context:list(filled),access:shape({permissions:texts,roles:record(texts)}),bots:shape({categories:texts,actions:record(filled)}),
     rules:record(texts),trust:shape({base:filled,flags:texts,routes:record(texts)}),surfaces:texts,model:filled,
     identity:shape({native_clients:list(filled),session_cookie:filled,state_cookie:filled,cooldown_cookie:filled,callback:filled,scope:filled,app:filled,
-      turnstile:filled,body_limit:count,check_ms:count,ended_ms:count,timeout_ms:count})}),
+      body_limit:count,check_ms:count,ended_ms:count,timeout_ms:count})}),
 
   'memory.import.rules':either(refusal,shape({request:count,upload:count,paste:count,unpacked:count,files:count,
     maxItems:count,maxFacts:count,batch:count,patterns:shape(Object.fromEntries(
@@ -233,6 +235,8 @@ const answers={
   'mail.send':setting(),
   'admin.checkin':either(shape({status:count},{signed:filled}),shape({error:filled})),
   'license.open':either(shape({manifest:filled}),shape({error:filled})),
+  'core.discovery':fetched(object),'core.keys':fetched(object),'core.revoke':fetched(none),'theme.read':fetched(any),'theme.save':fetched(any),
+  'turnstile.check':fetched(any),'peer.send':fetched(any),
   'object.get':either(shape({state:word('missing','empty')}),shape({state:word('found'),file:filled}),shape({error:filled})),
   'object.put':setting(),'object.delete':setting(),
   'store.prepare':setting(),'store.stage':setting(),'store.save':setting(),'store.license':setting(),

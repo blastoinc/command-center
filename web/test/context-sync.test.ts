@@ -28,7 +28,7 @@ async function setup(){
     expect(request.url).toBe(peers[app+'_url']+'/api/context/system/sync')
     expect(request.headers.get('Authorization')).toBe('Bearer '+tokens[app+'_token'])
     expect(request.headers.has('cookie')).toBe(false)
-    expect(request.redirect).toBe('error')
+    expect(request.redirect).not.toBe('follow')
     const body=await request.json()
     posted.push({app,body})
     return reply(app,body)
@@ -237,11 +237,19 @@ it('counts what a peer acknowledged when it withholds the personal entries',asyn
 })
 
 it('merges replies only for the bound user and tenant, preserving concurrent edits and legacy personal support',async()=>{
-  const {owner,connect,reply}=await setup()
+  const {owner,connect,reply,peers,posted}=await setup()
   await connect()
   const sync=()=>owner('/sync',{peer:'core'})
   reply.mockImplementation(async()=>Response.json({ok:true,user_ref:'other',entries:[own]}))
   expect((await sync()).results).toMatchObject([{app:'core',ok:false}])
+  // A redirect, a refusal and a reply that is not JSON all fail, and the token goes nowhere else.
+  for(const answer of [new Response(null,{status:302,headers:{location:peers.vibe_url+'/api/context/system/sync'}}),
+    Response.json({ok:true,user_ref:'alice',entries:[own]},{status:500}),new Response('<p>Busy</p>')]){
+    posted.length=0
+    reply.mockImplementation(async()=>answer)
+    expect((await sync()).results).toMatchObject([{app:'core',ok:false}])
+    expect(posted.map(x=>x.app)).toEqual(['core'])
+  }
   expect((await owner()).entries).toEqual([])
   reply.mockImplementation(async()=>Response.json({ok:true,user_ref:'alice',entries:[own]}))
   expect(await sync()).toMatchObject({unsupported_scopes:['global'],entries:[{id:own.id}]})

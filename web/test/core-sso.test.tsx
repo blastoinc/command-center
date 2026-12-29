@@ -278,11 +278,18 @@ describe('browser sign-in through Core',()=>{
   })
   it('uses the CORE binding instead of the network',async()=>{
     const {env,signIn,network,answer}=sso
-    const binding=vi.fn(answer)
-    env.CORE={fetch:binding}
-    expect(await signIn()).not.toBe('')
-    expect(binding.mock.calls.map(([request])=>new URL(request.url).pathname)).toEqual(['/token',
-      '/.well-known/openid-configuration','/.well-known/jwks.json','/introspect'])
+    const paths:string[]=[]
+    env.CORE={fetch:async(input,init)=>{
+      const request=new Request(input,init)
+      paths.push(new URL(request.url).pathname)
+      return answer(request)
+    }}
+    const cookie=await signIn()
+    expect(cookie).not.toBe('')
+    expect(paths).toEqual(['/token','/.well-known/openid-configuration','/.well-known/jwks.json','/introspect'])
+    expect((await sso.send('/api/auth/logout',{},{cookie})).status).toBe(200)
+    expect(paths.at(-1)).toBe('/revoke')
+    expect(sso.calls.at(-1)?.data).toEqual({client_id:client,token:sso.sid,client_secret:sso.secret})
     expect(network).not.toHaveBeenCalled()
   })
 })

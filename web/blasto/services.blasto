@@ -2,6 +2,7 @@ import { Facts, fail } from "./facts.blasto";
 import { fileFound, fileProblem, readFile, removeFile, writeFile } from "./files.blasto";
 import { licenseCheckin, licenseOpen } from "./licenses.blasto";
 import { sendMail } from "./mail.blasto";
+import { coreDocument, coreRevoke, peerSend, themeRead, themeSave, turnstileCheck } from "./signin.blasto";
 import { Rows, saveList, stageList, tenantStore } from "./tenants.blasto";
 
 // Calls to other services. The rules in main.blasto decide first. The host keeps every
@@ -10,6 +11,13 @@ function decide(op: string, f: Facts, file: string): string {
     if (op === "mail.send") return sendMail(f);
     if (op === "admin.checkin") return licenseCheckin(f);
     if (op === "license.open") return licenseOpen(f);
+    if (op === "core.discovery") return coreDocument(f, "/.well-known/openid-configuration");
+    if (op === "core.keys") return coreDocument(f, "/.well-known/jwks.json");
+    if (op === "core.revoke") return coreRevoke(f);
+    if (op === "theme.read") return themeRead(f);
+    if (op === "theme.save") return themeSave(f);
+    if (op === "turnstile.check") return turnstileCheck(f);
+    if (op === "peer.send") return peerSend(f, file);
     if (op === "object.get") return readFile(f);
     if (op === "object.put") return writeFile(f, file);
     if (op === "object.delete") return removeFile(f);
@@ -55,6 +63,13 @@ test(ask("admin.checkin", '"/checkin":"shttp://admin.test/a","/tenant":"sa","/bo
 function unsigned(license: string): string { return ask("license.open", '"/public_key":"s","/signed":"s' + license + '"'); }
 function broken(): string { return '{"ok":{"error":"License: the license is not valid"}}'; }
 test((unsigned("") === broken() && unsigned("e30") === broken() && unsigned("e30.e30") === broken() && unsigned("e30.e30.e30") === broken()) === true);
+
+function core(bound: string): string { return '"/base":"shttps://core.test","/client":"scommand-center","/bound":"' + bound + '"'; }
+function tries(op: string): boolean { return ask(op, core("b0")) === offline("Core") && ask(op, core("b1")) === offline("Core"); }
+test((tries("core.discovery") && tries("core.keys") && tries("core.revoke") && tries("theme.read") && tries("theme.save")) === true);
+test(ask("theme.read", '"/base":"shttp://core.test","/bound":"b0"') === '{"ok":{"error":"Core: use https:// when a request carries a secret"}}');
+test(ask("turnstile.check", '"/address":"s192.0.2.1"') === offline("Turnstile"));
+test(ask("turnstile.check", '"/address":"s"') === offline("Turnstile"));
 
 function facts(entries: string): Facts {
     const f: Facts = JSON.parse('{"a":{' + entries + '},"b":{},"c":{},"d":{},"e":{},"f":{},"g":{},"h":{},"i":{},"j":{},"k":{},"l":{},"m":{},"n":{},"o":{},"p":{}}');

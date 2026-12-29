@@ -1,9 +1,10 @@
-// Token checks for Blasto Core. The program judges every header, key and claim. This file
-// fetches keys and runs WebCrypto. It never passes a token, session ID or secret to the program.
+// Token checks for Blasto Core. The program fetches the public keys and judges every header, key
+// and claim. This file runs WebCrypto, because a token, session ID or secret never reaches the program.
 import {decide,names} from './blasto-runtime'
 import {site} from './local'
+import {call} from './services'
 
-export type Binding = {fetch(request:Request):Promise<Response>}
+export type Binding = {fetch(input:RequestInfo|URL,init?:RequestInit):Promise<Response>}
 export type SsoConfig = {
   SSO_CLIENT_ID?:string, SSO_ISSUER_URL?:string
   CORE_SSO_URL?:string, CORE_SSO_CLIENT_ID?:string, CORE_SSO_CLIENT_SECRET?:string
@@ -58,17 +59,17 @@ export function revoke(sid:string) {
 }
 export const revoked=(sid:unknown)=>typeof sid==='string' && ended.has(sid)
 
-async function metadata(config:SsoConfig,url:string) {
-  const response=await coreFetch(config,new Request(url,{redirect:'error',
-    signal:AbortSignal.timeout(names().identity.timeout_ms)}))
-  requireValid(response.ok)
-  return await response.json() as Claims
+/** One call to Core by the program. Session IDs and secrets go in secrets, which only the host reads. */
+export async function coreCall<T=Claims>(config:SsoConfig,op:string,facts:object={},secrets:object={}) {
+  const {base,client}=settings(config)
+  const bound=Boolean(config.CORE_SSO_URL&&config.CORE)
+  return (await call<{data:T}>(op,{base,client,bound,...facts},{...secrets,CORE:config.CORE})).data
 }
 
 /** The claims of a current token that the issuer signed for this app, or for a native app if allowed. */
 export async function verifyToken(token:string,config:SsoConfig,type?:string,native=false) {
   const env=envFacts(config)
-  const {issuer,base}=settings(config)
+  const {issuer}=settings(config)
   decide('identity.issuer',{env,native,url:site(new URL(issuer))})
   const parts=token.split('.')
   requireValid(parts.length===3)
@@ -76,9 +77,9 @@ export async function verifyToken(token:string,config:SsoConfig,type?:string,nat
   const header={alg,kid,crit,b64,typ}
   decide('identity.header',{header,type})
   const signature=decode(parts[2])
-  const {issuer:named,jwks_uri}=await metadata(config,base+'/.well-known/openid-configuration')
+  const {issuer:named,jwks_uri}=await coreCall(config,'core.discovery')
   decide('identity.discovery',{env,discovery:{issuer:named,jwks_uri}})
-  const {keys}=await metadata(config,base+'/.well-known/jwks.json')
+  const {keys}=await coreCall(config,'core.keys')
   const jwk=(keys as JsonWebKey[])[decide<number>('identity.key',{header,keys:Array.isArray(keys)?
     keys.map(key=>key&&{kid:key.kid,use:key.use,alg:key.alg,kty:key.kty,crv:key.crv}):undefined})]
   const rsa=alg==='RS256'

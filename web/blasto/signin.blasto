@@ -1,0 +1,100 @@
+import { postForm, postJson, requestJson } from "blasto:http";
+import { minify } from "blasto:json";
+import { Facts, done, isTrue, object, pair, text, textPair } from "./facts.blasto";
+
+// Calls to Core, Turnstile and the other Blasto apps. identity.blasto and system-context.blasto
+// decide what an answer means. The host adds every session ID, token and secret to the request.
+// A call follows no redirect, and any status outside 200 to 299 is a failure.
+export function callAnswer(json: string): string { return done(object([pair("data", json)])); }
+export function callFailed(service: string, reason: string): string { return done(object([textPair("error", service + ": " + reason)])); }
+
+// The issuer and its public keys. Core can run in the same Cloudflare account, behind a binding.
+export function coreDocument(f: Facts, path: string): string {
+    const url = text(f, "/base") + path;
+    if (isTrue(f, "/bound")) {
+        if (const json = requestJson("GET", url, "", { serviceBinding: "CORE", timeoutMs: 10000 })) {
+            return callAnswer(json);
+        } else (const reason) {
+            return callFailed("Core", reason);
+        }
+    }
+    if (const json = requestJson("GET", url, "", { timeoutMs: 10000 })) {
+        return callAnswer(json);
+    } else (const reason) {
+        return callFailed("Core", reason);
+    }
+}
+
+// End one Core session. SESSION and CORE_SSO_CLIENT_SECRET stay on the host.
+export function coreRevoke(f: Facts): string {
+    const url = text(f, "/base") + "/revoke";
+    const fields = object([textPair("client_id", text(f, "/client"))]);
+    if (isTrue(f, "/bound")) {
+        if (const reply = postForm(url, fields, { bodyEnv: { token: "SESSION", client_secret: "CORE_SSO_CLIENT_SECRET" }, serviceBinding: "CORE", timeoutMs: 10000 })) {
+            return callAnswer("null");
+        } else (const reason) {
+            return callFailed("Core", reason);
+        }
+    }
+    if (const reply = postForm(url, fields, { bodyEnv: { token: "SESSION", client_secret: "CORE_SSO_CLIENT_SECRET" }, timeoutMs: 10000 })) {
+        return callAnswer("null");
+    } else (const reason) {
+        return callFailed("Core", reason);
+    }
+}
+
+// The theme on the caller's Core profile.
+export function themeRead(f: Facts): string {
+    const url = text(f, "/base") + "/api/profile/theme";
+    if (isTrue(f, "/bound")) {
+        if (const json = requestJson("GET", url, "", { bearerEnv: "SESSION", serviceBinding: "CORE", timeoutMs: 10000 })) {
+            return callAnswer(json);
+        } else (const reason) {
+            return callFailed("Core", reason);
+        }
+    }
+    if (const json = requestJson("GET", url, "", { bearerEnv: "SESSION", timeoutMs: 10000 })) {
+        return callAnswer(json);
+    } else (const reason) {
+        return callFailed("Core", reason);
+    }
+}
+// Save a theme that profile/main.blasto accepted.
+export function themeSave(f: Facts): string {
+    const url = text(f, "/base") + "/api/profile/theme";
+    const body = object([textPair("theme_preference", text(f, "/theme"))]);
+    if (isTrue(f, "/bound")) {
+        if (const json = requestJson("PUT", url, body, { bearerEnv: "SESSION", serviceBinding: "CORE", timeoutMs: 10000 })) {
+            return callAnswer(json);
+        } else (const reason) {
+            return callFailed("Core", reason);
+        }
+    }
+    if (const json = requestJson("PUT", url, body, { bearerEnv: "SESSION", timeoutMs: 10000 })) {
+        return callAnswer(json);
+    } else (const reason) {
+        return callFailed("Core", reason);
+    }
+}
+
+// Ask Cloudflare whether a person passed the Turnstile check.
+export function turnstileCheck(f: Facts): string {
+    const address = text(f, "/address");
+    const fields = object([address === "" ? "" : textPair("remoteip", address)]);
+    if (const reply = postForm("https://challenges.cloudflare.com/turnstile/v0/siteverify", fields,
+        { bodyEnv: { secret: "TURNSTILE_SECRET_KEY", response: "TURNSTILE_RESPONSE" }, timeoutMs: 10000 })) {
+        const json = minify(reply) ?? "";
+        return json === "" ? callFailed("Turnstile", "the reply is not JSON") : callAnswer(json);
+    } else (const reason) {
+        return callFailed("Turnstile", reason);
+    }
+}
+
+// Share memory with one connected app. The body can be long, so it arrives apart from the facts.
+export function peerSend(f: Facts, body: string): string {
+    if (const json = postJson(text(f, "/url"), body, { bearerEnv: "PEER_TOKEN", timeoutMs: 10000 })) {
+        return callAnswer(json);
+    } else (const reason) {
+        return callFailed("App", reason);
+    }
+}
