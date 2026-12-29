@@ -27,12 +27,21 @@ export function s3(env:NodeJS.ProcessEnv):Objects{
   const send=async(key:string,data?:Uint8Array)=>{
     const {link}=await go<{link:string}>('object.link',key,{save:data!==undefined})
     let status:number,body:Uint8Array
+    // A stalled server cannot hold a transfer open. Each part gets 60 seconds and 1 more for every 100 KB.
+    const stop=new AbortController()
+    let timer:ReturnType<typeof setTimeout>|undefined
+    const allow=(bytes:number)=>{
+      if(timer) clearTimeout(timer)
+      timer=setTimeout(()=>stop.abort(),Math.min(60_000+bytes/100,2**31-1))
+    }
     try{
-      const response=await fetch(link,{method:data?'PUT':'GET',body:data&&Uint8Array.from(data),redirect:'manual'})
+      allow(data?.length??0)
+      const response=await fetch(link,{method:data?'PUT':'GET',body:data&&Uint8Array.from(data),redirect:'manual',signal:stop.signal})
+      allow(Number(response.headers.get('Content-Length'))||0)
       status=response.status
       body=new Uint8Array(await response.arrayBuffer())
     // The original error can hold the link, which works like a password.
-    }catch{throw Error('Object storage: the transfer failed')}
+    }catch{throw Error('Object storage: the transfer failed')}finally{if(timer) clearTimeout(timer)}
     const reply=status===200?'':new TextDecoder().decode(body.subarray(0,4096))
     const {state}=await go<{state:string}>('object.reply',key,{status,reply})
     if(state==='done') return body

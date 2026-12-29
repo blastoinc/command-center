@@ -83,6 +83,21 @@ it('keeps files in an S3 bucket with signed path-style requests',async()=>{
   // A link works like a password, so no error shows it.
   send.mockImplementation(async at=>{throw new TypeError('cannot reach '+at)})
   await expect(store.get('a')).rejects.toThrow(/^Object storage: the transfer failed$/)
+  // A server that stops answering ends the transfer after 60 seconds, or later for a large file.
+  vi.useFakeTimers({toFake:['setTimeout','clearTimeout']})
+  try{
+    let waited=0
+    send.mockImplementation((_,init)=>new Promise((_,reject)=>{
+      const signal=init!.signal!
+      signal.addEventListener('abort',()=>reject(signal.reason))
+      queueMicrotask(()=>{while(!signal.aborted&&waited<1000){vi.advanceTimersByTime(1000);waited++}})
+    }))
+    await expect(store.get('a')).rejects.toThrow('the transfer failed')
+    expect(waited).toBe(60)
+    waited=0
+    await expect(store.put('a',new Uint8Array(1_000_000))).rejects.toThrow('the transfer failed')
+    expect(waited).toBe(70)
+  }finally{vi.useRealTimers()}
   expect(()=>s3({S3_BUCKET:'files'})).toThrow('Missing S3 configuration')
   // Without an endpoint the files go to Amazon.
   send.mockClear()
