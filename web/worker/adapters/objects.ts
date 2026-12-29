@@ -13,27 +13,22 @@ export function disk(root:string):Objects{
     delete:key=>rm(file(key),{force:true})
   }
 }
-// A file travels to and from the program as base64 text, so its size is limited.
-const largest=3*1024*1024-64
 /** Files that web/blasto/files.blasto keeps in a bucket. */
 export function s3(env:NodeJS.ProcessEnv):Objects{
   const {S3_ACCESS_KEY:access,S3_SECRET_KEY:secret,S3_BUCKET:bucket,S3_REGION:region='us-east-1',S3_ENDPOINT:endpoint}=env
   const settings={AWS_REGION:region,AWS_ACCESS_KEY_ID:access,AWS_SECRET_ACCESS_KEY:secret,
     ...(endpoint?{S3_ENDPOINT_URL:new URL(endpoint).origin}:{})}
   configure('adapter.bucket',{access:Boolean(access),secret:Boolean(secret),bucket:Boolean(bucket)})
-  const go=(op:string,key:string,file?:string)=>{
-    configure('adapter.key',{key})
-    return call<{state?:string,file?:string}>(op,{bucket,key},settings,file)
+  const go=(op:string,key:string,data?:Uint8Array)=>{
+    configure('adapter.key',{key,bytes:data?.length})
+    return call<{state?:string,file?:string}>(op,{bucket,key},settings,data&&Buffer.from(data).toString('base64'))
   }
   return {
     async get(key){
       const {state,file=''}=await go('object.get',key)
       return state==='missing'?null:new Uint8Array(Buffer.from(file,'base64'))
     },
-    async put(key,data){
-      if(data.length>largest) throw Error('Object storage: the file is too large')
-      await go('object.put',key,Buffer.from(data).toString('base64'))
-    },
+    async put(key,data){await go('object.put',key,data)},
     async delete(key){await go('object.delete',key)}
   }
 }

@@ -1,4 +1,4 @@
-import { Facts, allow, done, flag, isTrue, object, pair, readWhole, text, textPair, truthy } from "./facts.blasto";
+import { Facts, allow, done, flag, isTrue, number, object, pair, readWhole, text, textPair, truthy } from "./facts.blasto";
 import { storageError } from "./edge.blasto";
 
 // Rules for the storage, object and mail adapters and the native server. The host opens the
@@ -37,9 +37,11 @@ export function bucketReady(f: Facts): string {
     if (!isTrue(f, "/access") || !isTrue(f, "/secret") || !isTrue(f, "/bucket")) return storageError("Missing S3 configuration");
     return done("{}");
 }
+// A file travels to and from files.blasto as base64 text, so its size is limited.
 export function objectKey(f: Facts): string {
     let parts: string[] = text(f, "/key").split("/");
-    return parts.some(part => part === "." || part === "..") ? storageError("Invalid object key") : done("{}");
+    if (parts.some(part => part === "." || part === "..")) return storageError("Invalid object key");
+    return number(f, "/bytes") > 3145664.0 ? storageError("Object storage: the file is too large") : done("{}");
 }
 
 // A sign-in or the submission port requires STARTTLS unless the connection already uses TLS.
