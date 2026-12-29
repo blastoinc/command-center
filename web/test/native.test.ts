@@ -43,14 +43,20 @@ it('keeps files in an S3 bucket with signed path-style requests',async()=>{
   const send=vi.fn(async(at:string|URL|Request,init?:RequestInit)=>{
     const sent=new Request(at,init),url=new URL(sent.url),headers=sent.headers
     const body=new Uint8Array(await sent.arrayBuffer())
-    // Work out the signature again from what arrived, as a real server does.
-    const [,scope,names,signature]=headers.get('authorization')!.match(/^AWS4-HMAC-SHA256 Credential=reader\/(\S+), SignedHeaders=(\S+), Signature=([a-f0-9]{64})$/)!
+    // Work out the signature again from what arrived, as a real server does. Links carry theirs in the address.
+    const link=url.searchParams.has('X-Amz-Signature')
+    const [,scope,names,signature]=link
+      ?['',url.searchParams.get('X-Amz-Credential')!.replace('reader/',''),'host',url.searchParams.get('X-Amz-Signature')]
+      :headers.get('authorization')!.match(/^AWS4-HMAC-SHA256 Credential=reader\/(\S+), SignedHeaders=(\S+), Signature=([a-f0-9]{64})$/)!
+    expect(link).toBe(sent.method!=='DELETE')
     const hash=createHash('sha256').update(body).digest('hex')
-    const claimed=headers.get('x-amz-content-sha256')!
-    if(claimed!=='UNSIGNED-PAYLOAD') expect(claimed).toBe(hash)
-    const canonical=[sent.method,url.pathname,'',...names.split(';').map(name=>name+':'+(name==='host'?url.host:headers.get(name))),'',names,claimed].join('\n')
-    const text=['AWS4-HMAC-SHA256',headers.get('x-amz-date'),scope,createHash('sha256').update(canonical).digest('hex')].join('\n')
-    const key=scope.split('/').reduce<string|Buffer>((last,part)=>mac(last,part),'AWS4'+secret)
+    const claimed=link?'UNSIGNED-PAYLOAD':headers.get('x-amz-content-sha256')!
+    if(link) expect(url.searchParams.get('X-Amz-Expires')).toBe('60')
+    else if(claimed!=='UNSIGNED-PAYLOAD') expect(claimed).toBe(hash)
+    const query=url.search.slice(1).split('&').filter(part=>!part.startsWith('X-Amz-Signature=')).sort().join('&')
+    const canonical=[sent.method,url.pathname,query,...names!.split(';').map(name=>name+':'+(name==='host'?url.host:headers.get(name))),'',names,claimed].join('\n')
+    const text=['AWS4-HMAC-SHA256',link?url.searchParams.get('X-Amz-Date'):headers.get('x-amz-date'),scope,createHash('sha256').update(canonical).digest('hex')].join('\n')
+    const key=scope!.split('/').reduce<string|Buffer>((last,part)=>mac(last,part),'AWS4'+secret)
     expect(signature).toBe(mac(key,text).toString('hex'))
     if(sent.method==='PUT') saved.set(url.pathname,body)
     if(sent.method==='DELETE') saved.delete(url.pathname)
@@ -60,7 +66,7 @@ it('keeps files in an S3 bucket with signed path-style requests',async()=>{
   })
   vi.stubGlobal('fetch',send)
   const store=s3({S3_ENDPOINT:'http://storage.test:9000',S3_BUCKET:'files',S3_ACCESS_KEY:'reader',S3_SECRET_KEY:secret})
-  const large=Uint8Array.from({length:3*1024*1024-64},(_,i)=>i*31>>3)
+  const large=Uint8Array.from({length:17*1024*1024},(_,i)=>i*31>>3)
   for(const data of [Uint8Array.of(0,255,10,13),new Uint8Array(),large]){
     await store.put('a/b c',data)
     expect(Buffer.from((await store.get('a/b c'))!).equals(data)).toBe(true)
@@ -70,15 +76,30 @@ it('keeps files in an S3 bucket with signed path-style requests',async()=>{
   expect(await store.get('a/b c')).toBeNull()
   const calls=send.mock.calls.length
   await expect(store.get('a/../b')).rejects.toThrow('Invalid object key')
-  await expect(store.put('big',new Uint8Array(large.length+1))).rejects.toThrow('Object storage: the file is too large')
   expect(send.mock.calls.length).toBe(calls)
-  send.mockResolvedValue(new Response('<Error><Code>AccessDenied</Code></Error>',{status:403}))
-  await expect(store.get('a')).rejects.toThrow('Object storage: ')
+  send.mockImplementation(async()=>new Response('<Error><Code>AccessDenied</Code></Error>',{status:403}))
+  await expect(store.get('a')).rejects.toThrow('Object storage: the server answered with HTTP 403 AccessDenied')
+  await expect(store.put('a',large)).rejects.toThrow('AccessDenied')
+  // A link works like a password, so no error shows it.
+  send.mockImplementation(async at=>{throw new TypeError('cannot reach '+at)})
+  await expect(store.get('a')).rejects.toThrow(/^Object storage: the transfer failed$/)
+  // A server that stops answering ends the transfer after 60 seconds, or later for a large file.
+  const limits:number[]=[],wait=setTimeout
+  vi.stubGlobal('setTimeout',(run:()=>void,ms=0)=>{if(ms>=60_000) limits.push(ms);return wait(run,ms>=60_000?0:ms)})
+  const stall=(signal:AbortSignal)=>new Promise<never>((_,reject)=>signal.addEventListener('abort',()=>reject(signal.reason)))
+  send.mockImplementation((_,init)=>stall(init!.signal!))
+  await expect(store.get('a')).rejects.toThrow('the transfer failed')
+  await expect(store.put('a',new Uint8Array(1_000_000))).rejects.toThrow('the transfer failed')
+  expect(limits).toEqual([60_000,70_000])
+  // The same goes for a reply that starts and then stops.
+  send.mockImplementation(async(_,init)=>Object.assign(new Response(null,{headers:{'Content-Length':'2000000'}}),{arrayBuffer:()=>stall(init!.signal!)}))
+  await expect(store.get('a')).rejects.toThrow('the transfer failed')
+  expect(limits.slice(2)).toEqual([60_000,80_000])
   expect(()=>s3({S3_BUCKET:'files'})).toThrow('Missing S3 configuration')
   // Without an endpoint the files go to Amazon.
   send.mockClear()
   await expect(s3({S3_BUCKET:'files',S3_ACCESS_KEY:'reader',S3_SECRET_KEY:secret,S3_REGION:'eu-west-1'}).get('a')).rejects.toThrow()
-  expect(new Request(send.mock.calls[0][0]).url).toBe('https://s3.eu-west-1.amazonaws.com/files/a')
+  expect(new Request(send.mock.calls[0][0]).url.split('?')[0]).toBe('https://s3.eu-west-1.amazonaws.com/files/a')
 })
 it('sends SMTP mail, rejects header injection and keeps a password from an unencrypted server',async()=>{
   const received:string[]=[]

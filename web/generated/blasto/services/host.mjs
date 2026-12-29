@@ -464,6 +464,23 @@ async function host_sign(sign, env) {
   }
   const url = new URL(base.replace(/\/+$/, '') + path)
   const time = new Date().toISOString().replace(/[:-]|\.\d{3}/g, '')
+  const scope = `${time.slice(0, 8)}/${region}/${service}/aws4_request`
+  const signature = async (text) => {
+    let signer = encoder.encode('AWS4' + secret)
+    for (const part of scope.split('/')) signer = await hmac(signer, part)
+    return hex(await hmac(signer, `AWS4-HMAC-SHA256\n${time}\n${scope}\n${await hash(encoder.encode(text))}`))
+  }
+  if (request.action === 'link') {
+    // Put the signature in the address, so another program can send the file.
+    const encode = (text) => encodeURIComponent(text).replace(/[!'()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase())
+    const query = [
+      'X-Amz-Algorithm=AWS4-HMAC-SHA256', `X-Amz-Credential=${encode(`${id}/${scope}`)}`,
+      `X-Amz-Date=${time}`, url.search.slice(1),
+      ...(token ? [`X-Amz-Security-Token=${encode(token)}`] : []), 'X-Amz-SignedHeaders=host',
+    ].join('&')
+    const text = [request.method, url.pathname, query, `host:${url.host}\n`, 'host', 'UNSIGNED-PAYLOAD'].join('\n')
+    return `=${url.origin}${url.pathname}?${query}&X-Amz-Signature=${await signature(text)}`
+  }
   const sent = blastoRestSent(request.body)
   const body = await hash(typeof sent === 'string' ? encoder.encode(sent) : sent)
   const added = [['X-Amz-Date', time], ['X-Amz-Content-Sha256', body]]
@@ -483,13 +500,9 @@ async function host_sign(sign, env) {
     ? url.pathname
     : url.pathname.split('/').map(encodeURIComponent).join('/')
   const text = [request.method, folder, url.search.slice(1), lines, names.join(';'), body].join('\n')
-  const scope = `${time.slice(0, 8)}/${region}/${service}/aws4_request`
-  let signer = encoder.encode('AWS4' + secret)
-  for (const part of scope.split('/')) signer = await hmac(signer, part)
-  const signature = hex(await hmac(signer, `AWS4-HMAC-SHA256\n${time}\n${scope}\n${await hash(encoder.encode(text))}`))
   added.push([
     'Authorization',
-    `AWS4-HMAC-SHA256 Credential=${id}/${scope}, SignedHeaders=${names.join(';')}, Signature=${signature}`,
+    `AWS4-HMAC-SHA256 Credential=${id}/${scope}, SignedHeaders=${names.join(';')}, Signature=${await signature(text)}`,
   ])
   return host_rest({ ...request, path, defaultBase: base, baseEnv: '', extra: [...request.extra, ...added] }, env)
 }
@@ -536,7 +549,13 @@ async function host_http(request, env, run) {
         ? String(new URLSearchParams([[name, secret]]))
         : `${JSON.stringify(name)}:${JSON.stringify(secret)}`)
     }
-    if (bytes) bytes = new Uint8Array([...new TextEncoder().encode(fields.join('&') + '&'), ...bytes])
+    if (bytes) {
+      const first = new TextEncoder().encode(fields.join('&') + '&')
+      const all = new Uint8Array(first.length + bytes.length)
+      all.set(first)
+      all.set(bytes, first.length)
+      bytes = all
+    }
     else if (request.form) bodyText = [...fields, ...bodyText ? [bodyText] : []].join('&')
     else bodyText = `{${fields}${bodyText === '{}' ? '' : ','}${bodyText.slice(1)}`
   }

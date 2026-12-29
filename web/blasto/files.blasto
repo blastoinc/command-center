@@ -1,27 +1,49 @@
-import { delete as removeObject, getBytes, put } from "blasto:s3";
-import { Facts, done, object, text, textPair } from "./facts.blasto";
+import { delete as removeObject, link } from "blasto:s3";
+import { Facts, done, isTrue, number, object, text, textPair } from "./facts.blasto";
 
 // Files in an S3 bucket. adapter.bucket and adapter.key have checked the settings and the name.
-// A file travels as base64 text. It is printed alone, because joining long text would stop the program.
+// The host sends or reads each file with a link that works for one file and one minute, so a file never
+// passes through this program and can have any size.
 export function fileState(state: string): string { return done(object([textPair("state", state)])); }
-export function fileFound(file: string): string { return file === "" ? fileState("empty") : file; }
 export function fileProblem(reason: string): string {
     return reason === "no object is saved under this key" ? fileState("missing") : done(object([textPair("error", "Object storage: " + reason)]));
 }
 
-export function readFile(f: Facts): string {
-    if (const file = getBytes(text(f, "/bucket"), text(f, "/key"), { timeoutMs: 60000, allowHttp: true })) {
-        return fileFound(file);
+export function signed(address: string): string { return done(object([textPair("link", address)])); }
+
+// Making a link sends nothing. Anyone who has it can use it, so the host never logs it.
+export function linkFile(f: Facts): string {
+    if (isTrue(f, "/save")) {
+        if (const save = link("PUT", text(f, "/bucket"), text(f, "/key"), { seconds: 60, allowHttp: true })) {
+            return signed(save);
+        } else (const reason) {
+            return fileProblem(reason);
+        }
+    }
+    if (const read = link("GET", text(f, "/bucket"), text(f, "/key"), { seconds: 60, allowHttp: true })) {
+        return signed(read);
     } else (const reason) {
         return fileProblem(reason);
     }
 }
-export function writeFile(f: Facts, file: string): string {
-    if (const saved = put(text(f, "/bucket"), text(f, "/key"), file, { headers: { "Content-Type": "application/octet-stream;base64" }, timeoutMs: 60000, allowHttp: true })) {
-        return done("{}");
-    } else (const reason) {
-        return fileProblem(reason);
+// The short code that S3 puts in a refusal, such as AccessDenied. The rest of the reply is never shown.
+export function fileCode(reply: string): string {
+    const parts = reply.split("<Code>");
+    if (parts.length < 2) return "";
+    const code = parts[1].split("</Code>")[0];
+    if (code.length > 64) return "";
+    for (const b of Bytes.fromString(code)) {
+        if (!((b >= 65 && b <= 90) || (b >= 97 && b <= 122))) return "";
     }
+    return code;
+}
+// What the answer to a link means. Only a missing file is not a failure.
+export function fileReply(f: Facts): string {
+    const status = number(f, "/status");
+    if (status === 200.0 || status === 201.0 || status === 204.0) return fileState("done");
+    const code = fileCode(text(f, "/reply"));
+    if (status === 404.0 && code === "NoSuchKey") return fileState("missing");
+    return fileProblem(("the server answered with HTTP " + i64(status).toString() + " " + code).trim());
 }
 export function removeFile(f: Facts): string {
     if (const gone = removeObject(text(f, "/bucket"), text(f, "/key"), { timeoutMs: 60000, allowHttp: true })) {

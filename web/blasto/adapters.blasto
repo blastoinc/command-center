@@ -37,11 +37,10 @@ export function bucketReady(f: Facts): string {
     if (!isTrue(f, "/access") || !isTrue(f, "/secret") || !isTrue(f, "/bucket")) return storageError("Missing S3 configuration");
     return done("{}");
 }
-// A file travels to and from files.blasto as base64 text, so its size is limited.
 export function objectKey(f: Facts): string {
     let parts: string[] = text(f, "/key").split("/");
     if (parts.some(part => part === "." || part === "..")) return storageError("Invalid object key");
-    return number(f, "/bytes") > 3145664.0 ? storageError("Object storage: the file is too large") : done("{}");
+    return done("{}");
 }
 
 // A sign-in or the submission port requires STARTTLS unless the connection already uses TLS.

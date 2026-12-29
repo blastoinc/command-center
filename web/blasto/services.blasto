@@ -1,5 +1,5 @@
 import { Facts, fail } from "./facts.blasto";
-import { fileFound, fileProblem, readFile, removeFile, writeFile } from "./files.blasto";
+import { fileCode, fileProblem, fileReply, linkFile, removeFile } from "./files.blasto";
 import { licenseCheckin, licenseOpen } from "./licenses.blasto";
 import { sendMail } from "./mail.blasto";
 import { coreDocument, coreRevoke, peerSend, themeRead, themeSave, turnstileCheck } from "./signin.blasto";
@@ -18,8 +18,8 @@ function decide(op: string, f: Facts, file: string): string {
     if (op === "theme.save") return themeSave(f);
     if (op === "turnstile.check") return turnstileCheck(f);
     if (op === "peer.send") return peerSend(f, file);
-    if (op === "object.get") return readFile(f);
-    if (op === "object.put") return writeFile(f, file);
+    if (op === "object.link") return linkFile(f);
+    if (op === "object.reply") return fileReply(f);
     if (op === "object.delete") return removeFile(f);
     if (op.startsWith("store.")) {
         const answer = tenantStore(op, f, file);
@@ -50,10 +50,15 @@ test((ask("mail.send", '"/from":"sa@b.test","/to":"sc@d.test\\r\\nBcc: x@y.test"
 test(ask("mail.other", mail()) === '{"fail":500}');
 
 function stored(): string { return '"/bucket":"sfiles","/key":"sa/b c"'; }
-test(ask("object.get", stored()) === offline("Object storage"));
-test(ask("object.put", stored()) === offline("Object storage"));
+test(ask("object.link", stored()) === offline("Object storage"));
+test(ask("object.link", stored() + ',"/save":"b1"') === offline("Object storage"));
+test(ask("object.reply", '"/status":"n200"') === '{"ok":{"state":"done"}}');
+test(ask("object.reply", '"/status":"n404","/reply":"s<Error><Code>NoSuchKey</Code></Error>"') === '{"ok":{"state":"missing"}}');
+test(ask("object.reply", '"/status":"n404","/reply":"s<Error><Code>NoSuchBucket</Code></Error>"') === '{"ok":{"error":"Object storage: the server answered with HTTP 404 NoSuchBucket"}}');
+test(ask("object.reply", '"/status":"n302"') === '{"ok":{"error":"Object storage: the server answered with HTTP 302"}}');
+test(ask("object.reply", '"/key":"sa"') === '{"ok":{"error":"Object storage: the server answered with HTTP 0"}}');
+test(fileCode("<Error><Code>Access Denied for key</Code></Error>") === "");
 test(ask("object.delete", stored()) === offline("Object storage"));
-test((fileFound("") === '{"ok":{"state":"empty"}}' && fileFound("SGk=") === "SGk=") === true);
 test(fileProblem("no object is saved under this key") === '{"ok":{"state":"missing"}}');
 
 test(ask("admin.checkin", '"/checkin":"shttps://admin.test/a","/tenant":"sa","/bound":"b0"') === offline("License"));
