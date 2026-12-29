@@ -1,349 +1,1125 @@
 {
-  "schema": "blasto.service.v5",
-  "runtimes": ["cloudflare", "node", "docker"],
-  "api_prefix":"/api/",
-  "worker_router":{
-    "source":["web/blasto/main.blasto","web/blasto/access.blasto","web/blasto/adapters.blasto","web/blasto/auth.blasto","web/blasto/billing.blasto","web/blasto/bots.blasto","web/blasto/chief.blasto","web/blasto/edge.blasto","web/blasto/entitlements.blasto","web/blasto/facts.blasto","web/blasto/files.blasto","web/blasto/gateway.blasto","web/blasto/github.blasto","web/blasto/identity.blasto","web/blasto/import-formats.blasto","web/blasto/import.blasto","web/blasto/intake.blasto","web/blasto/licenses.blasto","web/blasto/mail.blasto","web/blasto/memory.blasto","web/blasto/navigation.blasto","web/blasto/plane.blasto","web/blasto/rules.blasto","web/blasto/services.blasto","web/blasto/signin.blasto","web/blasto/standards.blasto","web/blasto/system-context.blasto","web/blasto/tenants.blasto","web/blasto/trust.blasto"],
-    "build":"web/scripts/build-blasto.mjs",
-    "target":"wasm32-wasip1",
-    "artifact":"web/generated/blasto/program.wasm",
-    "profile":{
-      "source":"web/blasto/profile/main.blasto",
-      "artifact":"web/generated/blasto/profile/program.wasm",
-      "routing":"After the primary router checks write headers, refine only tenant candidates using the method and pathname. Validate theme_preference and compute synced in Blasto using only JSON-encoded preference fields."
-    },
-    "services":{
-      "source":"web/blasto/services.blasto",
-      "artifact":"web/generated/blasto/services/program.wasm",
-      "host":["web/generated/blasto/services/host.mjs","web/generated/blasto/services/node.mjs","web/worker/services.ts"],
-      "compiler":"blastoinc/blasto@0d6d837413cde92888ce3a6a996b138e60a233a9",
-      "calls":"admin.checkin posts to Blasto Admin, through the ADMIN binding if there is one, within 5 seconds and without following a redirect. The compiled host adds license_key to the body. license.open returns the text of a license only if its Ed25519 signature is valid. core.discovery and core.keys read the issuer and its public keys, through the CORE binding if there is one. core.revoke ends one session. theme.read and theme.save use the Core profile of the caller. turnstile.check asks Cloudflare about one sign-in. peer.send shares memory with a connected app. These six wait up to 10 seconds, follow no redirect and accept a reply of up to 1 MiB with a status from 200 to 299. The compiled host adds the session ID, app token, Turnstile response and secrets. The host verifies token signatures and keeps the /token and /introspect calls, because their tokens and session IDs must not reach the program. mail.send writes one plain-text message and sends it through the SMTP server that adapter.smtp chose. A sign-in, and a server on port 587, get nothing before a TLS connection. object.link signs a link to save or read one file in the S3 bucket for 60 seconds, after adapter.bucket and adapter.key accept the settings and the name. The host sends or reads the file with it, never logs it and never shows it in an error. Sending and reading each stop after 60 seconds plus 1 second for every 100 KB. object.reply decides what the answer means and object.delete removes a file. A missing file is not an error. The store calls keep each tenant in MySQL, through HYPERDRIVE or DATABASE_URL, or in D1 through DB. A save changes everything or nothing and fails if another process moved the revision. A save too large for one call waits under a stage- key and is moved in the same transaction. A load that spans another save reads again. A failure never names an address, SQL or a value. The compiled host reads every address, user name, password and key from its env and signs each S3 request. It never passes them to the program. A trap or any other answer than the shape in shared/answers.js fails with 503."
-    },
-    "runtime":["shared/blasto.js","shared/answers.js","web/worker/blasto-runtime.ts","web/worker/blasto-program.ts","web/worker/blasto-node.mjs","web/worker/blasto-embedded.mjs"],
-    "invocation":"Use fresh memory, argv and stdout for each request. Pass the method category, header presence and write checks plus the URL pathname. Keep the initial route independent of credentials, body and query values. Separate intake and GitHub commands process verified scope, query presence and JSON in fresh memory. Decision commands take a JSON fact map and return one ok or fail envelope. The host checks each answer against the shape listed for its operation in shared/answers.js and refuses with 503 on a trap, invalid JSON or any other shape. Mask API keys and issued secrets before intake checks. Never pass session credentials or print key material.",
-    "routing":"Classify public and authenticated health, Core authentication routes, trust, intake, GitHub repositories, System Context, confirmation and tenant dispatch. Require same-origin writes subject to local CORS and the signed backchannel logout exception. Accept multipart/form-data only for POST /api/context/system/import/preview. Other writes use JSON. Reject unknown route results.",
-    "decisions":"Decide model pinning, token claims, sessions, cookies, licensing, entitlements, authorization, standards, trust, remediation gates, replies and headers in web/blasto. Pass a password, token, session ID or secret only as a presence or kind fact. Refuse unknown decisions.",
-    "host":"Keep only I/O in TypeScript and JavaScript: WebCrypto, fetch, bindings, storage, mail, streams, timers, URL and date parsing and checked regular expressions. Files under shared pass facts in and apply the answers. Never add a rule there.",
-    "tests":["shared/test/bridge.test.js","web/test/blasto.test.ts","web/test/fail-closed.test.ts","web/test/intake-worker.test.ts","web/test/github-worker.test.ts","web/test/context-entries.test.ts","web/test/context-import.test.ts","web/test/context-scrub.test.ts","web/test/context-sync.test.ts","web/test/runtime.test.ts","web/test/core-sso.test.tsx","web/test/worker.test.ts"]
-  },
-  "app_switcher":{
-    "endpoint":"GET /api/entitlements",
-    "sync":"POST /api/entitlements/sync",
-    "contract":"contracts/api-v1.json#/$defs/Switcher",
-    "response":{"api_version":"1","switcher":{"current_app":"command-center","revision":"Non-negative unsigned 32-bit FNV-1a hash of JSON [current_app, entitled_apps]","entitled_apps":"Unique ordered array of up to six entitled_app objects"}},
-    "entitled_app":{"id":"Canonical app ID","name":"Canonical display name","icon_key":"Same as id","web_url":"Validated origin","uri_scheme":"Canonical scheme or null","sso_handoff":true},
-    "additionalProperties":{"switcher":false,"entitled_app":false},
-    "order":["command-center","core","vibe","pulse","bots","admin"],
-    "authorization":"Require entitlements:read. Match the verified Ed25519 license products including wildcard against product_scopes. Deny suspension with LICENSE_SUSPENDED (402).",
-    "admin":"Require an explicit Core permission of admin:read, admin:operate or admin:admin independently of tenant products and Command Center roles.",
-    "origins":"Use signed instance_urls or tenant manifest instance_urls, then configured origins. HTTPS only except localhost or 127.0.0.1 HTTP with BLASTO_LOCAL_MODE=true. Omit invalid and placeholder URLs.",
-    "env":["COMMAND_CENTER_URL","CORE_URL","CORE_SSO_URL","VIBE_URL","PULSE_URL","BOTS_URL","ADMIN_PUBLIC_URL","BLASTO_LOCAL_MODE"],
-    "backend":["web/blasto/navigation.blasto","shared/app-switcher.js","shared/control-plane.js","web/worker/index.ts","web/worker/license.ts","web/worker/sso.ts"],
-    "web":["web/index.html","web/src/main.tsx","web/src/styles.css","web/src/switcher.tsx","web/src/switcher.css","web/src/shell.tsx","web/src/billing.tsx","web/public/repo-icons/*.svg"],
-    "header":"The shared 56px .blasto-topbar plus the safe-area inset on every Command Center web page. From 768px: 9-dot app switcher, Command Center logo and name, page title, spacer, page actions, then account and Sign out on the far right. Below 768px the menu button replaces the switcher on the far left. The billing page has no menu, so its switcher stays.",
-    "behavior":"BlastoUI.initAppSwitcher fills one 280px menu and the phone navigation sheet from the same list: icon, name, a short description in the page language and a checkmark with aria-current=page on Command Center. Every tap target is at least 44px. Close on Escape or outside click and return focus. Cmd/Ctrl+K opens a dialog with local substring search. A tapped link opens explicitly after the sheet closes, because iPhone Safari drops a navigation whose link is hidden during the tap. Refresh with authenticated home, sync events and throttled foreground resume. Keep only principal-scoped in-memory state.",
-    "web_list":"Blasto Cloud only shows signed HTTPS origins with the current customer label and the matching app host. Exclude Admin and other workspaces. Menus and keyboard shortcuts fall back to the current app and its own Core when the signed list is unavailable. Other deployments show all six apps in the order above, signed in or out. Use a web_url from GET /api/entitlements when there is one. Fill every other app from BlastoUI.getDefaultApps: *.dev.blasto.dev on development hosts and *.blasto.dev everywhere else. On localhost Command Center keeps its own origin. A missing session, 401, network error or empty list shows the full public list. The list grants no access, because each app checks its own session.",
-    "tests":["shared/test/app-switcher.test.js","web/test/switcher.test.tsx","web/test/app.test.tsx","web/test/billing.test.tsx","web/test/sso.test.ts","web/test/native.test.ts"]
-  },
-  "delivery":{
-    "rule":"web/blasto/adapters.blasto fileCache and fileReply",
-    "hosts":{"cloudflare":"web/public/_headers","node":"web/worker/server.ts"},
-    "assets":{"path":"/assets/*","cache_control":"public, max-age=31536000, immutable","rule":"Holds only files that the build names after their content. Never put an unhashed file there."},
-    "icons":{"path":"/repo-icons/*","cache_control":"public, max-age=300, stale-while-revalidate=86400","rule":"Send an ETag and answer 304 for an unchanged file. The page uses /repo-icons/command-center.svg as its browser tab icon."},
-    "never_stored":"Pages, API answers, missing files and every other path: no-store.",
-    "tests":["web/test/delivery.test.ts"]
-  },
-  "live_updates":{
-    "source":["web/src/live.ts","web/src/main.tsx","web/src/trust.tsx","web/src/panels.js"],
-    "start":"Request the home beside GET /api/auth/session and use it only after the session answer. Show a loading status until the home, the sign-in card or an error is ready.",
-    "signals":"Signals never overlap. Those that arrive during a load share one more load after it. An action reads at once. The greeting of a newly opened stream is skipped beside a load that runs or ended less than two seconds ago. The greeting after a reconnect always counts.",
-    "poll_seconds":{"with_stream":90,"without_stream":30,"trust_drawer":15},
-    "hidden_tab":"Close the stream and stop polling. Read again at once when the tab is shown.",
-    "answers":"Show a Chief of Staff answer before the home loads again. Close it if that load ends the session or changes the principal or modules.",
-    "tests":["web/test/live.test.tsx","web/test/app.test.tsx"]
-  },
-  "ui":{
-    "kit":{
-      "source":"blastoinc/branding/ui","version":"2.5.0","path":"web/src/blasto-ui",
-      "rule":"Vendored byte for byte. Do not edit the copies. Update the files, version and sha256 together. scripts/validate-repo.mjs fails when a copy drifts.",
-      "fonts":"Outfit, Geist and Geist Mono come from blastoinc/branding/fonts, with their licenses. web/src/main.tsx loads blasto-fonts.css before the kit, and the build serves the files from /assets. No font comes from another site.",
-      "sha256":{
-        "blasto-ui.css":"9061a7108441aa9f7bc5e842499f81a0d10b9e8559c4ff22d4077d5953d15601",
-        "blasto-ui.js":"daecf40e76060ab8739a2c3f1416ab4ed6606c9c9a93900f6f781a25c2d967db",
-        "theme-head-snippet.html":"e54421472c564506c2eb04c2bb6c5d06719e98ed1bb0647e5c5d6fa51d27fdf6",
-        "blasto-fonts.css":"12b75e3cf1bffd7ea6b6680b364ddeec69fe0eeb3038fd720a0b9cb123227b36",
-        "fonts/outfit.woff2":"6c18d579fd87c3776be068b762cbc83fde3acb543d49eabd3ade842eb987e887",
-        "fonts/geist.woff2":"19f9c92546aa300c312235e3125af1b81394d8db9a4bc4a425cd5b641d2d54e1",
-        "fonts/geist-mono.woff2":"684ad5b531f81d43c1e8c7038262d5db7cdc1f68006e04d6c7769efa8d33c8cc"
-      }
-    },
-    "files":["web/index.html","web/src/ui.tsx","web/src/theme.ts","web/src/main.tsx","web/src/panels.js","web/src/markdown-render.js","web/src/markdown-render.d.ts","web/src/markdown.tsx","web/src/trust.tsx","web/src/billing.tsx","web/src/signin.tsx","web/src/styles.css","web/src/memory.tsx","web/src/memory.css"],
-    "markdown":"Escape raw HTML first, then render headings, emphasis, strikethrough, lists, blockquotes, inline code, fenced code, tables and links. Make a link clickable only for http, https or mailto. Use this renderer for Chief of Staff replies and history, the Help guide, and bug or feature descriptions that contain Markdown.",
-    "module":{"id":"command-center","attributes":["data-module","data-blasto-module"],"rule":"Set both on <html>. Take every color from the shared tokens. Do not add a separate palette."},
-    "theme":{
-      "setting":"theme_preference","values":["system","light","dark"],"default":"system",
-      "light":"06 Iridescent Horizon","dark":"03 Dusk Atelier",
-      "control":"Appearance and language preferences are in the account menu on all screen sizes. Three segments. System shows the theme the operating system resolves to.",
-      "head":"web/index.html runs the exact theme-head-snippet.html first in <head>, before any stylesheet.",
-      "cache":{"cookie":"blasto_theme_preference","domain":".blasto.dev on blasto.dev hosts","localStorage":"blasto.theme_preference","tabs":"storage event"},
-      "profile":["GET /api/profile/theme","PUT /api/profile/theme"],
-      "core":"The Worker relays both to the same path on Core with the caller's own Core session ID as the bearer. The browser never receives that ID. The Core value wins after sign-in unless the user has just picked a theme.",
-      "fallback":"Without Core sign-in, or when Core does not confirm, the reply has synced false and the cookie and localStorage keep the choice.",
-      "license":"Not required. The route reads no tenant data."
-    },
-    "feedback":{
-      "buttons":"Every async button runs BlastoUI.runAction: idle, busy, then success or error. Errors stay beside the button with Retry.",
-      "forms":"Usage caps and standard drafts show Unsaved changes, Saving, Saved or Not saved. Leaving a changed form asks first in the Blasto UI dialog, never with the browser's own confirm, prompt or alert. Nothing opens, closes or signs out before the person agrees. Cancel and Escape keep the form and its text.",
-      "status":"Status strips show the last result, live sync, emergency stops and batch progress.",
-      "toasts":"One region per page. Used when the result has no place beside the control.",
-      "commit":"Retry always needs a click. Never retry a write automatically."
-    },
-    "mobile":{
-      "topbar":"Sticky, 56px plus the safe-area inset: menu button on the far left, app logo, page title, then account and Sign out on the far right.",
-      "nav":"Bottom sheet below 480px and left drawer above. Lists all six apps first, signed in or out. Locks scrolling, closes with Escape, the backdrop, Close or a selection, and returns focus to the menu button.",
-      "overflow":"No page overflow from 320px. Long previews scroll or wrap inside their card.",
-      "controls":"44px touch targets and 16px inputs."
-    },
-    "tests":["web/test/ui.test.tsx","web/test/app.test.tsx","web/test/core-sso.test.tsx","web/test/markdown.test.tsx","web/test/memory.test.tsx"]
-  },
-  "distribution": {"compiled_only":true,"minified":true,"source_maps":false,"verify":"scripts/verify-compiled.mjs"},
-  "storage": {
-    "env":"STORAGE_BACKEND","setup":"scripts/setup.mjs",
-    "compatibility_flags":{
-      "fetch_redirect_error":{"options":["hyperdrive","d1"],"default_from":"2026-12-22"},
-      "nodejs_compat":{"options":["hyperdrive"],"default_from":"2026-08-04"}
-    },
-    "recommended":{"cloudflare":"hyperdrive","node":"mysql"},
-    "cloudflare":{
-      "hyperdrive":{"engine":"mysql","main":"worker/hyperdrive.ts","table":"hyperdrive","binding":"HYPERDRIVE","id":"id"},
-      "d1":{"main":"worker/index.ts","table":"d1_databases","binding":"DB","id":"database_id"}
-    },
-    "node":{"mysql":{"url":"DATABASE_URL"},"sqlite":{"path":"SQLITE_PATH"},"postgres":{"url":"DATABASE_URL"}},
-    "existing":{"cloudflare":"Durable Object storage. Supported for current installations and not offered by setup."}
-  },
-  "native_server": {
-    "source":["web/worker/server.ts","web/blasto/adapters.blasto"],
-    "liveness":"GET /healthz returns 200 with the text ok. It reports process liveness only and needs no session or license."
-  },
-  "licensing": {"algorithm":"Ed25519","checkin":{"request":"POST /api/v1/licenses/checkin","service":"Blasto Admin","origin_env":"ADMIN_PUBLIC_URL","default_origin":"https://admin.blasto.dev"},"tenant":{"env":"LICENSE_TENANT_ID","default":"session tenant_id"},"offlineGraceHours":72,"maxFutureSkewMs":300000,"cacheScope":["checkin","license_key"],"outage":"Network failure, 3xx, 408, 429 or 5xx preserves the cache. Return 503 license_unavailable without a usable grant.","suspended":"suspended_unpaid","httpStatus":402,"contract":"contracts/api-v1.json#/$defs/LicenseSuspended"},
   "version": 5,
-  "id": "command-center",
-  "repository": "blastoinc/command-center",
-  "repositories": {
-    "web": "blastoinc/command-center",
-    "api": "blastoinc/command-center",
-    "desktop": "blastoinc/command-center-desktop",
-    "mobile": "blastoinc/command-center-mobile"
+  "kind": "service",
+  "service": "command-center",
+  "repo": "blastoinc/command-center",
+  "revision": 1,
+  "purpose": "Command Center shows a company its bots, standards and open problems in one place, and lets people act on them with clear permissions, approvals and undo. This repository holds Command Center Web, the API for the desktop, mobile and web apps and the shared rules. Customers can host it themselves.",
+  "runtime": ["cloudflare-worker", "node", "docker"],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "v1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "contracts/api-v1.json holds the fields of every request and reply. Keep it additive.",
+      "The memory routes have their own API version, 2026-12-22.",
+      "The service runs as a Cloudflare Worker, on Node 22 or in Docker."
+    ]
   },
-  "name": "Command Center",
-  "appId": "dev.blasto.command.center",
-  "surfaces": {
-    "desktop": {"name":"Command Center","platforms":["macOS","Windows","Linux"],"runtime":"Electron","protocol":"blasto-command-center://"},
-    "mobile": {"name":"Command Center Mobile","platforms":["iOS","Android","CarPlay"]},
-    "web": {"name":"Command Center Web","platforms":["Browser"],"runtime":"Cloudflare Workers"}
-  },
-  "ai": {"model_id":"astra-6.3-ultra","env":"ASTRA_MODEL_ID","fallback":false,"gateway":"/api/chief-of-staff/turn",
-    "provider":{"order":["ASTRA binding","ASTRA_URL","Blasto Core"],
-      "core":{"path":"POST /api/v1/ai/route","task":"command_center.turn","api_version":"1","contract":"core.jobs.v1",
-        "authentication":"HTTP Basic with CORE_SSO_CLIENT_ID and CORE_SSO_CLIENT_SECRET, plus the caller's Core session ID in X-Blasto-Session",
-        "requires":"Browser sign-in through Core and no ASTRA binding or ASTRA_URL",
-        "rule":"web/blasto/edge.blasto edge.forward core_ai and edge.turn, which returns the request's path, headers, API version and task without credentials. The Worker resolves the session ID again from the caller's verified credential and sends it to the tenant only for this turn. Never log it, store it or pass it to the program. Every failure is an outage or capacity error and never selects another model."}}},
-  "authentication": {
-    "provider":"blastoinc/core/spec/sso-broker.blasto.json","protocol":"oidc","pkce":"S256","app":"command_center",
-    "env":{"url":"CORE_SSO_URL","client_id":"CORE_SSO_CLIENT_ID","client_secret":"CORE_SSO_CLIENT_SECRET"},
-    "aliases":{"url":"SSO_ISSUER_URL","client_id":"SSO_CLIENT_ID"},"default_client_id":"command-center",
-    "native_client_ids":["command-center-desktop","command-center-mobile"],
-    "browser_errors":"Failed browser GET /api/auth/sso/login and GET /api/auth/sso/callback requests redirect to /?signin_error= with a public error code. The sign-in card shows that failure in a high-contrast alert. Sign-in, a failed start and an unavailable license use the shared left-aligned Blasto UI card: heading, error, then the button. The top bar names the app, so the card does not repeat it.",
-    "browser_resume":"GET /api/auth/session runs before the sign-in card. A valid cc_session loads the app. Without a local session, Command Center Web starts a GET /api/auth/sso/login?prompt=none check when sso_silent_check is true. Core login_required, interaction_required or consent_required returns to /?sso=checked. Explicit sign-out, a sign-in error, a check that just returned or an active cooldown shows the Sign in with Blasto Core card without a redirect.",
-    "silent_cooldown":{"cookie":"blasto_sso_cooldown","seconds":90,"set":"Only when the callback returns from a silent check without a Core session. Never before or during the check, and never in browser storage.","effect":"sso_silent_check is false in GET /api/auth/session.","clear":"Every sign-in that sets cc_session."},
-    "binding":"CORE","cookie":"cc_session","introspection_cache_seconds":15,
-    "state_cookie":{"name":"blasto_sso_state","cookie_path":"/api/auth/sso","max_age_seconds":600},
-    "turnstile":{
-      "optional":true,
-      "env":{"site_key":"TURNSTILE_SITE_KEY","secret_key":"TURNSTILE_SECRET_KEY","required":"TURNSTILE_REQUIRED"},
-      "disabled":"Neither key is set and TURNSTILE_REQUIRED is not true.",
-      "enabled":"Both keys are set, or TURNSTILE_REQUIRED is true. Partial configuration fails closed.",
-      "login":"POST /api/auth/login requires a valid cf-turnstile-response verified at https://challenges.cloudflare.com/turnstile/v0/siteverify with success true, the request hostname and action login.",
-      "unaffected":["GET /api/auth/sso/login","GET /api/auth/sso/callback","bearer"]
-    }
-  },
-  "routes": [
-    "GET /api/auth/session","POST /api/auth/login","POST /api/auth/logout",
-    "GET /api/auth/sso/login","GET /api/auth/sso/callback","POST /api/auth/sso/backchannel-logout",
-    "GET /api/profile/theme","PUT /api/profile/theme",
-    "GET /api/context/system","POST /api/context/system/learn","PATCH /api/context/system/:id",
-    "DELETE /api/context/system/:id","POST /api/context/system/:id/pin",
-    "GET /api/context/system/settings","PUT /api/context/system/settings",
-    "POST /api/context/system/sync","GET /api/context/system/sync-status",
-    "POST /api/context/system/clear","GET /api/context/system/export","POST /api/context/system/global/approve",
-    "POST /api/context/system/import/preview","POST /api/context/system/import/commit","POST /api/context/system/import",
-    "GET /api/health","GET /api/capabilities","GET /api/home","GET /api/entitlements",
-    "POST /api/entitlements/sync","POST /api/entitlements/dismiss","GET /api/bots",
-    "POST /api/bots/telemetry","POST /api/bots/:botId/action","GET /api/standards",
-    "POST /api/standards","PATCH /api/standards/:id","POST /api/standards/:id/publish",
-    "POST /api/standards/:id/rollback","POST /api/standards/:id/toggle","POST /api/standards/:id/archive",
-    "POST /api/standards/:id/evaluate","POST /api/standards/:id/exceptions","POST /api/standards/:id/remediate",
-    "GET /api/attention","POST /api/attention/:id/resolve","POST /api/chief-of-staff/turn",
-    "GET /api/sync/stream","POST /api/handoff/desk","POST /api/handoff/dismiss","GET /api/audit","GET /api/rbac/me",
-    "POST /api/confirm","POST /api/undo",
-    "GET /api/github/repos",
-    "POST /api/github/repos",
-    "GET /api/intake/bugs",
-    "POST /api/intake/bugs",
-    "POST /api/intake/bugs/:id/auto-fix",
-    "POST /api/intake/bugs/:id/dismiss",
-    "GET /api/intake/feature-requests",
-    "POST /api/intake/feature-requests",
-    "PATCH /api/intake/feature-requests/:id",
-    "POST /api/intake/feature-requests/:id/build-pr",
-    "GET /api/intake/settings",
-    "GET /api/intake/keys",
-    "POST /api/intake/keys",
-    "POST /api/intake/keys/:id/rotate",
-    "POST /api/intake/keys/:id/revoke",
-    "GET /api/trust/approvals","POST /api/trust/approvals/:id/approve","POST /api/trust/approvals/:id/deny",
-    "GET /api/trust/caps","PUT /api/trust/caps","GET /api/trust/usage",
-    "GET /api/trust/audit","GET /api/trust/audit/export","POST /api/trust/audit/:id/undo",
-    "POST /api/trust/leases","POST /api/trust/leases/verify","POST /api/trust/leases/:id/revoke",
-    "GET /api/trust/kill-switch","POST /api/trust/kill-switch/pause","POST /api/trust/kill-switch/resume",
-    "POST /api/trust/dry-run","GET /api/trust/breakers","POST /api/trust/breakers/:id/reset"
-  ],
-  "rbac": {
-    "roles":["owner","admin","store_manager","team_lead","operator","viewer"],
-    "customRoles":true,"dimensions":["tenant_id","store_ids","team_ids","product_scopes"],
-    "core_permissions": {
-      "claim":"permissions","precedence":"Replaces the role permissions when present. Also accepts any name in permissions. Refuses a session without a known name.",
-      "command_center:read":["bots:read","standards:read","attention:read","chief_of_staff:tier0","entitlements:read","intake:read"],
-      "command_center:operate":["attention:act","bots:direct","bots:pause","chief_of_staff:tier1","intake:submit"],
-      "command_center:manage":["bots:approve","chief_of_staff:tier2","audit:read","standards:author","standards:remediate","standards:exception","standards:publish","standards:rollback","intake:manage"],
-      "command_center:admin":["rbac:manage","intake:settings"]
+  "architecture": {
+    "boundaries": [
+      "Business rules live in web/blasto/*.blasto and compile to web/generated/blasto/program.wasm.",
+      "Files in web/worker and shared only do I/O and pass facts in.",
+      "A rule that cannot run never allows a request."
+    ],
+    "storage": {
+      "durable_backends": [
+        "mysql through hyperdrive",
+        "d1",
+        "mysql",
+        "sqlite",
+        "postgres",
+        "durable objects for existing installations"
+      ],
+      "blob_backends": ["r2", "s3"],
+      "worker_local_rules": ["Worker memory is scratch only. Everything that must last goes to the durable storage."]
     },
-    "permissions":["bots:read","bots:direct","bots:approve","bots:pause","standards:read","standards:author","standards:publish","standards:rollback","standards:remediate","standards:exception","attention:read","attention:act","chief_of_staff:tier0","chief_of_staff:tier1","chief_of_staff:tier2","audit:read","rbac:manage","entitlements:read","intake:read","intake:submit","intake:manage","intake:settings"]
+    "auth": {
+      "mechanisms": [
+        "Blasto Core browser session",
+        "Blasto Core bearer token",
+        "custom IDENTITY binding",
+        "peer token for memory sync"
+      ],
+      "rbac_scopes": [
+        "bots:read",
+        "bots:direct",
+        "bots:approve",
+        "bots:pause",
+        "standards:read",
+        "standards:author",
+        "standards:publish",
+        "standards:rollback",
+        "standards:remediate",
+        "standards:exception",
+        "attention:read",
+        "attention:act",
+        "chief_of_staff:tier0",
+        "chief_of_staff:tier1",
+        "chief_of_staff:tier2",
+        "audit:read",
+        "rbac:manage",
+        "entitlements:read",
+        "intake:read",
+        "intake:submit",
+        "intake:manage",
+        "intake:settings"
+      ],
+      "mfa_methods": [],
+      "invariants": ["Core checks MFA. Command Center has no MFA of its own."]
+    },
+    "client_parity": {"rules": ["The desktop, mobile and web apps use the same API."]}
   },
-  "standards": {
-    "products":["vibe","pulse"],"deterministic":true,"versioned":true,
-    "scope":["global","store","team","region","environment","tenant_group"],
-    "severity":["info","warn","error","critical"],"enforcement_mode":["advisory","warn","enforce"],
-    "operators":["eq","neq","gt","gte","lt","lte","in","not_in","contains","regex","exists","range"],
-    "groups":["all","any","not"],
-    "editor":"Write new rules as sentences. Keep an existing nested or negated rule tree unchanged when the person only edits other fields. Keep the original operand type and value when a field is not changed. An exists check can mean present or missing."
-  },
-  "capabilities":["calm-home","attention","sse","desk-handoff","adaptive-entitlements","app-switcher","carplay","audit","undo","help-assistant","trust_guardrails","intake","system_context","context_global","memory_clear","memory_export","memory_import","clear_epoch"],
+  "invariants": [
+    {
+      "id": "language",
+      "rule": "spec/i18n.blastospec holds the language rules. Keep every text in English and Spanish.",
+      "severity": "must"
+    },
+    {
+      "id": "product",
+      "rule": "Name: Command Center. App ID: dev.blasto.command.center. The path of every API route starts with /api/ in all apps.",
+      "severity": "must"
+    },
+    {
+      "id": "repositories",
+      "rule": "Repositories: web blastoinc/command-center, api blastoinc/command-center, desktop blastoinc/command-center-desktop, mobile blastoinc/command-center-mobile.",
+      "severity": "must"
+    },
+    {
+      "id": "surfaces.names",
+      "rule": "App names: Command Center, Command Center Mobile, Command Center Web.",
+      "severity": "must"
+    },
+    {
+      "id": "surfaces.desktop",
+      "rule": "name: Command Center; platforms: macOS, Windows, Linux; runtime: Electron; protocol: blasto-command-center://.",
+      "severity": "must"
+    },
+    {
+      "id": "surfaces.mobile",
+      "rule": "name: Command Center Mobile; platforms: iOS, Android, CarPlay.",
+      "severity": "must"
+    },
+    {
+      "id": "surfaces.web",
+      "rule": "name: Command Center Web; platforms: Browser; runtime: Cloudflare Workers.",
+      "severity": "must"
+    },
+    {
+      "id": "worker_router.source",
+      "rule": "Source: web/blasto/main.blasto, web/blasto/access.blasto, web/blasto/adapters.blasto, web/blasto/auth.blasto, web/blasto/billing.blasto, web/blasto/bots.blasto, web/blasto/chief.blasto, web/blasto/edge.blasto, web/blasto/entitlements.blasto, web/blasto/facts.blasto, web/blasto/files.blasto, web/blasto/gateway.blasto, web/blasto/github.blasto, web/blasto/identity.blasto, web/blasto/import-formats.blasto, web/blasto/import.blasto, web/blasto/intake.blasto, web/blasto/licenses.blasto, web/blasto/mail.blasto, web/blasto/memory.blasto, web/blasto/navigation.blasto, web/blasto/plane.blasto, web/blasto/rules.blasto, web/blasto/services.blasto, web/blasto/signin.blasto, web/blasto/standards.blasto, web/blasto/system-context.blasto, web/blasto/tenants.blasto, web/blasto/trust.blasto.",
+      "severity": "must"
+    },
+    {
+      "id": "worker_router.profile.routing",
+      "rule": "After the primary router checks write headers, refine only tenant candidates using the method and pathname. Validate theme_preference and compute synced in Blasto using only JSON-encoded preference fields.",
+      "severity": "must"
+    },
+    {
+      "id": "worker_router.profile",
+      "rule": "Source: web/blasto/profile/main.blasto. Artifact: web/generated/blasto/profile/program.wasm.",
+      "severity": "must"
+    },
+    {
+      "id": "worker_router.services.host",
+      "rule": "Host: web/generated/blasto/services/host.mjs, web/generated/blasto/services/node.mjs, web/worker/services.ts.",
+      "severity": "must"
+    },
+    {
+      "id": "worker_router.services.calls",
+      "rule": "Calls: admin.checkin posts to Blasto Admin, through the ADMIN binding if there is one, within 5 seconds and without following a redirect. The compiled host adds license_key to the body. license.open returns the text of a license only if its Ed25519 signature is valid. core.discovery and core.keys read the issuer and its public keys, through the CORE binding if there is one. core.revoke ends one session. theme.read and theme.save use the Core profile of the caller. turnstile.check asks Cloudflare about one sign-in. peer.send shares memory with a connected app. These six wait up to 10 seconds, follow no redirect and accept a reply of up to 1 MiB with a status from 200 to 299. The compiled host adds the session ID, app token, Turnstile response and secrets. The host verifies token signatures and keeps the /token and /introspect calls, because their tokens and session IDs must not reach the program. mail.send writes one plain-text message and sends it through the SMTP server that adapter.smtp chose. A sign-in, and a server on port 587, get nothing before a TLS connection. object.link signs a link to save or read one file in the S3 bucket for 60 seconds, after adapter.bucket and adapter.key accept the settings and the name. The host sends or reads the file with it, never logs it and never shows it in an error. Sending and reading each stop after 60 seconds plus 1 second for every 100 KB. object.reply decides what the answer means and object.delete removes a file. A missing file is not an error. The store calls keep each tenant in MySQL, through HYPERDRIVE or DATABASE_URL, or in D1 through DB. A save changes everything or nothing and fails if another process moved the revision. A save too large for one call waits under a stage- key and is moved in the same transaction. A load that spans another save reads again. A failure never names an address, SQL or a value. The compiled host reads every address, user name, password and key from its env and signs each S3 request. It never passes them to the program. A trap or any other answer than the shape in shared/answers.js fails with 503.",
+      "severity": "must"
+    },
+    {
+      "id": "worker_router.services",
+      "rule": "Source: web/blasto/services.blasto. Artifact: web/generated/blasto/services/program.wasm. Compiler: blastoinc/blasto@0d6d837413cde92888ce3a6a996b138e60a233a9.",
+      "severity": "must"
+    },
+    {
+      "id": "worker_router.runtime",
+      "rule": "Runtime: shared/blasto.js, shared/answers.js, web/worker/blasto-runtime.ts, web/worker/blasto-program.ts, web/worker/blasto-node.mjs, web/worker/blasto-embedded.mjs.",
+      "severity": "must"
+    },
+    {
+      "id": "worker_router.invocation",
+      "rule": "Invocation: Use fresh memory, argv and stdout for each request. Pass the method category, header presence and write checks plus the URL pathname. Keep the initial route independent of credentials, body and query values. Separate intake and GitHub commands process verified scope, query presence and JSON in fresh memory. Decision commands take a JSON fact map and return one ok or fail envelope. The host checks each answer against the shape listed for its operation in shared/answers.js and refuses with 503 on a trap, invalid JSON or any other shape. Mask API keys and issued secrets before intake checks. Never pass session credentials or print key material.",
+      "severity": "must"
+    },
+    {
+      "id": "worker_router.routing",
+      "rule": "Classify public and authenticated health, Core authentication routes, trust, intake, GitHub repositories, System Context, confirmation and tenant dispatch. Require same-origin writes subject to local CORS and the signed backchannel logout exception. Accept multipart/form-data only for POST /api/context/system/import/preview. Other writes use JSON. Reject unknown route results.",
+      "severity": "must"
+    },
+    {
+      "id": "worker_router.decisions",
+      "rule": "Decisions: Decide model pinning, token claims, sessions, cookies, licensing, entitlements, authorization, standards, trust, remediation gates, replies and headers in web/blasto. Pass a password, token, session ID or secret only as a presence or kind fact. Refuse unknown decisions.",
+      "severity": "must"
+    },
+    {
+      "id": "worker_router.host",
+      "rule": "Host: Keep only I/O in TypeScript and JavaScript: WebCrypto, fetch, bindings, storage, mail, streams, timers, URL and date parsing and checked regular expressions. Files under shared pass facts in and apply the answers. Never add a rule there.",
+      "severity": "must"
+    },
+    {
+      "id": "worker_router.tests",
+      "rule": "Tests: shared/test/bridge.test.js, web/test/blasto.test.ts, web/test/fail-closed.test.ts, web/test/intake-worker.test.ts, web/test/github-worker.test.ts, web/test/context-entries.test.ts, web/test/context-import.test.ts, web/test/context-scrub.test.ts, web/test/context-sync.test.ts, web/test/runtime.test.ts, web/test/core-sso.test.tsx, web/test/worker.test.ts.",
+      "severity": "must"
+    },
+    {
+      "id": "worker_router",
+      "rule": "Build: web/scripts/build-blasto.mjs. Target: wasm32-wasip1. Artifact: web/generated/blasto/program.wasm.",
+      "severity": "must"
+    },
+    {
+      "id": "app_switcher.response.switcher",
+      "rule": "Switcher: current_app: command-center; revision: Non-negative unsigned 32-bit FNV-1a hash of JSON [current_app, entitled_apps]; entitled_apps: Unique ordered array of up to six entitled_app objects.",
+      "severity": "must"
+    },
+    {"id": "app_switcher.response", "rule": "API version: 1.", "severity": "must"},
+    {
+      "id": "app_switcher.entitled_app",
+      "rule": "Entitled app: id: Canonical app ID; name: Canonical display name; icon_key: Same as id; web_url: Validated origin; uri_scheme: Canonical scheme or null; sso_handoff: yes.",
+      "severity": "must"
+    },
+    {
+      "id": "app_switcher.authorization",
+      "rule": "Authorization: Require entitlements:read. Match the verified Ed25519 license products including wildcard against product_scopes. Deny suspension with LICENSE_SUSPENDED (402).",
+      "severity": "must"
+    },
+    {
+      "id": "app_switcher.admin",
+      "rule": "Admin: Require an explicit Core permission of admin:read, admin:operate or admin:admin independently of tenant products and Command Center roles.",
+      "severity": "must"
+    },
+    {
+      "id": "app_switcher.origins",
+      "rule": "Origins: Use signed instance_urls or tenant manifest instance_urls, then configured origins. HTTPS only except localhost or 127.0.0.1 HTTP with BLASTO_LOCAL_MODE=true. Omit invalid and placeholder URLs.",
+      "severity": "must"
+    },
+    {
+      "id": "app_switcher.env",
+      "rule": "Env: COMMAND_CENTER_URL, CORE_URL, CORE_SSO_URL, VIBE_URL, PULSE_URL, BOTS_URL, ADMIN_PUBLIC_URL, BLASTO_LOCAL_MODE.",
+      "severity": "must"
+    },
+    {
+      "id": "app_switcher.backend",
+      "rule": "Backend: web/blasto/navigation.blasto, shared/app-switcher.js, shared/control-plane.js, web/worker/index.ts, web/worker/license.ts, web/worker/sso.ts.",
+      "severity": "must"
+    },
+    {
+      "id": "app_switcher.web",
+      "rule": "Web: web/index.html, web/src/main.tsx, web/src/styles.css, web/src/switcher.tsx, web/src/switcher.css, web/src/shell.tsx, web/src/billing.tsx, web/public/repo-icons/*.svg.",
+      "severity": "must"
+    },
+    {
+      "id": "app_switcher.header",
+      "rule": "Header: The shared 56px .blasto-topbar plus the safe-area inset on every Command Center web page. From 768px: 9-dot app switcher, Command Center logo and name, page title, spacer, page actions, then account and Sign out on the far right. Below 768px the menu button replaces the switcher on the far left. The billing page has no menu, so its switcher stays.",
+      "severity": "must"
+    },
+    {
+      "id": "app_switcher.behavior",
+      "rule": "BlastoUI.initAppSwitcher fills one 280px menu and the phone navigation sheet from the same list: icon, name, a short description in the page language and a checkmark with aria-current=page on Command Center. Every tap target is at least 44px. Close on Escape or outside click and return focus. Cmd/Ctrl+K opens a dialog with local substring search. A tapped link opens explicitly after the sheet closes, because iPhone Safari drops a navigation whose link is hidden during the tap. Refresh with authenticated home, sync events and throttled foreground resume. Keep only principal-scoped in-memory state.",
+      "severity": "must"
+    },
+    {
+      "id": "app_switcher.web_list",
+      "rule": "Web list: Blasto Cloud only shows signed HTTPS origins with the current customer label and the matching app host. Exclude Admin and other workspaces. Menus and keyboard shortcuts fall back to the current app and its own Core when the signed list is unavailable. Other deployments show all six apps in the order above, signed in or out. Use a web_url from GET /api/entitlements when there is one. Fill every other app from BlastoUI.getDefaultApps: *.dev.blasto.dev on development hosts and *.blasto.dev everywhere else. On localhost Command Center keeps its own origin. A missing session, 401, network error or empty list shows the full public list. The list grants no access, because each app checks its own session.",
+      "severity": "must"
+    },
+    {
+      "id": "app_switcher.tests",
+      "rule": "Tests: shared/test/app-switcher.test.js, web/test/switcher.test.tsx, web/test/app.test.tsx, web/test/billing.test.tsx, web/test/sso.test.ts, web/test/native.test.ts.",
+      "severity": "must"
+    },
+    {
+      "id": "app_switcher",
+      "rule": "Endpoint: GET /api/entitlements. Sync: POST /api/entitlements/sync. Contract: contracts/api-v1.json#/$defs/Switcher. additionalProperties: switcher: no; entitled_app: no. Order: command-center, core, vibe, pulse, bots, admin.",
+      "severity": "must"
+    },
+    {
+      "id": "delivery.assets",
+      "rule": "Send GET /assets/* with Cache-Control: public, max-age=31536000, immutable. Holds only files that the build names after their content. Never put an unhashed file there.",
+      "severity": "must"
+    },
+    {
+      "id": "delivery.icons.rule",
+      "rule": "Send an ETag and answer 304 for an unchanged file. The page uses /repo-icons/command-center.svg as its browser tab icon.",
+      "severity": "must"
+    },
+    {
+      "id": "delivery.icons",
+      "rule": "Send GET /repo-icons/* with Cache-Control: public, max-age=300, stale-while-revalidate=86400.",
+      "severity": "must"
+    },
+    {
+      "id": "delivery.never_stored",
+      "rule": "Never stored: Pages, API answers, missing files and every other path: no-store.",
+      "severity": "must"
+    },
+    {
+      "id": "delivery",
+      "rule": "Rule: web/blasto/adapters.blasto fileCache and fileReply. Hosts: cloudflare: web/public/_headers; node: web/worker/server.ts. Tests: web/test/delivery.test.ts.",
+      "severity": "must"
+    },
+    {
+      "id": "live_updates.source",
+      "rule": "Source: web/src/live.ts, web/src/main.tsx, web/src/trust.tsx, web/src/panels.js.",
+      "severity": "must"
+    },
+    {
+      "id": "live_updates.start",
+      "rule": "Start: Request the home beside GET /api/auth/session and use it only after the session answer. Show a loading status until the home, the sign-in card or an error is ready.",
+      "severity": "must"
+    },
+    {
+      "id": "live_updates.signals",
+      "rule": "Signals: Signals never overlap. Those that arrive during a load share one more load after it. An action reads at once. The greeting of a newly opened stream is skipped beside a load that runs or ended less than two seconds ago. The greeting after a reconnect always counts.",
+      "severity": "must"
+    },
+    {
+      "id": "live_updates.hidden_tab",
+      "rule": "Hidden tab: Close the stream and stop polling. Read again at once when the tab is shown.",
+      "severity": "must"
+    },
+    {
+      "id": "live_updates.answers",
+      "rule": "Answers: Show a Chief of Staff answer before the home loads again. Close it if that load ends the session or changes the principal or modules.",
+      "severity": "must"
+    },
+    {
+      "id": "live_updates",
+      "rule": "Poll seconds: with_stream: 90; without_stream: 30; trust_drawer: 15. Tests: web/test/live.test.tsx, web/test/app.test.tsx.",
+      "severity": "must"
+    },
+    {"id": "ui.kit.source", "rule": "Source: blastoinc/branding/ui.", "severity": "must"},
+    {"id": "ui.kit.version", "rule": "Version: 2.5.0.", "severity": "must"},
+    {"id": "ui.kit.path", "rule": "Path: web/src/blasto-ui.", "severity": "must"},
+    {
+      "id": "ui.kit.rule",
+      "rule": "Vendored byte for byte. Do not edit the copies. Update the files, version and sha256 together. scripts/validate-repo.mjs fails when a copy drifts.",
+      "severity": "must"
+    },
+    {
+      "id": "ui.kit.fonts",
+      "rule": "Fonts: Outfit, Geist and Geist Mono come from blastoinc/branding/fonts, with their licenses. web/src/main.tsx loads blasto-fonts.css before the kit, and the build serves the files from /assets. No font comes from another site.",
+      "severity": "must"
+    },
+    {
+      "id": "ui.kit.sha256",
+      "rule": "sha256: blasto-ui.css 9061a7108441aa9f7bc5e842499f81a0d10b9e8559c4ff22d4077d5953d15601, blasto-ui.js daecf40e76060ab8739a2c3f1416ab4ed6606c9c9a93900f6f781a25c2d967db, theme-head-snippet.html e54421472c564506c2eb04c2bb6c5d06719e98ed1bb0647e5c5d6fa51d27fdf6, blasto-fonts.css 12b75e3cf1bffd7ea6b6680b364ddeec69fe0eeb3038fd720a0b9cb123227b36, fonts/outfit.woff2 6c18d579fd87c3776be068b762cbc83fde3acb543d49eabd3ade842eb987e887, fonts/geist.woff2 19f9c92546aa300c312235e3125af1b81394d8db9a4bc4a425cd5b641d2d54e1, fonts/geist-mono.woff2 684ad5b531f81d43c1e8c7038262d5db7cdc1f68006e04d6c7769efa8d33c8cc.",
+      "severity": "must"
+    },
+    {
+      "id": "ui.files",
+      "rule": "Files: web/index.html, web/src/ui.tsx, web/src/theme.ts, web/src/main.tsx, web/src/panels.js, web/src/markdown-render.js, web/src/markdown-render.d.ts, web/src/markdown.tsx, web/src/trust.tsx, web/src/billing.tsx, web/src/signin.tsx, web/src/styles.css, web/src/memory.tsx, web/src/memory.css.",
+      "severity": "must"
+    },
+    {
+      "id": "ui.markdown",
+      "rule": "Markdown: Escape raw HTML first, then render headings, emphasis, strikethrough, lists, blockquotes, inline code, fenced code, tables and links. Make a link clickable only for http, https or mailto. Use this renderer for Chief of Staff replies and history, the Help guide, and bug or feature descriptions that contain Markdown.",
+      "severity": "must"
+    },
+    {
+      "id": "ui.module",
+      "rule": "Module: id: command-center; attributes: data-module, data-blasto-module; rule: Set both on <html>. Take every color from the shared tokens. Do not add a separate palette.",
+      "severity": "must"
+    },
+    {
+      "id": "ui.theme.control",
+      "rule": "Control: Appearance and language preferences are in the account menu on all screen sizes. Three segments. System shows the theme the operating system resolves to.",
+      "severity": "must"
+    },
+    {
+      "id": "ui.theme.head",
+      "rule": "Head: web/index.html runs the exact theme-head-snippet.html first in <head>, before any stylesheet.",
+      "severity": "must"
+    },
+    {
+      "id": "ui.theme.cache",
+      "rule": "Cache: cookie: blasto_theme_preference; domain: .blasto.dev on blasto.dev hosts; localStorage: blasto.theme_preference; tabs: storage event.",
+      "severity": "must"
+    },
+    {
+      "id": "ui.theme.core",
+      "rule": "Core: The Worker relays both to the same path on Core with the caller's own Core session ID as the bearer. The browser never receives that ID. The Core value wins after sign-in unless the user has just picked a theme.",
+      "severity": "must"
+    },
+    {
+      "id": "ui.theme.fallback",
+      "rule": "Fallback: Without Core sign-in, or when Core does not confirm, the reply has synced false and the cookie and localStorage keep the choice.",
+      "severity": "must"
+    },
+    {
+      "id": "ui.theme",
+      "rule": "Setting: theme_preference. Values: system, light, dark. Default: system. Light: 06 Iridescent Horizon. Dark: 03 Dusk Atelier. Profile: GET /api/profile/theme, PUT /api/profile/theme. License: Not required. The route reads no tenant data.",
+      "severity": "must"
+    },
+    {
+      "id": "ui.feedback.buttons",
+      "rule": "Buttons: Every async button runs BlastoUI.runAction: idle, busy, then success or error. Errors stay beside the button with Retry.",
+      "severity": "must"
+    },
+    {
+      "id": "ui.feedback.forms",
+      "rule": "Forms: Usage caps and standard drafts show Unsaved changes, Saving, Saved or Not saved. Leaving a changed form asks first in the Blasto UI dialog, never with the browser's own confirm, prompt or alert. Nothing opens, closes or signs out before the person agrees. Cancel and Escape keep the form and its text.",
+      "severity": "must"
+    },
+    {
+      "id": "ui.feedback.status",
+      "rule": "Status: Status strips show the last result, live sync, emergency stops and batch progress.",
+      "severity": "must"
+    },
+    {
+      "id": "ui.feedback.toasts",
+      "rule": "Toasts: One region per page. Used when the result has no place beside the control.",
+      "severity": "must"
+    },
+    {
+      "id": "ui.feedback.commit",
+      "rule": "Commit: Retry always needs a click. Never retry a write automatically.",
+      "severity": "must"
+    },
+    {
+      "id": "ui.mobile.topbar",
+      "rule": "Topbar: Sticky, 56px plus the safe-area inset: menu button on the far left, app logo, page title, then account and Sign out on the far right.",
+      "severity": "must"
+    },
+    {
+      "id": "ui.mobile.nav",
+      "rule": "Nav: Bottom sheet below 480px and left drawer above. Lists all six apps first, signed in or out. Locks scrolling, closes with Escape, the backdrop, Close or a selection, and returns focus to the menu button.",
+      "severity": "must"
+    },
+    {
+      "id": "ui.mobile.overflow",
+      "rule": "Overflow: No page overflow from 320px. Long previews scroll or wrap inside their card.",
+      "severity": "must"
+    },
+    {"id": "ui.mobile", "rule": "Controls: 44px touch targets and 16px inputs.", "severity": "must"},
+    {
+      "id": "ui.tests",
+      "rule": "Tests: web/test/ui.test.tsx, web/test/app.test.tsx, web/test/core-sso.test.tsx, web/test/markdown.test.tsx, web/test/memory.test.tsx.",
+      "severity": "must"
+    },
+    {
+      "id": "distribution",
+      "rule": "Compiled only: yes. Minified: yes. Source maps: no. Verify: scripts/verify-compiled.mjs.",
+      "severity": "must"
+    },
+    {
+      "id": "storage.compatibility_flags.fetch_redirect_error",
+      "rule": "fetch_redirect_error uses options: hyperdrive, d1; default_from: 2026-12-22.",
+      "severity": "must"
+    },
+    {
+      "id": "storage.compatibility_flags.nodejs_compat",
+      "rule": "nodejs_compat uses options: hyperdrive; default_from: 2026-08-04.",
+      "severity": "must"
+    },
+    {
+      "id": "storage.recommended",
+      "rule": "Recommended: cloudflare hyperdrive, node mysql.",
+      "severity": "must"
+    },
+    {
+      "id": "storage.cloudflare.hyperdrive",
+      "rule": "hyperdrive uses engine: mysql; main: worker/hyperdrive.ts; table: hyperdrive; binding: HYPERDRIVE; id: id.",
+      "severity": "must"
+    },
+    {
+      "id": "storage.cloudflare.d1",
+      "rule": "d1 uses main: worker/index.ts; table: d1_databases; binding: DB; id: database_id.",
+      "severity": "must"
+    },
+    {"id": "storage.node.mysql", "rule": "mysql uses url: DATABASE_URL.", "severity": "must"},
+    {"id": "storage.node.sqlite", "rule": "sqlite uses path: SQLITE_PATH.", "severity": "must"},
+    {"id": "storage.node.postgres", "rule": "postgres uses url: DATABASE_URL.", "severity": "must"},
+    {
+      "id": "storage.existing",
+      "rule": "Existing: cloudflare: Durable Object storage. Supported for current installations and not offered by setup.",
+      "severity": "must"
+    },
+    {"id": "storage", "rule": "Env: STORAGE_BACKEND. Setup: scripts/setup.mjs.", "severity": "must"},
+    {
+      "id": "native_server.liveness",
+      "rule": "Liveness: GET /healthz returns 200 with the text ok. It reports process liveness only and needs no session or license.",
+      "severity": "must"
+    },
+    {
+      "id": "native_server",
+      "rule": "Source: web/worker/server.ts, web/blasto/adapters.blasto.",
+      "severity": "must"
+    },
+    {
+      "id": "licensing.checkin",
+      "rule": "Checkin: request: POST /api/v1/licenses/checkin; service: Blasto Admin; origin_env: ADMIN_PUBLIC_URL; default_origin: https://admin.blasto.dev.",
+      "severity": "must"
+    },
+    {
+      "id": "licensing.outage",
+      "rule": "Outage: Network failure, 3xx, 408, 429 or 5xx preserves the cache. Return 503 license_unavailable without a usable grant.",
+      "severity": "must"
+    },
+    {
+      "id": "licensing",
+      "rule": "Algorithm: Ed25519. Tenant: env: LICENSE_TENANT_ID; default: session tenant_id. offlineGraceHours: 72. maxFutureSkewMs: 300000. cacheScope: checkin, license_key. Suspended: suspended_unpaid. httpStatus: 402. Contract: contracts/api-v1.json#/$defs/LicenseSuspended.",
+      "severity": "must"
+    },
+    {"id": "ai.model_id", "rule": "Model ID: astra-6.3-ultra.", "severity": "must"},
+    {"id": "ai.fallback", "rule": "Fallback: no.", "severity": "must"},
+    {
+      "id": "ai.provider.core.authentication",
+      "rule": "Authentication: HTTP Basic with CORE_SSO_CLIENT_ID and CORE_SSO_CLIENT_SECRET, plus the caller's Core session ID in X-Blasto-Session.",
+      "severity": "must"
+    },
+    {
+      "id": "ai.provider.core.requires",
+      "rule": "Requires: Browser sign-in through Core and no ASTRA binding or ASTRA_URL.",
+      "severity": "must"
+    },
+    {
+      "id": "ai.provider.core.rule",
+      "rule": "Rule: web/blasto/edge.blasto edge.forward core_ai and edge.turn, which returns the request's path, headers, API version and task without credentials. The Worker resolves the session ID again from the caller's verified credential and sends it to the tenant only for this turn. Never log it, store it or pass it to the program. Every failure is an outage or capacity error and never selects another model.",
+      "severity": "must"
+    },
+    {
+      "id": "ai.provider.core",
+      "rule": "Path: POST /api/v1/ai/route. Task: command_center.turn. API version: 1. Contract: core.jobs.v1.",
+      "severity": "must"
+    },
+    {"id": "ai.provider", "rule": "Order: ASTRA binding, ASTRA_URL, Blasto Core.", "severity": "must"},
+    {"id": "ai", "rule": "Env: ASTRA_MODEL_ID. Gateway: /api/chief-of-staff/turn.", "severity": "must"},
+    {
+      "id": "authentication.env",
+      "rule": "Env: url: CORE_SSO_URL; client_id: CORE_SSO_CLIENT_ID; client_secret: CORE_SSO_CLIENT_SECRET.",
+      "severity": "must"
+    },
+    {
+      "id": "authentication.native_client_ids",
+      "rule": "Native client IDs: command-center-desktop, command-center-mobile.",
+      "severity": "must"
+    },
+    {
+      "id": "authentication.browser_errors",
+      "rule": "Browser errors: Failed browser GET /api/auth/sso/login and GET /api/auth/sso/callback requests redirect to /?signin_error= with a public error code. The sign-in card shows that failure in a high-contrast alert. Sign-in, a failed start and an unavailable license use the shared left-aligned Blasto UI card: heading, error, then the button. The top bar names the app, so the card does not repeat it.",
+      "severity": "must"
+    },
+    {
+      "id": "authentication.browser_resume",
+      "rule": "Browser resume: GET /api/auth/session runs before the sign-in card. A valid cc_session loads the app. Without a local session, Command Center Web starts a GET /api/auth/sso/login?prompt=none check when sso_silent_check is true. Core login_required, interaction_required or consent_required returns to /?sso=checked. Explicit sign-out, a sign-in error, a check that just returned or an active cooldown shows the Sign in with Blasto Core card without a redirect.",
+      "severity": "must"
+    },
+    {
+      "id": "authentication.silent_cooldown.set",
+      "rule": "Set: Only when the callback returns from a silent check without a Core session. Never before or during the check, and never in browser storage.",
+      "severity": "must"
+    },
+    {
+      "id": "authentication.silent_cooldown",
+      "rule": "Cookie: blasto_sso_cooldown. Seconds: 90. Effect: sso_silent_check is false in GET /api/auth/session. Clear: Every sign-in that sets cc_session.",
+      "severity": "must"
+    },
+    {
+      "id": "authentication.state_cookie",
+      "rule": "State cookie: name: blasto_sso_state; cookie_path: /api/auth/sso; max_age_seconds: 600.",
+      "severity": "must"
+    },
+    {
+      "id": "authentication.turnstile.env",
+      "rule": "Env: site_key: TURNSTILE_SITE_KEY; secret_key: TURNSTILE_SECRET_KEY; required: TURNSTILE_REQUIRED.",
+      "severity": "must"
+    },
+    {
+      "id": "authentication.turnstile.enabled",
+      "rule": "Enabled: Both keys are set, or TURNSTILE_REQUIRED is true. Partial configuration fails closed.",
+      "severity": "must"
+    },
+    {
+      "id": "authentication.turnstile.login",
+      "rule": "Login: POST /api/auth/login requires a valid cf-turnstile-response verified at https://challenges.cloudflare.com/turnstile/v0/siteverify with success true, the request hostname and action login.",
+      "severity": "must"
+    },
+    {
+      "id": "authentication.turnstile",
+      "rule": "Optional: yes. Disabled: Neither key is set and TURNSTILE_REQUIRED is not true. Unaffected: GET /api/auth/sso/login, GET /api/auth/sso/callback, bearer.",
+      "severity": "must"
+    },
+    {
+      "id": "authentication",
+      "rule": "Provider: blastoinc/core/spec/sso-broker.blasto.json. Protocol: oidc. Pkce: S256. App: command_center. Aliases: url: SSO_ISSUER_URL; client_id: SSO_CLIENT_ID. Default client ID: command-center. Binding: CORE. Cookie: cc_session. Introspection cache seconds: 15.",
+      "severity": "must"
+    },
+    {
+      "id": "rbac.roles",
+      "rule": "Roles: owner, admin, store_manager, team_lead, operator, viewer.",
+      "severity": "must"
+    },
+    {
+      "id": "rbac.core_permissions.precedence",
+      "rule": "Precedence: Replaces the role permissions when present. Also accepts any name in permissions. Refuses a session without a known name.",
+      "severity": "must"
+    },
+    {
+      "id": "rbac.core_permissions.command_center:read",
+      "rule": "command_center:read: bots:read, standards:read, attention:read, chief_of_staff:tier0, entitlements:read, intake:read.",
+      "severity": "must"
+    },
+    {
+      "id": "rbac.core_permissions.command_center:operate",
+      "rule": "command_center:operate: attention:act, bots:direct, bots:pause, chief_of_staff:tier1, intake:submit.",
+      "severity": "must"
+    },
+    {
+      "id": "rbac.core_permissions.command_center:manage",
+      "rule": "command_center:manage: bots:approve, chief_of_staff:tier2, audit:read, standards:author, standards:remediate, standards:exception, standards:publish, standards:rollback, intake:manage.",
+      "severity": "must"
+    },
+    {
+      "id": "rbac.core_permissions.command_center:admin",
+      "rule": "command_center:admin: rbac:manage, intake:settings.",
+      "severity": "must"
+    },
+    {"id": "rbac.core_permissions", "rule": "Claim: permissions.", "severity": "must"},
+    {
+      "id": "rbac",
+      "rule": "customRoles: yes. Dimensions: tenant_id, store_ids, team_ids, product_scopes.",
+      "severity": "must"
+    },
+    {"id": "standards.products", "rule": "Products: vibe, pulse.", "severity": "must"},
+    {
+      "id": "standards.scope",
+      "rule": "Scope: global, store, team, region, environment, tenant_group.",
+      "severity": "must"
+    },
+    {"id": "standards.severity", "rule": "Severity: info, warn, error, critical.", "severity": "must"},
+    {
+      "id": "standards.enforcement_mode",
+      "rule": "Enforcement mode: advisory, warn, enforce.",
+      "severity": "must"
+    },
+    {
+      "id": "standards.operators",
+      "rule": "Operators: eq, neq, gt, gte, lt, lte, in, not_in, contains, regex, exists, range.",
+      "severity": "must"
+    },
+    {"id": "standards.groups", "rule": "Groups: all, any, not.", "severity": "must"},
+    {
+      "id": "standards.editor",
+      "rule": "Editor: Write new rules as sentences. Keep an existing nested or negated rule tree unchanged when the person only edits other fields. Keep the original operand type and value when a field is not changed. An exists check can mean present or missing.",
+      "severity": "must"
+    },
+    {"id": "standards", "rule": "Deterministic: yes. Versioned: yes.", "severity": "must"},
+    {
+      "id": "context.compatibility",
+      "rule": "Compatibility: additive_only: yes; default_scope: user; defaults_for_missing_fields: yes.",
+      "severity": "must"
+    },
+    {
+      "id": "context.backend",
+      "rule": "Backend: web/blasto/memory.blasto, web/blasto/import-formats.blasto, web/blasto/import.blasto, web/blasto/system-context.blasto, web/worker/index.ts, web/worker/server.ts, web/worker/memory-import.ts, web/worker/system-context.ts, web/worker/context-scrub.ts.",
+      "severity": "must"
+    },
+    {
+      "id": "context.tests",
+      "rule": "Tests: web/test/context-entries.test.ts, web/test/context-import.test.ts, web/test/context-scrub.test.ts, web/test/context-sync.test.ts, web/test/memory.test.tsx.",
+      "severity": "must"
+    },
+    {
+      "id": "context.ui",
+      "rule": "The Memory view in web/src/memory.tsx opens from the account menu on all screen sizes and from the phone navigation sheet. Show automatic learning, Quick Add, saved memories with inline edit and confirmed forget, Import and confirmed scoped Clear all. Hide tabs unless multi_user or has_global. Show search above eight items. Advanced starts closed and contains filters, grouping, pins, forgotten entries, exports, sync status, peer configuration and admin Company controls. Import offers paste or upload followed by a grouped, editable checklist with status badges.",
+      "severity": "must"
+    },
+    {
+      "id": "context.storage.user",
+      "rule": "User: One personal store per verified tenant_id and Core subject. No member, including an owner or admin, may select another person's store.",
+      "severity": "must"
+    },
+    {
+      "id": "context.storage.global",
+      "rule": "Global: One company store per tenant. The server sets org_id to tenant_id and updated_by to the actor. Audit company changes by actor, action, ID and time.",
+      "severity": "must"
+    },
+    {
+      "id": "context.storage.capacity",
+      "rule": "Capacity: Each tier reserves up to 3900 facts and 210000 UTF-16 code units of encoded keys and values, and up to 245000 bytes of them as UTF-8 JSON, so the two local stores and a peer snapshot fit together. A write that adds text must leave 40 facts and 1500 units and bytes, plus 60 per personal entry or 160 per company entry, for the metadata of later clears. Reject it with 413 otherwise. Clearing and forgetting may use that room, so an accepted store can always be cleared. Check only the tiers a change touches. A learning batch keeps one entry for repeated category and content.",
+      "severity": "must"
+    },
+    {
+      "id": "context.storage.epochs",
+      "rule": "Epochs: Personal clear_epoch and cleared_at advance independently of global_clear_epoch and global_cleared_at. Each store has its own revision.",
+      "severity": "must"
+    },
+    {
+      "id": "context.rbac.personal",
+      "rule": "Personal: Every signed-in user manages only their own entries. auto_learn defaults to true.",
+      "severity": "must"
+    },
+    {
+      "id": "context.rbac.effective_permissions",
+      "rule": "Effective permissions: The effective permissions of the session decide. Permissions from Core replace those of the role, so an owner or admin without rbac:manage only reads company entries.",
+      "severity": "must"
+    },
+    {
+      "id": "context.rbac.global",
+      "rule": "Global: Every member may read and export approved entries. Only owners and admins may view suggestions or updated_by, write, approve, clear or import company entries, or configure global_auto_learn, peers and peer_tokens. Return 403 forbidden on denied operations.",
+      "severity": "must"
+    },
+    {
+      "id": "context.rbac.learning",
+      "rule": "Learning: global_auto_learn defaults to false. Automatic company entries start as suggested and need approval. Automatic learning cannot restore forgotten entries.",
+      "severity": "must"
+    },
+    {
+      "id": "context.rbac",
+      "rule": "Global admin roles: owner, admin. Global admin permission: rbac:manage. Global reader roles: store_manager, team_lead, operator, viewer.",
+      "severity": "must"
+    },
+    {
+      "id": "context.entry.fields",
+      "rule": "Fields: id, category, content, source_service, source_ref, confidence, pinned, active, updated_at, version, scope, org_id, required, status, clear_epoch, updated_by.",
+      "severity": "must"
+    },
+    {
+      "id": "context.entry.categories",
+      "rule": "Categories: background, interest, preference, convention, project_learning, goal.",
+      "severity": "must"
+    },
+    {
+      "id": "context.entry.source_services",
+      "rule": "Source services: core, vibe, bots, vibe-mobile, bots-mobile, vibe-app, bots-app, pulse, command-center, pulse-mobile, pulse-app, command-center-mobile, command-center-app, core-desktop, vibe-desktop, bots-desktop, pulse-desktop, command-center-desktop.",
+      "severity": "must"
+    },
+    {
+      "id": "context.entry.precedence",
+      "rule": "Precedence: Only preferences and conventions with a matching normalized topic can conflict. Required company entries take precedence. Otherwise personal preferences and conventions take precedence over a company convention.",
+      "severity": "must"
+    },
+    {
+      "id": "context.entry",
+      "rule": "Defaults: scope: user; status: approved; clear_epoch: 0; required: no.",
+      "severity": "must"
+    },
+    {
+      "id": "context.redaction",
+      "rule": "Redaction: Reject ordinary Company writes containing secrets or personal contacts with 400 secret_detected. Mask private keys, tokens, API keys, credentials, connection strings with passwords, Luhn-valid cards, SSNs and labeled bank, routing or one-time codes before preview, commit and export. Also mask Company emails and phones. Never log detected values or expose peer tokens.",
+      "severity": "must"
+    },
+    {
+      "id": "context.import.formats",
+      "rule": "Formats: auto, chatgpt_export, chatgpt_memory, claude, cursor, blasto, text, markdown, json.",
+      "severity": "must"
+    },
+    {
+      "id": "context.import.input",
+      "rule": "Input: Accept JSON text, legacy entries or a multipart file. Support source aliases chatgpt, claude, cursor, blasto, generic and auto. Use only user-authored learning phrases in conversations. Include Claude project instructions and strip Cursor front matter. Keep Blasto pins and categories in the explicitly chosen destination.",
+      "severity": "must"
+    },
+    {
+      "id": "context.import.limits",
+      "rule": "Limits: paste_bytes 1048576, upload_bytes 20971520, zip_unpacked_bytes 52428800, zip_entries 2000, candidates 512, candidate_length 500, ttl_seconds 1800.",
+      "severity": "must"
+    },
+    {
+      "id": "context.import.zip",
+      "rule": "Zip: Read only conversations.json, .cursorrules and .cursor/rules/*.mdc. Ignore absolute paths and paths containing .. and reject nested archives. Bound actual decompression and check sizes and CRC.",
+      "severity": "must"
+    },
+    {
+      "id": "context.import.statuses",
+      "rule": "Statuses: new, duplicate, forgotten_before, secret_removed, dropped_secret.",
+      "severity": "must"
+    },
+    {
+      "id": "context.import.preview",
+      "rule": "Preview: Store only screened candidates under the verified tenant, user, scope and a random preview_id. No memory, audit or sync changes. Expire after 30 minutes. Leave duplicate, forgotten and Company contact entries unchecked. Credential-only entries are disabled.",
+      "severity": "must"
+    },
+    {
+      "id": "context.import.commit",
+      "rule": "Commit: Check Company authorization again. Return 404 not_found for missing, expired, consumed or mismatched previews. Validate every checked index or candidate_id and screen edits again. Explicit learning merges active duplicates and revives selected tombstones above their old version. Stamp command-center and import:<source>:<preview_id>. Approve Company entries and audit the actor. Consume the preview on success. Push only that scope by default with user_ref for personal sync. Never import settings or credentials.",
+      "severity": "must"
+    },
+    {"id": "context.sync.apps", "rule": "Apps: core, vibe, bots, pulse.", "severity": "must"},
+    {
+      "id": "context.sync.auth",
+      "rule": "Auth: Only authenticated peers of the same tenant may select user_ref for a personal push. Missing user identity returns 400 user_required. A push acknowledgement never returns personal entries. It returns an empty entries list and acknowledged_count, the number of active entries taken from the push. Without that count, use the number of active entries sent, unless the peer reports a newer clear epoch. An interactive session always uses its own subject.",
+      "severity": "must"
+    },
+    {
+      "id": "context.sync.outbound",
+      "rule": "Outbound: Send Authorization: Bearer <peer token> over HTTPS only. Each deployment URL, when set, locks the corresponding peer origin. An interactive request with peer set to all sends both scopes to every connected app.",
+      "severity": "must"
+    },
+    {
+      "id": "context.sync.payload",
+      "rule": "Payload: Keep personal entries in entries for legacy peers. Use global_entries and org_id for company sync. Report unsupported_scopes when a peer lacks company support.",
+      "severity": "must"
+    },
+    {
+      "id": "context.sync.merge",
+      "rule": "Merge: Match within one scope. An older epoch marks a live copy forgotten if its UTC update is at or before the scope's clear time. Higher version wins. At equal version a tombstone wins, then later updated_at, then pinned. Forgotten entries cannot be pinned.",
+      "severity": "must"
+    },
+    {
+      "id": "context.sync.clear",
+      "rule": "Clear: Advance the chosen epoch and UTC clear time, then unpin and forget each active entry. Advance its version and the store revision per changed entry. Push to every connected peer and retain pending clears until acknowledged.",
+      "severity": "must"
+    },
+    {
+      "id": "context.sync.status_fields",
+      "rule": "Status fields: app, connected, last_sync_at, personal_count, global_count, personal_clear_epoch, global_clear_epoch, pending_clears.",
+      "severity": "must"
+    },
+    {
+      "id": "context.sync",
+      "rule": "Hub: core. Origins: CORE_URL, VIBE_URL, BOTS_URL, PULSE_URL.",
+      "severity": "must"
+    },
+    {"id": "context", "rule": "Contract: contracts/api-v1.json.", "severity": "must"},
+    {
+      "id": "intake.authorization",
+      "rule": "Authorization: After session, manifest and license verification use only the verified Core bearer or cc_session and the bound surface. Deny adapters, custom IDENTITY and CarPlay. Core verifies the same principal and tenant, repository access, eligibility and caps. Reject query parameters, tenant overrides and mismatched response tenants. Fail closed without Core.",
+      "severity": "must"
+    },
+    {
+      "id": "intake.permissions",
+      "rule": "Permissions: intake:read: Both queues; intake:submit: Report a bug or request a feature; intake:manage: Dismiss, edit and open pull requests after approval; intake:settings: Read intake status and manage intake keys.",
+      "severity": "must"
+    },
+    {
+      "id": "intake.scope",
+      "rule": "Scope: Only submission is available to scoped users. All other operations require an unrestricted account in addition to the specific permission.",
+      "severity": "must"
+    },
+    {
+      "id": "intake.queues.bugs",
+      "rule": "Bugs: Sort severity 0 to 100 descending. Filter by status, repo and source.",
+      "severity": "must"
+    },
+    {
+      "id": "intake.queues.feature_requests",
+      "rule": "Feature requests: Sort the Core combined score 0 to 100 descending. Show completeness, product fit and .blastospec alignment. After a request is approved, Command Center opens the pull request automatically.",
+      "severity": "must"
+    },
+    {
+      "id": "intake.states",
+      "rule": "States: new, scored, needs_info, ready, approved_for_pr, building, pr_opened, merged, rejected.",
+      "severity": "must"
+    },
+    {
+      "id": "intake.ui_defaults",
+      "rule": "UI defaults: The settings screen shows license status and intake keys only. Command Center uses Core-managed AI and fixed limits.",
+      "severity": "must"
+    },
+    {
+      "id": "intake.secrets",
+      "rule": "Secrets: Reveal a new intake secret only on issue or rotation. Keep all intake data out of local snapshots, conversation, audit and outbox. Never automatically retry writes.",
+      "severity": "must"
+    },
+    {
+      "id": "intake.attachments",
+      "rule": "Attachments: One optional PNG, JPEG or WebP data URL up to 512 KiB decoded. Core owns R2 storage. Preview HTTPS R2 images without referrers.",
+      "severity": "must"
+    },
+    {
+      "id": "intake.ui",
+      "rule": "UI: web/src/main.tsx, web/src/intake.tsx, web/src/intake.css, web/src/repo-picker.tsx, web/src/repo-picker.css, web/src/markdown-render.js, web/src/markdown-render.d.ts, web/src/markdown.tsx.",
+      "severity": "must"
+    },
+    {
+      "id": "intake.feedback",
+      "rule": "Feedback: Offer submission from the navigation sheet with intake:submit. Use shared theme tokens and action feedback. Validate the current form on manual retry. Open the pull request automatically after approval. If Core refuses that request, show the general message for its status and offer Retry. Do not start the same automatic build twice after a refresh. Pick the target repository from the searchable GitHub list, or create a private repository inline. If GitHub is not connected, accept owner/repository by hand.",
+      "severity": "must"
+    },
+    {
+      "id": "intake.tests",
+      "rule": "Tests: web/test/intake.test.tsx, web/test/intake-worker.test.ts, web/test/repo-picker.test.tsx, web/test/github-worker.test.ts, shared/test/intake.test.js, shared/test/github.test.js.",
+      "severity": "must"
+    },
+    {
+      "id": "intake",
+      "rule": "Binding: CORE. Base: /api/intake. Contract: contracts/api-v1.json.",
+      "severity": "must"
+    },
+    {
+      "id": "github.authorization",
+      "rule": "Authorization: After session, manifest and license verification use only the verified Core bearer or cc_session and the bound surface. Require intake:submit or intake:manage. Deny adapters, custom IDENTITY and CarPlay. Reject query parameters. Fail closed without Core.",
+      "severity": "must"
+    },
+    {
+      "id": "github.list",
+      "rule": "List: GET returns the Core repository array. Each item has full_name, private and an https://github.com html_url.",
+      "severity": "must"
+    },
+    {
+      "id": "github.create",
+      "rule": "Create: POST {name, org?, description?, private?: true, auto_init?: true} returns HTTP 201 with repo, full_name, private and html_url.",
+      "severity": "must"
+    },
+    {
+      "id": "github",
+      "rule": "Binding: CORE. Base: /api/github/repos. Contract: contracts/api-v1.json.",
+      "severity": "must"
+    },
+    {"id": "trust_guardrails.api_version", "rule": "API version: v1.", "severity": "must"},
+    {"id": "trust_guardrails.base", "rule": "Base: /api/trust.", "severity": "must"},
+    {
+      "id": "trust_guardrails.flags",
+      "rule": "Flags: risk_tiers, approvals, hard_caps, audit, undo, scoped_leases, secret_redaction, kill_switch, dry_run, circuit_breakers.",
+      "severity": "must"
+    },
+    {
+      "id": "trust_guardrails.availability",
+      "rule": "Availability: Optional. Publish only supported v1 capabilities for the authenticated principal. Missing flags disable individual features. Command Center Web shows Approvals and Emergency stop, and links to Trust in Blasto Core. The link uses the Core URL from entitlements when present, then the public Core host.",
+      "severity": "must"
+    },
+    {
+      "id": "trust_guardrails.authorization",
+      "rule": "Authorization: Core session or bearer with fleet:manage. Fleet views require unrestricted account access. Lease issuance and global stops require owner. Core enforces MFA and installation ownership.",
+      "severity": "must"
+    },
+    {
+      "id": "trust_guardrails.remediation.execution",
+      "rule": "Execution: Use the same server-derived target and revision throughout. Require local confirmation and a Core allow before enqueueing when approvals are enabled.",
+      "severity": "must"
+    },
+    {
+      "id": "trust_guardrails.remediation",
+      "rule": "Action: standards.remediate. Risk tier: high_risk. Permission: standards:remediate. Preview: POST /api/trust/dry-run. Gate: POST /api/trust/evaluate, POST /api/trust/actions/commit.",
+      "severity": "must"
+    },
+    {
+      "id": "trust_guardrails.leases",
+      "rule": "Leases: Verify session-held grants with Core. Never persist tokens in snapshots, audit, browser storage or conversation history.",
+      "severity": "must"
+    },
+    {
+      "id": "trust_guardrails",
+      "rule": "Provider: blastoinc/core/spec/trust-guardrails.blasto.blastospec. Binding: CORE. Discovery: GET /api/capabilities. Source: capabilities.trust_guardrails.",
+      "severity": "must"
+    },
+    {
+      "id": "trust_guardrails.routes",
+      "rule": "Command Center forwards the routes under /api/trust to Core.",
+      "severity": "must"
+    }
+  ],
   "provides": [
     {
-      "id":"command-center.context.v1",
-      "api_version":"2026-12-22",
-      "contract":"contracts/api-v1.json",
-      "discovery_endpoint":"/api/capabilities",
-      "capabilities":["system_context","context_global","memory_clear","memory_export","memory_import","clear_epoch"],
-      "compatibility":{"additive_only":true,"default_scope":"user","defaults_for_missing_fields":true},
-      "backend":["web/blasto/memory.blasto","web/blasto/import-formats.blasto","web/blasto/import.blasto","web/blasto/system-context.blasto","web/worker/index.ts","web/worker/server.ts","web/worker/memory-import.ts","web/worker/system-context.ts","web/worker/context-scrub.ts"],
-      "tests":["web/test/context-entries.test.ts","web/test/context-import.test.ts","web/test/context-scrub.test.ts","web/test/context-sync.test.ts","web/test/memory.test.tsx"],
-      "ui":"The Memory view in web/src/memory.tsx opens from the account menu on all screen sizes and from the phone navigation sheet. Show automatic learning, Quick Add, saved memories with inline edit and confirmed forget, Import and confirmed scoped Clear all. Hide tabs unless multi_user or has_global. Show search above eight items. Advanced starts closed and contains filters, grouping, pins, forgotten entries, exports, sync status, peer configuration and admin Company controls. Import offers paste or upload followed by a grouped, editable checklist with status badges.",
-      "storage":{
-        "user":"One personal store per verified tenant_id and Core subject. No member, including an owner or admin, may select another person's store.",
-        "global":"One company store per tenant. The server sets org_id to tenant_id and updated_by to the actor. Audit company changes by actor, action, ID and time.",
-        "capacity":"Each tier reserves up to 3900 facts and 210000 UTF-16 code units of encoded keys and values, and up to 245000 bytes of them as UTF-8 JSON, so the two local stores and a peer snapshot fit together. A write that adds text must leave 40 facts and 1500 units and bytes, plus 60 per personal entry or 160 per company entry, for the metadata of later clears. Reject it with 413 otherwise. Clearing and forgetting may use that room, so an accepted store can always be cleared. Check only the tiers a change touches. A learning batch keeps one entry for repeated category and content.",
-        "epochs":"Personal clear_epoch and cleared_at advance independently of global_clear_epoch and global_cleared_at. Each store has its own revision."
+      "id": "command-center.api.v1",
+      "api_version": "v1",
+      "discovery_endpoint": "/api/capabilities",
+      "capabilities": [
+        "calm-home",
+        "attention",
+        "sse",
+        "desk-handoff",
+        "adaptive-entitlements",
+        "app-switcher",
+        "carplay",
+        "audit",
+        "undo",
+        "help-assistant",
+        "trust_guardrails",
+        "intake",
+        "system_context",
+        "context_global",
+        "memory_clear",
+        "memory_export",
+        "memory_import",
+        "clear_epoch"
+      ],
+      "compatibility": {"additive_only": true, "defaults_for_missing_fields": true},
+      "envelope": {"content_type": "application/json", "success_fields": [], "error_fields": ["error"]},
+      "endpoints": [
+        {"method": "GET", "path": "/api/auth/session", "auth": "none"},
+        {"method": "POST", "path": "/api/auth/login", "auth": "none"},
+        {"method": "POST", "path": "/api/auth/logout", "auth": "none"},
+        {"method": "GET", "path": "/api/auth/sso/login", "auth": "none"},
+        {"method": "GET", "path": "/api/auth/sso/callback", "auth": "none"},
+        {"method": "POST", "path": "/api/auth/sso/backchannel-logout", "auth": "none"},
+        {"method": "GET", "path": "/api/profile/theme", "auth": "bearer_or_session"},
+        {"method": "PUT", "path": "/api/profile/theme", "auth": "bearer_or_session"},
+        {"method": "GET", "path": "/api/health", "auth": "none", "notes": "Public without credentials. A request with Authorization or Cookie needs a valid session bound to a surface."},
+        {"method": "GET", "path": "/api/capabilities", "auth": "bearer_or_session"},
+        {"method": "GET", "path": "/api/home", "auth": "bearer_or_session"},
+        {"method": "GET", "path": "/api/entitlements", "auth": "bearer_or_session"},
+        {"method": "POST", "path": "/api/entitlements/sync", "auth": "bearer_or_session"},
+        {"method": "POST", "path": "/api/entitlements/dismiss", "auth": "bearer_or_session"},
+        {"method": "GET", "path": "/api/bots", "auth": "bearer_or_session"},
+        {"method": "POST", "path": "/api/bots/telemetry", "auth": "bearer_or_session"},
+        {"method": "POST", "path": "/api/bots/{botId}/action", "auth": "bearer_or_session"},
+        {"method": "GET", "path": "/api/standards", "auth": "bearer_or_session"},
+        {"method": "POST", "path": "/api/standards", "auth": "bearer_or_session"},
+        {"method": "PATCH", "path": "/api/standards/{id}", "auth": "bearer_or_session"},
+        {"method": "POST", "path": "/api/standards/{id}/publish", "auth": "bearer_or_session"},
+        {"method": "POST", "path": "/api/standards/{id}/rollback", "auth": "bearer_or_session"},
+        {"method": "POST", "path": "/api/standards/{id}/toggle", "auth": "bearer_or_session"},
+        {"method": "POST", "path": "/api/standards/{id}/archive", "auth": "bearer_or_session"},
+        {"method": "POST", "path": "/api/standards/{id}/evaluate", "auth": "bearer_or_session"},
+        {"method": "POST", "path": "/api/standards/{id}/exceptions", "auth": "bearer_or_session"},
+        {"method": "POST", "path": "/api/standards/{id}/remediate", "auth": "bearer_or_session"},
+        {"method": "GET", "path": "/api/attention", "auth": "bearer_or_session"},
+        {"method": "POST", "path": "/api/attention/{id}/resolve", "auth": "bearer_or_session"},
+        {"method": "POST", "path": "/api/chief-of-staff/turn", "auth": "bearer_or_session"},
+        {"method": "GET", "path": "/api/sync/stream", "auth": "bearer_or_session"},
+        {"method": "POST", "path": "/api/handoff/desk", "auth": "bearer_or_session"},
+        {"method": "POST", "path": "/api/handoff/dismiss", "auth": "bearer_or_session"},
+        {"method": "GET", "path": "/api/audit", "auth": "bearer_or_session"},
+        {"method": "GET", "path": "/api/rbac/me", "auth": "bearer_or_session"},
+        {"method": "POST", "path": "/api/confirm", "auth": "bearer_or_session"},
+        {"method": "POST", "path": "/api/undo", "auth": "bearer_or_session"},
+        {"method": "GET", "path": "/api/github/repos", "auth": "bearer_or_session"},
+        {"method": "POST", "path": "/api/github/repos", "auth": "bearer_or_session"},
+        {"method": "GET", "path": "/api/intake/bugs", "auth": "bearer_or_session"},
+        {"method": "POST", "path": "/api/intake/bugs", "auth": "bearer_or_session"},
+        {"method": "POST", "path": "/api/intake/bugs/{id}/auto-fix", "auth": "bearer_or_session"},
+        {"method": "POST", "path": "/api/intake/bugs/{id}/dismiss", "auth": "bearer_or_session"},
+        {"method": "GET", "path": "/api/intake/feature-requests", "auth": "bearer_or_session"},
+        {"method": "POST", "path": "/api/intake/feature-requests", "auth": "bearer_or_session"},
+        {"method": "PATCH", "path": "/api/intake/feature-requests/{id}", "auth": "bearer_or_session"},
+        {"method": "POST", "path": "/api/intake/feature-requests/{id}/build-pr", "auth": "bearer_or_session"},
+        {"method": "GET", "path": "/api/intake/settings", "auth": "bearer_or_session"},
+        {"method": "GET", "path": "/api/intake/keys", "auth": "bearer_or_session"},
+        {"method": "POST", "path": "/api/intake/keys", "auth": "bearer_or_session"},
+        {"method": "POST", "path": "/api/intake/keys/{id}/rotate", "auth": "bearer_or_session"},
+        {"method": "POST", "path": "/api/intake/keys/{id}/revoke", "auth": "bearer_or_session"},
+        {"method": "GET", "path": "/api/trust/approvals", "auth": "bearer_or_session"},
+        {"method": "POST", "path": "/api/trust/approvals/{id}/approve", "auth": "bearer_or_session"},
+        {"method": "POST", "path": "/api/trust/approvals/{id}/deny", "auth": "bearer_or_session"},
+        {"method": "GET", "path": "/api/trust/caps", "auth": "bearer_or_session"},
+        {"method": "PUT", "path": "/api/trust/caps", "auth": "bearer_or_session"},
+        {"method": "GET", "path": "/api/trust/usage", "auth": "bearer_or_session"},
+        {"method": "GET", "path": "/api/trust/audit", "auth": "bearer_or_session"},
+        {"method": "GET", "path": "/api/trust/audit/export", "auth": "bearer_or_session"},
+        {"method": "POST", "path": "/api/trust/audit/{id}/undo", "auth": "bearer_or_session"},
+        {"method": "POST", "path": "/api/trust/leases", "auth": "bearer_or_session"},
+        {"method": "POST", "path": "/api/trust/leases/verify", "auth": "bearer_or_session"},
+        {"method": "POST", "path": "/api/trust/leases/{id}/revoke", "auth": "bearer_or_session"},
+        {"method": "GET", "path": "/api/trust/kill-switch", "auth": "bearer_or_session"},
+        {"method": "POST", "path": "/api/trust/kill-switch/pause", "auth": "bearer_or_session"},
+        {"method": "POST", "path": "/api/trust/kill-switch/resume", "auth": "bearer_or_session"},
+        {"method": "POST", "path": "/api/trust/dry-run", "auth": "bearer_or_session"},
+        {"method": "GET", "path": "/api/trust/breakers", "auth": "bearer_or_session"},
+        {"method": "POST", "path": "/api/trust/breakers/{id}/reset", "auth": "bearer_or_session"}
+      ]
+    },
+    {
+      "id": "command-center.context.v1",
+      "api_version": "2026-12-22",
+      "discovery_endpoint": "/api/capabilities",
+      "capabilities": [
+        "system_context",
+        "context_global",
+        "memory_clear",
+        "memory_export",
+        "memory_import",
+        "clear_epoch"
+      ],
+      "compatibility": {"additive_only": true, "defaults_for_missing_fields": true},
+      "envelope": {
+        "content_type": "application/json",
+        "success_fields": ["ok", "api_version", "service", "scope", "capabilities", "can_edit_global", "revision", "global_revision", "clear_epoch", "global_clear_epoch"],
+        "error_fields": ["error"]
       },
-      "rbac":{
-        "personal":"Every signed-in user manages only their own entries. auto_learn defaults to true.",
-        "global_admin_roles":["owner","admin"],
-        "global_admin_permission":"rbac:manage",
-        "effective_permissions":"The effective permissions of the session decide. Permissions from Core replace those of the role, so an owner or admin without rbac:manage only reads company entries.",
-        "global_reader_roles":["store_manager","team_lead","operator","viewer"],
-        "global":"Every member may read and export approved entries. Only owners and admins may view suggestions or updated_by, write, approve, clear or import company entries, or configure global_auto_learn, peers and peer_tokens. Return 403 forbidden on denied operations.",
-        "learning":"global_auto_learn defaults to false. Automatic company entries start as suggested and need approval. Automatic learning cannot restore forgotten entries."
-      },
-      "entry":{
-        "fields":["id","category","content","source_service","source_ref","confidence","pinned","active","updated_at","version","scope","org_id","required","status","clear_epoch","updated_by"],
-        "categories":["background","interest","preference","convention","project_learning","goal"],
-        "source_services":["core","vibe","bots","vibe-mobile","bots-mobile","vibe-app","bots-app","pulse","command-center","pulse-mobile","pulse-app","command-center-mobile","command-center-app","core-desktop","vibe-desktop","bots-desktop","pulse-desktop","command-center-desktop"],
-        "defaults":{"scope":"user","status":"approved","clear_epoch":0,"required":false},
-        "precedence":"Only preferences and conventions with a matching normalized topic can conflict. Required company entries take precedence. Otherwise personal preferences and conventions take precedence over a company convention."
-      },
-      "redaction":"Reject ordinary Company writes containing secrets or personal contacts with 400 secret_detected. Mask private keys, tokens, API keys, credentials, connection strings with passwords, Luhn-valid cards, SSNs and labeled bank, routing or one-time codes before preview, commit and export. Also mask Company emails and phones. Never log detected values or expose peer tokens.",
-      "import":{
-        "formats":["auto","chatgpt_export","chatgpt_memory","claude","cursor","blasto","text","markdown","json"],
-        "input":"Accept JSON text, legacy entries or a multipart file. Support source aliases chatgpt, claude, cursor, blasto, generic and auto. Use only user-authored learning phrases in conversations. Include Claude project instructions and strip Cursor front matter. Keep Blasto pins and categories in the explicitly chosen destination.",
-        "limits":{"paste_bytes":1048576,"upload_bytes":20971520,"zip_unpacked_bytes":52428800,"zip_entries":2000,"candidates":512,"candidate_length":500,"ttl_seconds":1800},
-        "zip":"Read only conversations.json, .cursorrules and .cursor/rules/*.mdc. Ignore absolute paths and paths containing .. and reject nested archives. Bound actual decompression and check sizes and CRC.",
-        "statuses":["new","duplicate","forgotten_before","secret_removed","dropped_secret"],
-        "preview":"Store only screened candidates under the verified tenant, user, scope and a random preview_id. No memory, audit or sync changes. Expire after 30 minutes. Leave duplicate, forgotten and Company contact entries unchecked. Credential-only entries are disabled.",
-        "commit":"Check Company authorization again. Return 404 not_found for missing, expired, consumed or mismatched previews. Validate every checked index or candidate_id and screen edits again. Explicit learning merges active duplicates and revives selected tombstones above their old version. Stamp command-center and import:<source>:<preview_id>. Approve Company entries and audit the actor. Consume the preview on success. Push only that scope by default with user_ref for personal sync. Never import settings or credentials."
-      },
-      "sync":{
-        "hub":"core",
-        "apps":["core","vibe","bots","pulse"],
-        "auth":"Only authenticated peers of the same tenant may select user_ref for a personal push. Missing user identity returns 400 user_required. A push acknowledgement never returns personal entries. It returns an empty entries list and acknowledged_count, the number of active entries taken from the push. Without that count, use the number of active entries sent, unless the peer reports a newer clear epoch. An interactive session always uses its own subject.",
-        "outbound":"Send Authorization: Bearer <peer token> over HTTPS only. Each deployment URL, when set, locks the corresponding peer origin. An interactive request with peer set to all sends both scopes to every connected app.",
-        "origins":["CORE_URL","VIBE_URL","BOTS_URL","PULSE_URL"],
-        "payload":"Keep personal entries in entries for legacy peers. Use global_entries and org_id for company sync. Report unsupported_scopes when a peer lacks company support.",
-        "merge":"Match within one scope. An older epoch marks a live copy forgotten if its UTC update is at or before the scope's clear time. Higher version wins. At equal version a tombstone wins, then later updated_at, then pinned. Forgotten entries cannot be pinned.",
-        "clear":"Advance the chosen epoch and UTC clear time, then unpin and forget each active entry. Advance its version and the store revision per changed entry. Push to every connected peer and retain pending clears until acknowledged.",
-        "status_fields":["app","connected","last_sync_at","personal_count","global_count","personal_clear_epoch","global_clear_epoch","pending_clears"]
-      },
-      "endpoints":[
-        {"method":"GET","path":"/api/context/system","notes":"List user, global or all entries. Filter by category, source_service, pinned, q, include_inactive, include_forgotten or include_suggested. Return scope, entries, can_edit_global, capabilities, revisions, clear epochs, settings, multi_user and has_global. Use a verified manifest member_count or user_count when provided. Otherwise use distinct signed subjects and existing personal stores."},
-        {"method":"POST","path":"/api/context/system/learn","notes":"Accept one entry or entries, scope and explicit. Only company entries support required."},
-        {"method":"PATCH","path":"/api/context/system/{id}","notes":"Edit or restore an entry in the scope query."},
-        {"method":"DELETE","path":"/api/context/system/{id}","notes":"Keep an unpinned tombstone in the selected scope."},
-        {"method":"POST","path":"/api/context/system/{id}/pin","notes":"Set pinned in the selected scope. The default is true."},
-        {"method":"GET","path":"/api/context/system/settings","notes":"Return auto_learn, global_auto_learn and peer_auth booleans. Only owners and admins receive the peers URLs."},
-        {"method":"PUT","path":"/api/context/system/settings","notes":"Update only supplied keys. peers accepts core_url, vibe_url, bots_url, pulse_url and command_center_url. peer_tokens accepts the corresponding _token keys. Use an empty string to remove a token."},
-        {"method":"POST","path":"/api/context/system/sync","auth":"bearer_or_session_or_peer_token","notes":"Merge a snapshot or sync one peer or all. Return per-app results and unsupported_scopes."},
-        {"method":"GET","path":"/api/context/system/sync-status","notes":"Return peers with one row per app for this user and tenant. Report the last synced counts and clear epochs and separate personal and global pending_clears flags."},
-        {"method":"POST","path":"/api/context/system/clear","notes":"Require confirm equal to CLEAR or return 400 confirmation_required. disable_auto_learn applies only to the selected scope."},
-        {"method":"GET","path":"/api/context/system/export","notes":"Export user, global or all as json or markdown. Members can export approved Company entries. Exclude forgotten entries unless requested."},
-        {"method":"POST","path":"/api/context/system/global/approve","notes":"Move suggested company entries listed in ids to approved."},
-        {"method":"POST","path":"/api/context/system/import/preview","notes":"Parse JSON or multipart input without saving memory. Return preview_id, expires_at, format_detected, source, scope, counts, and items with index, candidate_id, content, category, status and selected."},
-        {"method":"POST","path":"/api/context/system/import/commit","notes":"Accept preview_id, scope, selected items and optional sync. Return imported_count, merged_count, skipped_count, scope, revision and per-peer results."},
-        {"method":"POST","path":"/api/context/system/import","notes":"Alias for import/commit."}
+      "endpoints": [
+        {"method": "GET", "path": "/api/context/system", "auth": "bearer_or_session", "notes": "List user, global or all entries. Filter by category, source_service, pinned, q, include_inactive, include_forgotten or include_suggested. Return scope, entries, can_edit_global, capabilities, revisions, clear epochs, settings, multi_user and has_global. Use a verified manifest member_count or user_count when provided. Otherwise use distinct signed subjects and existing personal stores."},
+        {"method": "POST", "path": "/api/context/system/learn", "auth": "bearer_or_session", "notes": "Accept one entry or entries, scope and explicit. Only company entries support required."},
+        {"method": "PATCH", "path": "/api/context/system/{id}", "auth": "bearer_or_session", "notes": "Edit or restore an entry in the scope query."},
+        {"method": "DELETE", "path": "/api/context/system/{id}", "auth": "bearer_or_session", "notes": "Keep an unpinned tombstone in the selected scope."},
+        {"method": "POST", "path": "/api/context/system/{id}/pin", "auth": "bearer_or_session", "notes": "Set pinned in the selected scope. The default is true."},
+        {"method": "GET", "path": "/api/context/system/settings", "auth": "bearer_or_session", "notes": "Return auto_learn, global_auto_learn and peer_auth booleans. Only owners and admins receive the peers URLs."},
+        {"method": "PUT", "path": "/api/context/system/settings", "auth": "bearer_or_session", "notes": "Update only supplied keys. peers accepts core_url, vibe_url, bots_url, pulse_url and command_center_url. peer_tokens accepts the corresponding _token keys. Use an empty string to remove a token."},
+        {"method": "POST", "path": "/api/context/system/sync", "auth": "bearer_or_session", "notes": "Merge a snapshot or sync one peer or all. Return per-app results and unsupported_scopes. Also accepts a peer token of the same tenant."},
+        {"method": "GET", "path": "/api/context/system/sync-status", "auth": "bearer_or_session", "notes": "Return peers with one row per app for this user and tenant. Report the last synced counts and clear epochs and separate personal and global pending_clears flags."},
+        {"method": "POST", "path": "/api/context/system/clear", "auth": "bearer_or_session", "notes": "Require confirm equal to CLEAR or return 400 confirmation_required. disable_auto_learn applies only to the selected scope."},
+        {"method": "GET", "path": "/api/context/system/export", "auth": "bearer_or_session", "notes": "Export user, global or all as json or markdown. Members can export approved Company entries. Exclude forgotten entries unless requested."},
+        {"method": "POST", "path": "/api/context/system/global/approve", "auth": "bearer_or_session", "notes": "Move suggested company entries listed in ids to approved."},
+        {"method": "POST", "path": "/api/context/system/import/preview", "auth": "bearer_or_session", "notes": "Parse JSON or multipart input without saving memory. Return preview_id, expires_at, format_detected, source, scope, counts, and items with index, candidate_id, content, category, status and selected."},
+        {"method": "POST", "path": "/api/context/system/import/commit", "auth": "bearer_or_session", "notes": "Accept preview_id, scope, selected items and optional sync. Return imported_count, merged_count, skipped_count, scope, revision and per-peer results."},
+        {"method": "POST", "path": "/api/context/system/import", "auth": "bearer_or_session", "notes": "Alias for import/commit."}
       ]
     }
   ],
   "consumes": [
-    {"service":"core","interface":"core.context.v1","optional_endpoints":[{"method":"POST","path":"/api/context/system/sync"}]},
-    {"service":"vibe","interface":"vibe.context.v1","optional_endpoints":[{"method":"POST","path":"/api/context/system/sync"}]},
-    {"service":"bots","interface":"bots.context.v1","optional_endpoints":[{"method":"POST","path":"/api/context/system/sync"}]},
-    {"service":"pulse","interface":"pulse.context.v1","optional_endpoints":[{"method":"POST","path":"/api/context/system/sync"}]}
-  ],
-  "intake": {
-    "binding":"CORE","base":"/api/intake","contract":"contracts/api-v1.json",
-    "authorization":"After session, manifest and license verification use only the verified Core bearer or cc_session and the bound surface. Deny adapters, custom IDENTITY and CarPlay. Core verifies the same principal and tenant, repository access, eligibility and caps. Reject query parameters, tenant overrides and mismatched response tenants. Fail closed without Core.",
-    "permissions":{"intake:read":"Both queues","intake:submit":"Report a bug or request a feature","intake:manage":"Dismiss, edit and open pull requests after approval","intake:settings":"Read intake status and manage intake keys"},
-    "scope":"Only submission is available to scoped users. All other operations require an unrestricted account in addition to the specific permission.",
-    "queues":{"bugs":"Sort severity 0 to 100 descending. Filter by status, repo and source.","feature_requests":"Sort the Core combined score 0 to 100 descending. Show completeness, product fit and .blastospec alignment. After a request is approved, Command Center opens the pull request automatically."},
-    "states":["new","scored","needs_info","ready","approved_for_pr","building","pr_opened","merged","rejected"],
-    "ui_defaults":"The settings screen shows license status and intake keys only. Command Center uses Core-managed AI and fixed limits.",
-    "secrets":"Reveal a new intake secret only on issue or rotation. Keep all intake data out of local snapshots, conversation, audit and outbox. Never automatically retry writes.",
-    "attachments":"One optional PNG, JPEG or WebP data URL up to 512 KiB decoded. Core owns R2 storage. Preview HTTPS R2 images without referrers.",
-    "ui":["web/src/main.tsx","web/src/intake.tsx","web/src/intake.css","web/src/repo-picker.tsx","web/src/repo-picker.css","web/src/markdown-render.js","web/src/markdown-render.d.ts","web/src/markdown.tsx"],
-    "feedback":"Offer submission from the navigation sheet with intake:submit. Use shared theme tokens and action feedback. Validate the current form on manual retry. Open the pull request automatically after approval. If Core refuses that request, show the general message for its status and offer Retry. Do not start the same automatic build twice after a refresh. Pick the target repository from the searchable GitHub list, or create a private repository inline. If GitHub is not connected, accept owner/repository by hand.",
-    "tests":["web/test/intake.test.tsx","web/test/intake-worker.test.ts","web/test/repo-picker.test.tsx","web/test/github-worker.test.ts","shared/test/intake.test.js","shared/test/github.test.js"]
-  },
-  "github": {
-    "binding":"CORE","base":"/api/github/repos","contract":"contracts/api-v1.json",
-    "authorization":"After session, manifest and license verification use only the verified Core bearer or cc_session and the bound surface. Require intake:submit or intake:manage. Deny adapters, custom IDENTITY and CarPlay. Reject query parameters. Fail closed without Core.",
-    "list":"GET returns the Core repository array. Each item has full_name, private and an https://github.com html_url.",
-    "create":"POST {name, org?, description?, private?: true, auto_init?: true} returns HTTP 201 with repo, full_name, private and html_url."
-  },
-  "trust_guardrails": {
-    "provider":"blastoinc/core/spec/trust-guardrails.blasto.blastospec",
-    "binding":"CORE",
-    "discovery":"GET /api/capabilities",
-    "source":"capabilities.trust_guardrails",
-    "api_version":"v1",
-    "base":"/api/trust",
-    "flags":["risk_tiers","approvals","hard_caps","audit","undo","scoped_leases","secret_redaction","kill_switch","dry_run","circuit_breakers"],
-    "availability":"Optional. Publish only supported v1 capabilities for the authenticated principal. Missing flags disable individual features. Command Center Web shows Approvals and Emergency stop, and links to Trust in Blasto Core. The link uses the Core URL from entitlements when present, then the public Core host.",
-    "authorization":"Core session or bearer with fleet:manage. Fleet views require unrestricted account access. Lease issuance and global stops require owner. Core enforces MFA and installation ownership.",
-    "remediation":{
-      "action":"standards.remediate","risk_tier":"high_risk","permission":"standards:remediate",
-      "preview":"POST /api/trust/dry-run",
-      "gate":["POST /api/trust/evaluate","POST /api/trust/actions/commit"],
-      "execution":"Use the same server-derived target and revision throughout. Require local confirmation and a Core allow before enqueueing when approvals are enabled."
+    {
+      "service": "core",
+      "interface": "core.context.v1",
+      "api_version": "v1",
+      "required_capabilities": [],
+      "required_endpoints": [{"method": "POST", "path": "/api/context/system/sync"}],
+      "fallback_behavior": "Optional. Keep the local stores if this app is missing or unavailable. Report unsupported_scopes if it lacks company support."
     },
-    "leases":"Verify session-held grants with Core. Never persist tokens in snapshots, audit, browser storage or conversation history."
-  }
+    {
+      "service": "vibe",
+      "interface": "vibe.context.v1",
+      "api_version": "v1",
+      "required_capabilities": [],
+      "required_endpoints": [{"method": "POST", "path": "/api/context/system/sync"}],
+      "fallback_behavior": "Optional. Keep the local stores if this app is missing or unavailable. Report unsupported_scopes if it lacks company support."
+    },
+    {
+      "service": "bots",
+      "interface": "bots.context.v1",
+      "api_version": "v1",
+      "required_capabilities": [],
+      "required_endpoints": [{"method": "POST", "path": "/api/context/system/sync"}],
+      "fallback_behavior": "Optional. Keep the local stores if this app is missing or unavailable. Report unsupported_scopes if it lacks company support."
+    },
+    {
+      "service": "pulse",
+      "interface": "pulse.context.v1",
+      "api_version": "2026-12-22",
+      "required_capabilities": [],
+      "required_endpoints": [{"method": "POST", "path": "/api/context/system/sync"}],
+      "fallback_behavior": "Optional. Keep the local stores if this app is missing or unavailable. Report unsupported_scopes if it lacks company support."
+    },
+    {
+      "service": "core",
+      "interface": "core.sso.v1",
+      "api_version": "v1",
+      "required_capabilities": [],
+      "required_endpoints": [
+        {"method": "GET", "path": "/authorize"},
+        {"method": "POST", "path": "/token"},
+        {"method": "POST", "path": "/introspect"},
+        {"method": "POST", "path": "/revoke"},
+        {"method": "GET", "path": "/logout"},
+        {"method": "GET", "path": "/.well-known/jwks.json"}
+      ],
+      "fallback_behavior": "Refuse browser sessions while Core is unavailable. Without browser sign-in through Core, a custom IDENTITY binding can sign people in."
+    },
+    {
+      "service": "core",
+      "interface": "core.jobs.v1",
+      "api_version": "v1",
+      "required_capabilities": [],
+      "required_endpoints": [{"method": "POST", "path": "/api/v1/ai/route"}],
+      "fallback_behavior": "Optional. Used without an ASTRA binding or ASTRA_URL. Every failure is an outage or capacity error and never selects another model."
+    },
+    {
+      "service": "core",
+      "interface": "core.jobs.v1",
+      "api_version": "v1",
+      "required_capabilities": [],
+      "required_endpoints": [{"method": "GET", "path": "/api/profile/theme"}, {"method": "PUT", "path": "/api/profile/theme"}],
+      "fallback_behavior": "Reply with synced false. The cookie and localStorage keep the choice."
+    },
+    {
+      "service": "core",
+      "interface": "core.trust.v1",
+      "api_version": "v1",
+      "required_capabilities": [],
+      "required_endpoints": [{"method": "GET", "path": "/api/capabilities"}],
+      "fallback_behavior": "Missing flags disable individual features."
+    },
+    {
+      "service": "admin",
+      "interface": "admin.licenses",
+      "api_version": "v1",
+      "required_capabilities": [],
+      "required_endpoints": [{"method": "POST", "path": "/api/v1/licenses/checkin"}],
+      "fallback_behavior": "Use the saved license for up to 72 hours, then return 503 license_unavailable. A suspended license returns 402."
+    }
+  ]
 }

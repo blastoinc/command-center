@@ -8,7 +8,7 @@ This repository contains the React web app, the Cloudflare Worker API, the share
 | Command Center (desktop) | [blastoinc/command-center-desktop](https://github.com/blastoinc/command-center-desktop) |
 | Command Center Mobile, including CarPlay | [blastoinc/command-center-mobile](https://github.com/blastoinc/command-center-mobile) |
 
-The [service spec](spec/service.blastospec) and [localization spec](spec/i18n.blastospec) use BlastoSpec v5. The [v1 API contract](contracts/api-v1.json) describes the existing `/api` routes. Each route lists its method, path, request body and successful response. Resolve JSON Schema references against `$defs` in the same file. Keep this contract and the service route list in sync when changing the API.
+The [service spec](spec/service.blastospec) and [localization spec](spec/i18n.blastospec) use BlastoSpec v5. Each rule in the service spec has an ID, such as `rbac.core_permissions`. Run `node scripts/contracts.mjs check spec/service.blastospec` after a change. The [v1 API contract](contracts/api-v1.json) describes the existing `/api` routes. Each route lists its method, path, request body and successful response. Resolve JSON Schema references against `$defs` in the same file. Keep this contract and the service route list in sync when changing the API.
 
 ## Install
 

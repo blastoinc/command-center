@@ -14,6 +14,14 @@ Each check is `off`, `warn` or `required`. A `warn` check prints its findings an
 
 This repository sets `coverage_check` and `require_spec` to `required`, so a pull request that adds an unlisted route, removes the BlastoSpec or drops the pointer to it fails. The other checks are `warn`.
 
+## Check the format
+
+The workflow also runs `node scripts/contracts.mjs check spec/service.blastospec`, which fails if the service spec does not follow the version 5 format. `scripts/contracts.mjs` is an unchanged copy of `spec/contracts.mjs` in `blastoinc/blasto`. Change it there first.
+
+Scripts and tests read the values of some rules, such as `Roles: owner, admin.` Keep a label, a colon and commas between the values.
+
+`spec/i18n.blastospec` holds language settings. It is not a service, so this check does not read it. `scripts/validate-repo.mjs` checks it.
+
 ## Blasto routes
 
 The scan reads `.blasto` files without their comments and top-level `test(...)` assertions, so a commented-out route does not count. Some files match a path after the host removes its prefix. `BLASTO_MOUNTS` in `scripts/blastospec_coverage.py` lists them, so `/home` in `web/blasto/plane.blasto` is checked as `/api/home`. Add a file there when it starts matching paths without their prefix.
