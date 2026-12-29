@@ -210,7 +210,7 @@ const answers={
   'edge.service':filled,
   'edge.storage':setting({use:word('bound','d1','local')}),
   'edge.native':setting({use:word('sqlite','postgres','mysql')}),
-  'edge.mail':filled,
+  'edge.mail':yes,
   'tenant.open':shape({force:flag,navigation:flag}),
   'tenant.state':either(refusal,shape({dirty:flag,provision:flag,audience:text})),
   'tenant.step':either(refusal,word('stream','entitlements','telemetry','call')),
@@ -223,11 +223,14 @@ const answers={
   'adapter.objects':setting({use:word('s3','local')}),
   'adapter.bucket':setting(),
   'adapter.key':setting(),
-  'adapter.smtp':setting({tls:flag,port:count,starttls:flag}),
+  'adapter.smtp':setting({url:filled,relay:flag,starttls:flag}),
   'adapter.identity':setting(),
   'adapter.open':yes,
   'adapter.reply':step({send:any,unchanged:any}),
-  'adapter.route':step({health:any,missing:any,api:shape({limit:count}),file:shape({path:filled,type:filled,cache:filled})})
+  'adapter.route':step({health:any,missing:any,api:shape({limit:count}),file:shape({path:filled,type:filled,cache:filled})}),
+
+  // web/blasto/services.blasto answers these. It contacts another service itself.
+  'mail.send':setting()
 };
 
 const json=value=>{try{return JSON.parse(value);}catch{return undefined;}};

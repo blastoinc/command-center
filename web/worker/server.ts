@@ -9,6 +9,11 @@ import {nativeState} from './adapters/state'
 import worker from './index'
 import {local} from './local'
 import {configure,decide,names} from './blasto-runtime'
+import {connect} from '../generated/blasto/services/node.mjs'
+import {useConnect} from '../generated/blasto/services/host.mjs'
+
+// Blasto opens its connections to other servers through Node.
+useConnect(connect)
 
 const config=process.env
 const storage=await nativeState(config)

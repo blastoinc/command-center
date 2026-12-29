@@ -18,7 +18,7 @@ import { adminOperator, switcher, cloudLink } from "./navigation.blasto";
 import { admitted, authorizeUrl, backchannel, browserFailure, callbackPlan, challengeResult, cookieRule, coreRefusal, identityCatalog, identitySettings, issuerReady, landed, loginFields, loginPlan, loginReply, logoutReply, projectSession, sessionLives, sessionReply, signInOutcome, signingKey, silentReturn, tokenClaims, tokenHeader, trustedKeys } from "./identity.blasto";
 import { licenseAnswer, licenseFresh, licenseOutage, licensePlan, licenseState, licenseTerms, suspended } from "./billing.blasto";
 import { bucketReady, databaseUrl, fileReply, hyperdriveBinding, identityEndpoint, mailServer, nativeRoute, objectBackend, objectKey, openNative, tenantKey } from "./adapters.blasto";
-import { alarmDelay, coreHeaders, coreTurnPlan, exportHeaders, failureReply, forwardPlan, localAnswer, mailMessage, nativeStorage, openRequest, routeStep, serviceUrl, sessionStep, surfaceStep, tenantOpen, tenantState, tenantStep, workerStorage } from "./edge.blasto";
+import { alarmDelay, coreHeaders, coreTurnPlan, exportHeaders, failureReply, forwardPlan, localAnswer, mailReady, nativeStorage, openRequest, routeStep, serviceUrl, sessionStep, surfaceStep, tenantOpen, tenantState, tenantStep, workerStorage } from "./edge.blasto";
 
 // The host supplies method and header facts only. No credential crosses the bridge.
 // Decisions follow the same rule: a password, token, session ID or secret arrives as a
@@ -212,7 +212,7 @@ function edgeDecision(op: string, f: Facts): string {
     if (op === "edge.service") return serviceUrl(f);
     if (op === "edge.storage") return workerStorage(f);
     if (op === "edge.native") return nativeStorage(f);
-    if (op === "edge.mail") return mailMessage(f);
+    if (op === "edge.mail") return mailReady(f);
     if (op === "tenant.open") return tenantOpen(f);
     if (op === "tenant.state") return tenantState(f);
     if (op === "tenant.step") return tenantStep(f);
@@ -371,9 +371,12 @@ test(ask("adapter.database", '{"/kind":"smysql","/protocol":"smysql:","/sslmode"
 test(ask("adapter.tenant", '{"/key":"s61"}') === '{"ok":{}}');
 test(ask("adapter.tenant", '{"/key":"s../a"}') === '{"ok":{"error":"Invalid tenant key"}}');
 test(ask("adapter.key", '{"/key":"sa/../b"}') === '{"ok":{"error":"Invalid object key"}}');
-test(ask("adapter.smtp", '{"/host":"b1"}') === '{"ok":{"tls":false,"port":587,"starttls":true}}');
-test(ask("adapter.smtp", '{"/host":"b1","/secure":"strue","/user":"b1"}') === '{"ok":{"tls":true,"port":465,"starttls":false}}');
-test(ask("adapter.smtp", '{"/host":"b1","/port":"n25"}') === '{"ok":{"tls":false,"port":587,"starttls":false}}');
+test(ask("adapter.smtp", '{"/host":"smail.test"}') === '{"ok":{"url":"smtp://mail.test:587","relay":true,"starttls":true}}');
+test(ask("adapter.smtp", '{"/host":"smail.test","/secure":"strue","/user":"b1"}') === '{"ok":{"url":"smtps://mail.test:465","relay":false,"starttls":false}}');
+test(ask("adapter.smtp", '{"/host":"smail.test","/port":"s25","/user":"b1"}') === '{"ok":{"url":"smtp://mail.test:25","relay":false,"starttls":true}}');
+test(ask("adapter.smtp", '{"/host":"s::1","/port":"s25"}') === '{"ok":{"url":"smtp://[::1]:25","relay":true,"starttls":false}}');
+test(ask("adapter.smtp", '{"/host":"smail.test","/port":"smany"}') === '{"ok":{"error":"Invalid SMTP_PORT"}}');
+test(ask("edge.mail", '{"/from":"sa@b.test","/to":"sc@d.test","/subject":"sHello","/text":"s"}') === '{"ok":true}');
 test(refused("adapter.open", '{"/host":"sa/b","/target":"s/"}') === true);
 test(ask("adapter.route", '{"/path":"s/settings","/extension":"s"}') === '{"ok":{"do":"file","path":"/index.html","type":"text/html","cache":"no-store"}}');
 test(ask("adapter.route", '{"/path":"s/assets/index-Bli9A4EV.js","/extension":"s.js"}').includes('"cache":"public, max-age=31536000, immutable"') === true);

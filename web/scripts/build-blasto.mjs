@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, chmodSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, chmodSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { homedir } from "node:os";
-import { delimiter, join } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { basename, delimiter, join } from "node:path";
 
 // Use BLASTO_BIN or blasto on PATH only; never a fixed /tmp location.
 const compiler = process.env.BLASTO_BIN || "blasto";
@@ -10,9 +10,9 @@ const target = ["--target", "wasm32-wasip1"];
 process.env.PATH = join(homedir(), ".cargo/bin") + delimiter + process.env.PATH;
 
 // CI checks each source and module pair without a Blasto compiler.
-function checksums(source, output) {
+function checksums(source, outputs) {
   const sources = readdirSync(source).filter(name => name.endsWith(".blasto")).sort();
-  return [...sources.map(name => source + "/" + name), output].map(path =>
+  return [...sources.map(name => source + "/" + name), ...outputs].map(path =>
     createHash("sha256").update(readFileSync(path)).digest("hex") + "  " + path + "\n").join("");
 }
 
@@ -22,23 +22,47 @@ function run(...args) {
   if (result.status !== 0) process.exit(result.status ?? 1);
 }
 
+// blasto/services.blasto is the program that contacts other services. The compiler also writes the
+// host that sends its requests and the connections that Node.js opens for it.
+const services = ["host.d.mts", "host.mjs", "node.d.mts", "node.mjs", "program.wasm"]
+  .map(name => "generated/blasto/services/" + name);
+function buildServices() {
+  const scratch = mkdtempSync(join(tmpdir(), "command-center-blasto-"));
+  try {
+    run("build", "blasto/services.blasto", "--emit=worker-module", "--release", "-o", join(scratch, "built"));
+    mkdirSync("generated/blasto/services", { recursive: true });
+    for (const output of services) {
+      copyFileSync(join(scratch, "built", basename(output)), output);
+      chmodSync(output, 0o644);
+    }
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
 for (const source of ["blasto", "blasto/profile"]) {
   const entry = source + "/main.blasto";
   const directory = "generated/" + source;
   const output = directory + "/program.wasm";
+  const outputs = source === "blasto" ? [output, ...services] : [output];
   const manifest = directory + "/SHA256SUMS";
   if (process.argv.includes("--check")) {
-    if (readFileSync(manifest, "utf8") !== checksums(source, output)) {
+    if (readFileSync(manifest, "utf8") !== checksums(source, outputs)) {
       throw new Error(source + " changed. Run npm run build:blasto and commit generated/blasto.");
     }
   } else if (process.argv.includes("--test-only")) {
     run("test", entry);
     run("test", entry, ...target);
+    if (source === "blasto") {
+      run("test", "blasto/services.blasto");
+      run("test", "blasto/services.blasto", ...target);
+    }
   } else {
     mkdirSync(directory, { recursive: true });
     run("build", entry, ...target, "--release", "-o", output);
     chmodSync(output, 0o644);
-    writeFileSync(manifest, checksums(source, output));
+    if (source === "blasto") buildServices();
+    writeFileSync(manifest, checksums(source, outputs));
   }
 }
 

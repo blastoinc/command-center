@@ -1,4 +1,4 @@
-import { Facts, among, copyPair, defined, done, fact, fail, flag, isNumber, isObject, isSpace, isTrue, object, pair, present, quote, raw, reply, text, textPair, truthy, whole } from "./facts.blasto";
+import { Facts, allow, among, copyPair, defined, done, fact, fail, flag, isNumber, isObject, isSpace, isTrue, object, pair, present, quote, raw, reply, text, textPair, truthy, whole } from "./facts.blasto";
 import { holds, inScope, isId } from "./access.blasto";
 import { knownSurface } from "./plane.blasto";
 import { modelId } from "./gateway.blasto";
@@ -184,12 +184,8 @@ export function mailAddress(value: string): boolean {
     }
     return sides === 2 && filled > 0;
 }
-// A plain-text message. Addresses and subjects cannot add header lines.
-export function mailMessage(f: Facts): string {
+// Addresses and subjects cannot add header lines.
+export function mailReady(f: Facts): string {
     const subject = text(f, "/subject");
-    if (!mailAddress(text(f, "/from")) || !mailAddress(text(f, "/to")) || subject.includes("\r") || subject.includes("\n")) return fail(400);
-    const lines = text(f, "/text").replaceAll("\r\n", "\n").replaceAll("\r", "\n").replaceAll("\n", "\r\n");
-    return done(quote(["From: " + text(f, "/from"), "To: " + text(f, "/to"),
-        "Subject: =?UTF-8?B?" + Bytes.toBase64(Bytes.fromString(subject)) + "?=", "MIME-Version: 1.0",
-        "Content-Type: text/plain; charset=utf-8", "Content-Transfer-Encoding: 8bit", "", lines].join("\r\n")));
+    return allow(mailAddress(text(f, "/from")) && mailAddress(text(f, "/to")) && !subject.includes("\r") && !subject.includes("\n"), 400);
 }

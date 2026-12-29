@@ -9,6 +9,8 @@ import worker from '../worker'
 import {nativeState} from '../worker/adapters/state'
 import {disk,s3} from '../worker/adapters/objects'
 import {smtp} from '../worker/adapters/smtp'
+import {connect} from '../generated/blasto/services/node.mjs'
+import {useConnect} from '../generated/blasto/services/host.mjs'
 import {cookie,local} from '../worker/local'
 import {check,verify} from '../worker/license'
 import {rule,signed,licenseKey as key,testLicense} from './core-fixture'
@@ -42,7 +44,7 @@ it('signs path-style S3 requests',async()=>{
   expect(url).toMatch(/\/files\/a\/b%20c$/)
   expect(new Headers(init.headers).get('authorization')).toMatch(/AWS4-HMAC-SHA256 .*Signature=[a-f0-9]{64}$/)
 })
-it('delivers dot-stuffed SMTP and rejects header injection',async()=>{
+it('sends SMTP mail, rejects header injection and keeps a password from an unencrypted server',async()=>{
   const received:string[]=[]
   const server=createServer(socket=>{
     socket.write('220 ready\r\n')
@@ -60,10 +62,21 @@ it('delivers dot-stuffed SMTP and rejects header injection',async()=>{
   try{
     const address=server.address()
     if(!address||typeof address==='string')throw Error()
-    const send=smtp({SMTP_HOST:'127.0.0.1',SMTP_PORT:String(address.port),EMAIL_FROM:'a@example.test'})
+    useConnect(connect)
+    const settings={SMTP_HOST:'127.0.0.1',SMTP_PORT:String(address.port),EMAIL_FROM:'a@example.test'}
+    const send=smtp(settings)
     await expect(send('b@example.test','x\nBcc: y','')).rejects.toThrow()
-    await send('b@example.test','Hello','.body')
-    expect(received).toContain('..body')
+    expect(received).toEqual([])
+    await send('b@example.test','Hola, ñ','.\n.body')
+    expect(received).toEqual(expect.arrayContaining(['MAIL FROM:<a@example.test>','RCPT TO:<b@example.test>']))
+    // Mail text travels as base64, so no line can end the message early.
+    expect(received).toContain(Buffer.from('.\r\n.body').toString('base64'))
+    expect(received.some(line=>line.startsWith('AUTH'))).toBe(false)
+    received.length=0
+    const login=smtp({...settings,SMTP_USER:'a@example.test',SMTP_PASS:'hidden'})
+    await expect(login('b@example.test','Hello','body')).rejects.toThrow('Mail: the mail server does not offer a safe connection, so nothing was sent')
+    expect(received.some(line=>/^(AUTH|MAIL)/.test(line))).toBe(false)
+    await expect(smtp({EMAIL_FROM:'a@example.test'})('b@example.test','Hello','')).rejects.toThrow('Missing SMTP_HOST')
   }finally{server.close()}
 })
 it('rejects tampered, unentitled or cross-tenant grants',async()=>{
