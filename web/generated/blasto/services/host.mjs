@@ -1294,7 +1294,7 @@ async function host_mysql(request, env) {
     clearTimeout(timer)
     over = true
     // Closing also undoes a transaction that did not finish.
-    if (session && !mysqlKeep(hyperdrive.address, session, request)) session.close()
+    if (session && !mysqlKeep(hyperdrive.address, session)) session.close()
   }
 }
 
@@ -1304,10 +1304,8 @@ async function host_mysql(request, env) {
 // connections for it.
 const mysqlKept = new Map()
 
-function mysqlKeep(address, session, { action, sql, values }) {
+function mysqlKeep(address, session) {
   if (!address || !session.keepable() || Date.now() - session.born > 600000) return false
-  // Nothing puts back the database that USE picked.
-  if (/\buse\b/i.test(action === 'transaction' ? values : sql)) return false
   const kept = mysqlKept.get(address) ?? []
   if (kept.length >= 10) return false
   mysqlKept.set(address, kept)
@@ -1659,14 +1657,17 @@ function mysqlSession(socket, login) {
       }
     },
     // Only connections from node.mjs can wait without keeping a server busy.
+    // Without a database in the address, nothing could undo a USE statement.
     // After queryOne, clear reads the end of the reply.
-    keepable: () => open && ready && (whole || one) && typeof socket.unref === 'function',
+    keepable: () => open && ready && login.database && (whole || one) && typeof socket.unref === 'function',
     // Undo open work, locks, temporary tables and settings. This also resets
-    // the character set, so ask for the one from the sign-in again.
+    // the character set, so ask for the one from the sign-in again. It keeps a
+    // database that USE picked, so go back to the one in the address.
     async clear() {
       if (!whole && !mysqlEnd(await receive())) throw new Error('more rows')
       one = false
       await simple(0x1f)
+      await simple(2, login.database)
       await simple(3, 'SET NAMES utf8mb4 COLLATE utf8mb4_general_ci')
     },
     ping: () => simple(0x0e),
