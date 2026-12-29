@@ -15,6 +15,8 @@ export type LicenseEnv={
   LICENSE_OFFLINE_GRACE_HOURS?:string
 }
 const utf8=new TextEncoder()
+// A program that stopped or gave a broken answer is an outage of this service, not a bad license.
+const stopped=(error:unknown)=>{if((error as {status?:number}|undefined)?.status===503) throw error}
 const graceOf=(env:LicenseEnv)=>Number(env.LICENSE_OFFLINE_GRACE_HOURS??72)
 type LicenseState='active'|'grace'|'suspended_unpaid'
 export type LicenseGrant={products:string[],instance_urls?:Record<string,string>}
@@ -65,14 +67,14 @@ export async function check(env:LicenseEnv,cache:LicenseCache,tenant:string,forc
       const now=Date.now()
       if(previous&&decide('license.fresh',{force,state:previous(now),now,checked:entry.checkedAt})) return allow(previous)
     }
-  }catch{}
+  }catch(error){stopped(error)}
   let answer:{status?:number,signed?:string}={}
   try{
     answer=await call('admin.checkin',{checkin:plan.checkin,tenant:plan.tenant,bound:Boolean(env.ADMIN)},
       {BLASTO_LICENSE_KEY:license_key,ADMIN:env.ADMIN})
-  }catch(e){
-    // Only a missing answer from Admin counts as an outage. A program that stopped is refused.
-    if((e as {status?:number}).status===503) throw e
+  }catch(error){
+    // Only a missing answer from Admin counts as an outage.
+    stopped(error)
   }
   const {status,signed}=answer
   const next=decide<'read'|'previous'|Reply>('license.outage',{status,state:previous?.(Date.now())})
@@ -93,7 +95,7 @@ export async function check(env:LicenseEnv,cache:LicenseCache,tenant:string,forc
       approved=evaluate
     }
     renewUrl=terms.renewUrl??renewUrl
-  }catch{}
+  }catch(error){stopped(error)}
   await cache.set(grant)
   return approved?allow(approved):deny()
 }
