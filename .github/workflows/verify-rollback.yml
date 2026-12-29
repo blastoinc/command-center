@@ -1,0 +1,157 @@
+name: Verify rollback
+on:
+  push:
+    branches: [codex/revert-cloud-verify]
+permissions:
+  contents: read
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: blastoinc/blasto
+          ref: 3242f36ea6fe346ea37e224a86aa7c900108364e
+          path: .compiler
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Compile Blasto
+        run: |
+          rustup toolchain install 1.88.0 --profile minimal --target wasm32-wasip1
+          rustup default 1.88.0
+          cargo build --locked --release --manifest-path .compiler/Cargo.toml --bin blasto
+          echo "BLASTO_BIN=$GITHUB_WORKSPACE/.compiler/target/release/blasto" >> "$GITHUB_ENV"
+      - name: Build and check the worker
+        working-directory: web/
+        run: |
+          node scripts/build-blasto.mjs
+          node scripts/build-blasto.mjs --check
+          git diff --stat -- generated/blasto
+          python3 - <<'PY'
+          import subprocess, base64, pathlib
+          for path in subprocess.check_output(['git','diff','--relative','--name-only','--','generated/blasto'], text=True).splitlines():
+              data = pathlib.Path(path).read_bytes()
+              print('FILE_OUT',path,len(data),subprocess.check_output(['git','hash-object',path],text=True).strip())
+              code = base64.b64encode(data).decode()
+              for i in range(0,len(code),6000):
+                  print('CHUNK_OUT',i,code[i:i+6000])
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: compiled
+          path: web/generated/blasto
+          retention-days: 1
+          if-no-files-found: error
+      - name: Test Blasto
+        working-directory: web/
+        run: node scripts/build-blasto.mjs --test-only
+  shared-and-spec-checks:
+    needs: compile
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: compiled
+          path: web/generated/blasto
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node scripts/validate-repo.mjs
+      - run: node --test shared/test/*.test.js
+  web-ci:
+    needs: compile
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: test
+          MYSQL_DATABASE: command_center
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -ptest" --health-interval 5s
+          --health-timeout 5s --health-retries 20
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: compiled
+          path: web/generated/blasto
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - name: Verify Blasto source and Wasm checksums
+        run: node scripts/build-blasto.mjs --check
+      - run: npm run typecheck
+      - run: npm run build
+      - name: Bundle the Worker for each database that setup offers
+        run: |
+          bundle() { npx wrangler deploy --dry-run --outdir "$RUNNER_TEMP/bundles/$1"; }
+          bundle cloudflare
+          node ../scripts/setup.mjs --runtime cloudflare --database d1 --id 00000000-0000-0000-0000-000000000000
+          bundle d1
+          node ../scripts/setup.mjs --runtime cloudflare --database hyperdrive --id 00000000000000000000000000000000
+          bundle hyperdrive
+          git diff wrangler.toml
+          for name in cloudflare d1; do
+            test -s "$RUNNER_TEMP/bundles/$name/index.js"
+            if grep -nE "(from|import|require\()[[:space:]]*[\"']node:" "$RUNNER_TEMP/bundles/$name/index.js"; then exit 1; fi
+          done
+      - name: Verify compiled-only distribution
+        run: node ../scripts/verify-compiled.mjs "$RUNNER_TEMP"/bundles/*
+      - run: npm test
+        env:
+          WORKER_BUNDLES: ${{ runner.temp }}/bundles
+          TEST_MYSQL_URL: mysql://root:test@127.0.0.1:3306/command_center
+  native-image:
+    needs: compile
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: compiled
+          path: web/generated/blasto
+      - name: Check runtime image and native HTTP listener
+        run: |
+          docker build -t command-center-ci .
+          docker run --rm --entrypoint sh command-center-ci -ec '
+            test "$(id -u)" != 0
+            test ! -d node_modules
+            test -z "$(find . -name "*.ts" -o -name "*.tsx" -o -name "*.map" -o -name test)"
+            if grep -rl sourceMappingURL dist server.mjs; then exit 1; fi
+          '
+          docker run -d --name command-center -p 127.0.0.1:8080:8080 command-center-ci
+          trap 'docker logs command-center && docker rm -f command-center' EXIT
+          curl --fail --retry 15 --retry-all-errors --retry-delay 1 http://127.0.0.1:8080/healthz
+          curl --fail http://127.0.0.1:8080/
+          curl --fail http://127.0.0.1:8080/api/health
+      - name: Check the runtime image with MySQL
+        run: |
+          docker network create storage
+          docker run -d --name mysql --network storage -e MYSQL_ROOT_PASSWORD=test -e MYSQL_DATABASE=command_center mysql:8.4
+          for _ in $(seq 60); do
+            if docker exec mysql mysql -h 127.0.0.1 -ptest -e 'SELECT 1' command_center >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          docker run -d --name command-center --network storage -p 127.0.0.1:8080:8080 \
+            -e STORAGE_BACKEND=mysql -e 'DATABASE_URL=mysql://root:test@mysql:3306/command_center?sslmode=disable' command-center-ci
+          trap 'docker logs command-center && docker rm -f command-center mysql' EXIT
+          curl --fail --retry 15 --retry-all-errors --retry-delay 1 http://127.0.0.1:8080/healthz
+          docker exec mysql mysql -h 127.0.0.1 -ptest -e 'SHOW TABLES' command_center | grep cc_snapshot
