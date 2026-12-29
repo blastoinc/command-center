@@ -4,12 +4,13 @@ import {decide,names} from './blasto-runtime'
 import {site} from './local'
 import {call} from './services'
 
-export type Binding = {fetch(input:RequestInfo|URL,init?:RequestInit):Promise<Response>}
+export type Binding = {fetch(request:Request):Promise<Response>}
 export type SsoConfig = {
   SSO_CLIENT_ID?:string, SSO_ISSUER_URL?:string
   CORE_SSO_URL?:string, CORE_SSO_CLIENT_ID?:string, CORE_SSO_CLIENT_SECRET?:string
   TURNSTILE_SITE_KEY?:string, TURNSTILE_SECRET_KEY?:string, TURNSTILE_REQUIRED?:string
-  CORE?:Binding
+  // The program calls Core with an address and options, as fetch allows.
+  CORE?:{fetch(input:RequestInfo|URL,init?:RequestInit):Promise<Response>}
 }
 export type Claims = Record<string,unknown>
 // Public client IDs of the desktop and mobile apps in Core. Only bearer checks accept them.
