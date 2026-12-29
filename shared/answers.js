@@ -231,6 +231,8 @@ const answers={
 
   // web/blasto/services.blasto answers these. It contacts another service itself.
   'mail.send':setting(),
+  'admin.checkin':either(shape({status:count},{signed:filled}),shape({error:filled})),
+  'license.open':either(shape({manifest:filled}),shape({error:filled})),
   'object.get':either(shape({state:word('missing','empty')}),shape({state:word('found'),file:filled}),shape({error:filled})),
   'object.put':setting(),'object.delete':setting(),
   'store.prepare':setting(),'store.stage':setting(),'store.save':setting(),'store.license':setting(),

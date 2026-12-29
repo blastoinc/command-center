@@ -1,5 +1,6 @@
 import { Facts, fail } from "./facts.blasto";
 import { fileFound, fileProblem, readFile, removeFile, writeFile } from "./files.blasto";
+import { licenseCheckin, licenseOpen } from "./licenses.blasto";
 import { sendMail } from "./mail.blasto";
 import { Rows, saveList, stageList, tenantStore } from "./tenants.blasto";
 
@@ -7,6 +8,8 @@ import { Rows, saveList, stageList, tenantStore } from "./tenants.blasto";
 // password and key, and adds one only while it opens the connection.
 function decide(op: string, f: Facts, file: string): string {
     if (op === "mail.send") return sendMail(f);
+    if (op === "admin.checkin") return licenseCheckin(f);
+    if (op === "license.open") return licenseOpen(f);
     if (op === "object.get") return readFile(f);
     if (op === "object.put") return writeFile(f, file);
     if (op === "object.delete") return removeFile(f);
@@ -44,6 +47,14 @@ test(ask("object.put", stored()) === offline("Object storage"));
 test(ask("object.delete", stored()) === offline("Object storage"));
 test((fileFound("") === '{"ok":{"state":"empty"}}' && fileFound("SGk=") === "SGk=") === true);
 test(fileProblem("no object is saved under this key") === '{"ok":{"state":"missing"}}');
+
+test(ask("admin.checkin", '"/checkin":"shttps://admin.test/a","/tenant":"sa","/bound":"b0"') === offline("License"));
+test(ask("admin.checkin", '"/checkin":"shttps://admin.test/a","/tenant":"s","/bound":"b1"') === offline("License"));
+test(ask("admin.checkin", '"/checkin":"shttp://admin.test/a","/tenant":"sa","/bound":"b0"') === '{"ok":{"error":"License: use https:// when a request carries a secret"}}');
+// web/test/native.test.ts checks real signatures and replies, because blasto test has no cryptography.
+function unsigned(license: string): string { return ask("license.open", '"/public_key":"s","/signed":"s' + license + '"'); }
+function broken(): string { return '{"ok":{"error":"License: the license is not valid"}}'; }
+test((unsigned("") === broken() && unsigned("e30") === broken() && unsigned("e30.e30") === broken() && unsigned("e30.e30.e30") === broken()) === true);
 
 function facts(entries: string): Facts {
     const f: Facts = JSON.parse('{"a":{' + entries + '},"b":{},"c":{},"d":{},"e":{},"f":{},"g":{},"h":{},"i":{},"j":{},"k":{},"l":{},"m":{},"n":{},"o":{},"p":{}}');

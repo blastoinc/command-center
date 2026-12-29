@@ -6,6 +6,7 @@ import bridge from '../../shared/blasto.js'
 import {printing} from '../../shared/test/program.js'
 import {cookie} from '../worker/local'
 import {check} from '../worker/license'
+import {signed,licenseKey,testLicense} from './core-fixture'
 
 const env={ASTRA_MODEL_ID:'astra-6.3-ultra',TENANTS:{idFromName:vi.fn(),get:vi.fn()}}
 const request=(path:string,init?:RequestInit)=>new Request('https://example.test'+path,init)
@@ -49,6 +50,31 @@ it('never drops Secure, allows a license or skips a tenant check when the progra
   expect(accepted).not.toHaveBeenCalled()
   expect(fetcher).not.toHaveBeenCalled()
   expect(storage.transactionSync).not.toHaveBeenCalled()
+})
+
+it('keeps the saved license and answers 503 when the program breaks while it checks one',async()=>{
+  let breaks=false,saved:string|undefined
+  const set=vi.fn((value?:string)=>{saved=value})
+  const ADMIN={fetch:vi.fn(async()=>Response.json(signed()))}
+  // The key is read just before the signature check, so the rules after it run on the broken program.
+  const licensed={BLASTO_LICENSE_KEY:testLicense,ADMIN,get LICENSE_ED25519_PUBLIC_KEY(){
+    if(breaks) bridge.bind(broken.trap)
+    return licenseKey
+  }}
+  const cache={get:()=>saved,set}
+  expect(await check(licensed,cache,'a')).toBeUndefined()
+  const grant=saved
+  expect(grant).toBeDefined()
+  // First while it reads the saved license, then while it reads a new answer from Admin.
+  for(const kept of [grant,undefined]) {
+    bridge.bind(program)
+    set.mockClear()
+    breaks=true
+    await expect(check(licensed,{get:()=>kept,set},'a',true)).rejects.toMatchObject({status:503})
+    breaks=false
+    expect(set).not.toHaveBeenCalled()
+    expect(saved).toBe(grant)
+  }
 })
 
 it('refuses a router answer that is not a route',()=>{

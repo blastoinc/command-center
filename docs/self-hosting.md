@@ -134,7 +134,7 @@ Run **one native process per database**, including on Kubernetes with one replic
 
 ## Admin protocol and recovery
 
-Command Center posts license_key and tenant_id (LICENSE_TENANT_ID or, if empty, the tenant of the session) as JSON to /api/v1/licenses/checkin at ADMIN_PUBLIC_URL (default https://admin.blasto.dev). The Worker uses the ADMIN service binding when available and never follows redirects. Cached grants are scoped to the check-in URL and license key. The signed field contains a base64url JSON payload and a base64url Ed25519 signature separated by a dot. The signature covers the UTF-8 bytes of the encoded payload.
+Command Center posts license_key and tenant_id (LICENSE_TENANT_ID or, if empty, the tenant of the session) as JSON to /api/v1/licenses/checkin at ADMIN_PUBLIC_URL (default https://admin.blasto.dev). The Worker uses the ADMIN service binding when available and never follows redirects. An answer must arrive within 5 seconds and hold at most 256 KiB, or it counts as an outage. Cached grants are scoped to the check-in URL and license key. The signed field contains a base64url JSON payload and a base64url Ed25519 signature separated by a dot. The signature covers the UTF-8 bytes of the encoded payload.
 
 The signed tenant must match the posted tenant_id and entitlements.products must include command-center or *. Access requires active access, active or grace state, and an issuedAt at most five minutes ahead of the local clock. The ISO timestamp expires_at limits access unless null. Synchronize clocks.
 

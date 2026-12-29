@@ -1,0 +1,40 @@
+import { base64UrlDecode, verifyEd25519 } from "blasto:crypto";
+import { postFull } from "blasto:http";
+import { get } from "blasto:json";
+import { Facts, done, isTrue, object, pair, quote, text, textPair } from "./facts.blasto";
+
+// The license check-in and the signature. billing.blasto decides what a license allows.
+export function licenseError(reason: string): string { return done(object([textPair("error", "License: " + reason)])); }
+
+// Ask Blasto Admin about the license. The host adds the key to the request, so it never reaches
+// this program. Admin can run in the same Cloudflare account, where a binding is the only way to it.
+export function licenseCheckin(f: Facts): string {
+    const url = text(f, "/checkin");
+    const tenant = text(f, "/tenant");
+    const body = object([tenant === "" ? "" : textPair("tenant_id", tenant)]);
+    if (isTrue(f, "/bound")) {
+        if (const answer = postFull(url, body, { bodyEnv: { license_key: "BLASTO_LICENSE_KEY" }, serviceBinding: "ADMIN", timeoutMs: 5000, maxBytes: 262144 })) {
+            return licenseReply(answer);
+        } else (const reason) {
+            return licenseError(reason);
+        }
+    }
+    if (const answer = postFull(url, body, { bodyEnv: { license_key: "BLASTO_LICENSE_KEY" }, timeoutMs: 5000, maxBytes: 262144 })) {
+        return licenseReply(answer);
+    } else (const reason) {
+        return licenseError(reason);
+    }
+}
+export function licenseReply(answer: string): string {
+    const signed = get(get(answer, "/body") ?? "", "/signed") ?? "";
+    return done(object([pair("status", get(answer, "/status") ?? "0"), signed === "" ? "" : textPair("signed", signed)]));
+}
+
+// The text of a license, if Admin signed exactly this text.
+export function licenseOpen(f: Facts): string {
+    let parts: string[] = text(f, "/signed").split(".");
+    if (parts.length !== 2) return licenseError("the license is not valid");
+    if ((verifyEd25519(parts[0], parts[1], text(f, "/public_key")) ?? "false") !== "true") return licenseError("the license is not valid");
+    const manifest = base64UrlDecode(parts[0]) ?? "";
+    return manifest === "" ? licenseError("the license is not valid") : done(object([pair("manifest", quote(manifest))]));
+}
