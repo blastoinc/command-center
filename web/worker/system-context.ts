@@ -1,6 +1,7 @@
 import {decide,isReply,send,type Reply} from './blasto-runtime'
 import {scrub} from './context-scrub'
 import {site} from './local'
+import {call} from './services'
 import bridge from '../../shared/blasto.js'
 import type {Env} from './index'
 
@@ -131,12 +132,11 @@ function apply(memory:Memory,plan:Plan,change:Change,credentials?:Strings) {
   return stores
 }
 
+/** The program sends the memory. Only the host reads the token of the app. */
 async function postPeer({app,url}:Delivery,token:string,payload:Data){
   try{
-    const response=await fetch(new Request(url,{method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),
-      headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(payload)}))
-    const result=await response.json() as Data
-    return {app,url,token,ok:response.ok&&result?.ok!==false,data:result?.data??result}
+    const {data:result}=await call<{data:Data|null}>('peer.send',{url},{PEER_TOKEN:token},JSON.stringify(payload))
+    return {app,url,token,ok:result?.ok!==false,data:result?.data??result}
   }catch{return {app,url,token,ok:false,data:null}}
 }
 

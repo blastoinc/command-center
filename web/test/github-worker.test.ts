@@ -14,7 +14,7 @@ async function setup(){
   vi.stubGlobal('fetch',mockFetch)
   const calls:Request[]=[]
   let answer=()=>Response.json(listed)
-  env.CORE={fetch:async request=>{calls.push(request);return answer()}}
+  env.CORE={fetch:async request=>{calls.push(request as Request);return answer()}}
   const token=await sign({permissions:['command_center:operate']})
   const send=(method:string,path:string,body?:unknown,authorization=token,headers:Record<string,string>={})=>
     worker.fetch(new Request(url+path,{method,

@@ -12,7 +12,7 @@ export function identityCatalog(): string {
     return object([pair("native_clients", wordList(nativeClientIds())), textPair("session_cookie", "cc_session"),
         textPair("state_cookie", "blasto_sso_state"), textPair("cooldown_cookie", "blasto_sso_cooldown"),
         textPair("callback", callbackPath()), textPair("scope", "openid profile email"),
-        textPair("app", "command_center"), textPair("turnstile", "https://challenges.cloudflare.com/turnstile/v0/siteverify"),
+        textPair("app", "command_center"),
         pair("body_limit", "65536"), pair("check_ms", "15000"), pair("ended_ms", "600000"), pair("timeout_ms", "10000")]);
 }
 
