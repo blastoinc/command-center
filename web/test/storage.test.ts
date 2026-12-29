@@ -1,12 +1,15 @@
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest'
 import {Tenant,type Env,type StorageContext} from '../worker'
 import {Tenant as HyperdriveTenant} from '../worker/hyperdrive'
-import {d1,TenantStore,type Database,type D1Binding,type Row} from '../worker/adapters/database'
+import {d1,tenantKeys,TenantStore,type Database,type Row} from '../worker/adapters/database'
 import {hyperdrive,mysql} from '../worker/adapters/mysql'
 import {nativeState} from '../worker/adapters/state'
 import worker from '../worker'
+import {connect} from '../generated/blasto/services/node.mjs'
+import {useConnect} from '../generated/blasto/services/host.mjs'
 import {admin,licenseKey,rule,testLicense} from './core-fixture'
 
+useConnect(connect)
 const url=process.env.TEST_MYSQL_URL
 const direct=url+'?sslmode=disable'
 const model='astra-6.3-ultra'
@@ -19,20 +22,27 @@ afterEach(()=>{vi.unstubAllGlobals();vi.restoreAllMocks()})
 async function sqlite():Promise<Database>{
   const {DatabaseSync}=await import('node:sqlite')
   const db=new DatabaseSync(':memory:')
-  type Bound={sql:string,values:any[],bind(...values:any[]):Bound}
-  const bound=(sql:string,values:any[]=[]):Bound=>({sql,values,bind:(...next)=>bound(sql,next)})
-  const binding={
-    prepare:(sql:string)=>bound(sql),
+  const run=(sql:string,values:any[])=>{
+    if(values.length>100) throw Error('D1 parameter limit')
+    const before=changes()
+    const results=db.prepare(sql).all(...values) as Row[]
+    return {results,meta:{changes:changes()-before}}
+  }
+  const changes=()=>Number(db.prepare('SELECT total_changes() AS n').get()!.n)
+  type Bound={sql:string,values:any[]}
+  const bound=(sql:string,values:any[]=[]):object=>({sql,values,bind:(...next:any[])=>bound(sql,next),
+    all:async()=>run(sql,values),run:async()=>run(sql,values),first:async()=>run(sql,values).results[0]??null})
+  return d1({
+    prepare:sql=>bound(sql),
     async batch(statements:Bound[]){
       db.exec('BEGIN')
       try{
-        const results=statements.map(s=>({results:db.prepare(s.sql).all(...s.values) as Row[]}))
+        const results=statements.map(s=>run(s.sql,s.values))
         db.exec('COMMIT')
         return results
       }catch(e){db.exec('ROLLBACK');throw e}
     }
-  }
-  return d1(binding as unknown as D1Binding)
+  })
 }
 function session(tenant:string,revision=1){
   return {identity:{tenant_id:tenant,user_id:'u',role:'owner'},surface:'web',
@@ -56,14 +66,11 @@ function open(database:Database,tenant:string,rows?:Record<string,Row[]>,extra:P
   return {actor,alarms,send}
 }
 
-describe.each<{name:string,skip:boolean,connect:()=>Promise<{db:Database,close:()=>unknown}>}>([
-  {name:'d1',skip:false,connect:async()=>({db:await sqlite(),close(){}})},
-  {name:'mysql',skip:!url,connect:async()=>{const db=mysql(direct);return {db,close:()=>db.close()}}}
+describe.each<{name:string,skip:boolean,connect:()=>Promise<Database>}>([
+  {name:'d1',skip:false,connect:sqlite},
+  {name:'mysql',skip:!url,connect:async()=>mysql(direct)}
 ])('$name tenant storage',({skip,connect})=>{
-  const run=(name:string,fn:(db:Database,tenant:string)=>Promise<void>)=>it.skipIf(skip)(name,async()=>{
-    const {db,close}=await connect()
-    try{await fn(db,crypto.randomUUID())}finally{await close()}
-  })
+  const run=(name:string,fn:(db:Database,tenant:string)=>Promise<void>)=>it.skipIf(skip)(name,async()=>fn(await connect(),crypto.randomUUID()),30000)
   run('round trips text and separates tenants whose IDs differ only by case',async(db,tenant)=>{
     const text='\\ \' " \n ? \u{1f680} ñ'
     const upper=new TenantStore(db)
@@ -92,6 +99,26 @@ describe.each<{name:string,skip:boolean,connect:()=>Promise<{db:Database,close:(
     const saved=await new TenantStore(db).load(tenant)
     expect(saved.snapshot.map(r=>r.value)).toEqual(['two'])
     expect(saved.audit.map(r=>r.value)).toEqual(['a','b'])
+  })
+  run('saves and loads copies that are larger than one call, or changes nothing',async(db,tenant)=>{
+    const part='\\"\u{1f680}ñ\n'.repeat(10000)
+    const parts=Array.from({length:12},(_,i)=>i+part)
+    const entries=Array.from({length:600},(_,i)=>i%200?[String(i)]:[part,String(i)])
+    const [current,stale]=[new TenantStore(db),new TenantStore(db)]
+    await current.load(tenant)
+    await stale.load(tenant)
+    await current.save(parts,0,entries)
+    await expect(stale.save(parts.toReversed(),0,entries)).rejects.toThrow('Storage unavailable')
+    const load=()=>new TenantStore(db).load(tenant)
+    let saved=await load()
+    expect(saved.snapshot.map(r=>r.value)).toEqual(parts)
+    expect(saved.audit.map(r=>r.value)).toEqual(entries.flat())
+    await current.save(['small'],600,[['last']])
+    saved=await load()
+    expect(saved.snapshot.map(r=>r.value)).toEqual(['small'])
+    expect(saved.audit).toHaveLength(604)
+    // Rows that wait for a save never look like a tenant.
+    expect((await tenantKeys(db)).filter(key=>!/^[0-9a-f]+$/.test(key))).toEqual([])
   })
   run('persists a tenant across actors and serves nothing after a failed save',async(db,tenant)=>{
     const first=open(db,tenant)
@@ -130,7 +157,7 @@ it('copies Durable Object state once when an installation switches database',asy
   expect(await (await second.send('GET','/audit')).json()).toHaveLength(2)
 })
 it('keeps a pending alarm when the database is unavailable',async()=>{
-  const {actor,alarms,send}=open({batch:async()=>{throw Error('offline')}},'t')
+  const {actor,alarms,send}=open({access:{}},'t')
   await actor.alarm()
   expect(alarms[0]).toBeGreaterThan(Date.now()+20000)
   const response=await send('GET','/standards')
@@ -145,7 +172,7 @@ it('explains incomplete database settings',async()=>{
   expect(()=>new Tenant(ctx,env({STORAGE_BACKEND:'other'}))).toThrow('Invalid STORAGE_BACKEND')
   expect(()=>new HyperdriveTenant(ctx,env({STORAGE_BACKEND:'hyperdrive'}))).toThrow('HYPERDRIVE binding')
   expect(()=>new HyperdriveTenant(ctx,env({STORAGE_BACKEND:'cloudflare'}))).not.toThrow()
-  expect(()=>hyperdrive({connectionString:'postgres://db',host:'',port:1,user:'',password:'',database:''})).toThrow('MySQL')
+  expect(()=>hyperdrive({connectionString:'postgres://db'})).toThrow('MySQL')
   for(const STORAGE_BACKEND of ['d1','hyperdrive'])
     await expect(nativeState({STORAGE_BACKEND})).rejects.toThrow('Use mysql with DATABASE_URL')
   await expect(nativeState({STORAGE_BACKEND:'mysql'})).rejects.toThrow('Missing DATABASE_URL')

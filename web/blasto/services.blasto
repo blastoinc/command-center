@@ -1,6 +1,7 @@
 import { Facts, fail } from "./facts.blasto";
 import { fileFound, fileProblem, readFile, removeFile, writeFile } from "./files.blasto";
 import { sendMail } from "./mail.blasto";
+import { Rows, saveList, stageList, tenantStore } from "./tenants.blasto";
 
 // Calls to other services. The rules in main.blasto decide first. The host keeps every
 // password and key, and adds one only while it opens the connection.
@@ -9,6 +10,10 @@ function decide(op: string, f: Facts, file: string): string {
     if (op === "object.get") return readFile(f);
     if (op === "object.put") return writeFile(f, file);
     if (op === "object.delete") return removeFile(f);
+    if (op.startsWith("store.")) {
+        const answer = tenantStore(op, f, file);
+        if (answer !== "") return answer;
+    }
     return fail(500);
 }
 
@@ -39,3 +44,18 @@ test(ask("object.put", stored()) === offline("Object storage"));
 test(ask("object.delete", stored()) === offline("Object storage"));
 test((fileFound("") === '{"ok":{"state":"empty"}}' && fileFound("SGk=") === "SGk=") === true);
 test(fileProblem("no object is saved under this key") === '{"ok":{"state":"missing"}}');
+
+function facts(entries: string): Facts {
+    const f: Facts = JSON.parse('{"a":{' + entries + '},"b":{},"c":{},"d":{},"e":{},"f":{},"g":{},"h":{},"i":{},"j":{},"k":{},"l":{},"m":{},"n":{},"o":{},"p":{}}');
+    return f;
+}
+function rows(snapshot: string, audit: string): Rows { return { snapshot: [snapshot], audit: [audit] }; }
+test(ask("store.prepare", '"/mysql":"b1"') === '{"ok":{"error":"the network is off in tests"}}');
+test(ask("store.other", '"/mysql":"b1"') === '{"fail":500}');
+// A save checks the revision first, then replaces the snapshot and adds the audit rows.
+test(saveList(facts('"/key":"s61","/next":"n3"'), rows('0,"a"', '7,0,"b"')) === '[{"sql":"UPDATE cc_tenant SET revision = revision + 1 WHERE tenant = ?","params":["61"]},' +
+    '{"sql":"INSERT INTO cc_tenant SELECT tenant, revision FROM cc_tenant WHERE tenant = ? AND revision <> ?","params":["61",3]},' +
+    '{"sql":"DELETE FROM cc_snapshot WHERE tenant = ?","params":["61"]},{"sql":"INSERT INTO cc_snapshot VALUES (?,?,?)","params":["61",0,"a"]},' +
+    '{"sql":"INSERT INTO cc_audit VALUES (?,?,?,?)","params":["61",7,0,"b"]}]');
+test(saveList(facts('"/key":"s61","/next":"n3","/stage":"sstage-1"'), rows('0,"a"', '7,0,"b"')).includes('"UPDATE cc_audit SET tenant = ? WHERE tenant = ?","params":["61","stage-1"]') === true);
+test(stageList(facts('"/stage":"sstage-1"'), rows('0,"a"', '7,0,"b"')).startsWith('[{"sql":"INSERT INTO cc_snapshot VALUES (?,?,?)","params":["stage-1",0,"a"]}') === true);

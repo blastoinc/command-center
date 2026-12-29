@@ -137,7 +137,6 @@ export async function nativeState(config:NodeJS.ProcessEnv){
     },
     async close(){
       await Promise.all([...actors.values()].map(a=>a.close()))
-      await my?.close()
     }
   }
 }

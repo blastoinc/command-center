@@ -232,7 +232,11 @@ const answers={
   // web/blasto/services.blasto answers these. It contacts another service itself.
   'mail.send':setting(),
   'object.get':either(shape({state:word('missing','empty')}),shape({state:word('found'),file:filled}),shape({error:filled})),
-  'object.put':setting(),'object.delete':setting()
+  'object.put':setting(),'object.delete':setting(),
+  'store.prepare':setting(),'store.stage':setting(),'store.save':setting(),'store.license':setting(),
+  'store.open':either(shape({revision:count,license:either(none,text)}),shape({error:filled})),
+  'store.tenants':either(list(shape({tenant:filled})),shape({error:filled})),
+  'store.page':either(list(shape({part:count,value:text},{seq:count})),shape({error:filled}))
 };
 
 const json=value=>{try{return JSON.parse(value);}catch{return undefined;}};
