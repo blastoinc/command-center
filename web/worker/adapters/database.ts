@@ -14,7 +14,8 @@ export const d1=(DB:D1Binding):Database=>({access:{DB}})
 export class StorageError extends Error {
   constructor(){super('Storage unavailable')}
 }
-// Each call opens its own connection. Never open more than this many at once.
+// Calls at the same time each need their own connection. Never open more than this many at once.
+// The compiled host keeps the same number of direct MySQL connections for the next calls.
 const most=10
 const queues=new WeakMap<Database,{busy:number,waiting:(()=>void)[]}>()
 async function run<T=object>(db:Database,op:string,facts:object={},rows?:object):Promise<T>{

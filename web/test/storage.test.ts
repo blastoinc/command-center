@@ -9,7 +9,11 @@ import {connect} from '../generated/blasto/services/node.mjs'
 import {useConnect} from '../generated/blasto/services/host.mjs'
 import {admin,licenseKey,rule,testLicense} from './core-fixture'
 
-useConnect(connect)
+let opened=0
+useConnect((...to:Parameters<typeof connect>)=>{
+  opened++
+  return connect(...to)
+})
 const url=process.env.TEST_MYSQL_URL
 const direct=url+'?sslmode=disable'
 const model='astra-6.3-ultra'
@@ -181,6 +185,17 @@ it('explains incomplete database settings',async()=>{
 it.skipIf(!url)('verifies the MySQL server certificate unless TLS is disabled',async()=>{
   await expect(nativeState({STORAGE_BACKEND:'mysql',DATABASE_URL:url})).rejects.toThrow('Storage unavailable')
 })
+it.skipIf(!url)('keeps MySQL connections between calls',async()=>{
+  const db=mysql(direct),tenant=crypto.randomUUID()
+  await new TenantStore(db).load(tenant)
+  const before=opened
+  for(let round=0;round<5;round++){
+    const store=new TenantStore(db)
+    expect((await store.load(tenant)).snapshot).toHaveLength(round?1:0)
+    await store.save(['round '+round],0,[])
+  }
+  expect(opened).toBe(before)
+},20000)
 it.skipIf(!url)('resumes pending work from MySQL when the Node server restarts',async()=>{
   const tenant=crypto.randomUUID()
   const settings={STORAGE_BACKEND:'mysql',DATABASE_URL:direct}
