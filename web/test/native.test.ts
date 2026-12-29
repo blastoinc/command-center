@@ -77,7 +77,7 @@ it('keeps files in an S3 bucket with signed path-style requests',async()=>{
   const calls=send.mock.calls.length
   await expect(store.get('a/../b')).rejects.toThrow('Invalid object key')
   expect(send.mock.calls.length).toBe(calls)
-  send.mockResolvedValue(new Response('<Error><Code>AccessDenied</Code></Error>',{status:403}))
+  send.mockImplementation(async()=>new Response('<Error><Code>AccessDenied</Code></Error>',{status:403}))
   await expect(store.get('a')).rejects.toThrow('Object storage: the server answered with HTTP 403 AccessDenied')
   await expect(store.put('a',large)).rejects.toThrow('AccessDenied')
   // A link works like a password, so no error shows it.
