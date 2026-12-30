@@ -457,7 +457,7 @@
     },
     {
       "id": "free.outbound",
-      "rule": "Outbound: Never contact a host that Blasto runs, and have no default address for one. Send requests only to the configured Core, issuer, ASTRA, ADAPTERS, IDENTITY, connected apps, database, mail server and file storage, and to Cloudflare Turnstile when it is configured.",
+      "rule": "Outbound: Never contact a host that Blasto runs, and have no default address for one. The only exception is the issuer of bearer tokens. SSO_ISSUER_URL defaults to https://auth.blasto.dev, and it is contacted only when the operator sets SSO_CLIENT_ID without CORE_SSO_URL or SSO_ISSUER_URL. Send requests only to the configured Core, issuer, ASTRA, ADAPTERS, IDENTITY, connected apps, database, mail server and file storage, and to Cloudflare Turnstile when it is configured.",
       "severity": "must"
     },
     {

@@ -17,8 +17,8 @@ it('verifies a Core ID token and projects only the signed identity and entitleme
   expect(await response.json()).toMatchObject({
     me:{user_id:'x',tenant_id:'a',role:'store_manager',store_ids:['4'],team_ids:['red'],product_scopes:['pulse']},
     modules:{products:['pulse'],standards:['pulse']}})
-  expect(calls.map(r=>r.url)).toEqual(['https://id.test/.well-known/openid-configuration',
-    'https://id.test/.well-known/jwks.json'])
+  expect(calls.map(r=>r.url)).toEqual(['https://auth.blasto.dev/.well-known/openid-configuration',
+    'https://auth.blasto.dev/.well-known/jwks.json'])
   expect(calls.every(r=>!r.headers.has('authorization'))).toBe(true)
 })
 
@@ -45,13 +45,13 @@ it('rejects invalid bearers before tenant lookup without falling back to IDENTIT
     expect((await request(await sign(invalid))).status).toBe(401)
   discovery.jwks_uri='https://other.test/keys'
   expect((await request(token)).status).toBe(401)
-  expect(calls.every(r=>new URL(r.url).hostname==='id.test')).toBe(true)
+  expect(calls.every(r=>new URL(r.url).hostname==='auth.blasto.dev')).toBe(true)
   expect(fallback).not.toHaveBeenCalled()
   expect(tenants.size).toBe(0)
   delete env.IDENTITY
   expect((await request('')).status).toBe(401)
-  // There is no default issuer, so a client ID alone turns no bearer checks on.
-  delete env.SSO_ISSUER_URL
+  // Without a client ID or an issuer, bearer checks stay off and nothing is contacted.
+  delete env.SSO_CLIENT_ID
   const before=calls.length
   expect((await request(token)).status).toBe(401)
   expect(calls).toHaveLength(before)
@@ -229,5 +229,5 @@ it('lists every app with an address and lets only Core narrow the list',async()=
   }
   const narrowed=await sign({product_scopes:['core']})
   expect(await (await request(narrowed,path)).json()).toMatchObject({switcher:{entitled_apps:[core]}})
-  expect(calls.every(req=>new URL(req.url).hostname==='id.test')).toBe(true)
+  expect(calls.every(req=>new URL(req.url).hostname==='auth.blasto.dev')).toBe(true)
 })

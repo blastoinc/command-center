@@ -12,7 +12,7 @@ The [service spec](spec/service.blastospec) and [localization spec](spec/i18n.bl
 
 ## Install
 
-Command Center is free. It needs no license key and sends nothing to a host that Blasto runs. Start with [Install Command Center](docs/install.md), or run it with [Docker](docs/self-hosting.md#start-with-docker). The stack installer uses Hyperdrive with MySQL.
+Command Center is free. It needs no license key and does not track you. Start with [Install Command Center](docs/install.md), or run it with [Docker](docs/self-hosting.md#start-with-docker). The stack installer uses Hyperdrive with MySQL.
 
 | Component | Responsibility |
 | --- | --- |
@@ -89,7 +89,7 @@ Set the following variables in the deployment environment. Keep bearer secrets i
 | `CORE_SSO_CLIENT_ID` | Client ID registered in Core for the `command_center` app. Falls back to `SSO_CLIENT_ID`, then `command-center`. |
 | `CORE_SSO_CLIENT_SECRET` | Client secret from Core. Together with the URL it enables browser sign-in. It also signs the session cookie, so rotating it signs browsers out. |
 | `SSO_CLIENT_ID` | Optional. One more client ID accepted for bearer tokens, in addition to `CORE_SSO_CLIENT_ID`, `command-center-desktop` and `command-center-mobile`. |
-| `SSO_ISSUER_URL` | Exact HTTPS issuer when `CORE_SSO_URL` is absent. There is no default. Without either setting, bearer tokens are refused. |
+| `SSO_ISSUER_URL` | Exact HTTPS issuer when `CORE_SSO_URL` is absent, default `https://auth.blasto.dev`. Configure an override only alongside the client ID. |
 | `TURNSTILE_SITE_KEY` | Optional public Turnstile site key. Leave unset with `TURNSTILE_SECRET_KEY` to disable Turnstile. |
 | `TURNSTILE_SECRET_KEY` | Optional Turnstile secret. Store it as a Worker secret, never in source. Both keys, or `TURNSTILE_REQUIRED=true`, enforce Turnstile on `POST /api/auth/login`. A partial configuration fails closed. |
 | `TURNSTILE_REQUIRED` | Optional. Set to `true` to require Turnstile even before both keys are present. Incomplete keys then refuse password login. |

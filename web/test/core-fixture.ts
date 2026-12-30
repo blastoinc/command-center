@@ -11,7 +11,7 @@ export const rule={product:'pulse',name:'Test rule',scope:{type:'store',ids:['4'
   severity:'warn',enforcement_mode:'enforce',rules_payload:{field:'count',op:'gt',value:0}}
 const encode=(data:unknown)=>Buffer.from(JSON.stringify(data)).toString('base64url')
 
-export async function coreFixture(alg='RS256',issuer='https://id.test'){
+export async function coreFixture(alg='RS256',issuer='https://auth.blasto.dev'){
   const rsa=alg==='RS256'
   const keys=await crypto.subtle.generateKey(rsa?
     {name:'RSASSA-PKCS1-v1_5',modulusLength:2048,publicExponent:new Uint8Array([1,0,1]),hash:'SHA-256'}:
@@ -35,7 +35,7 @@ export async function coreFixture(alg='RS256',issuer='https://id.test'){
   const alarms:number[]=[]
   const ctx={storage:{sql:{exec:()=>[]},transactionSync:(fn:()=>void)=>fn(),
     setAlarm:async(at:number)=>{alarms.push(at)}},blockConcurrencyWhile:<T>(fn:()=>Promise<T>)=>fn()}
-  const env:Parameters<typeof worker.fetch>[1]={ASTRA_MODEL_ID:model,SSO_CLIENT_ID:client,SSO_ISSUER_URL:issuer,
+  const env:Parameters<typeof worker.fetch>[1]={ASTRA_MODEL_ID:model,SSO_CLIENT_ID:client,
     TENANTS:{idFromName:name=>name,get(id){
       const name=String(id)
       if(!tenants.has(name)) tenants.set(name,new Tenant(ctx,env))

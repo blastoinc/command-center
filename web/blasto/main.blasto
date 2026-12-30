@@ -373,8 +373,10 @@ function lists(entries: string, id: string): boolean { return ask("access.switch
 test((lists(site("/urls/core", "core.test"), "core") && !lists(site("/urls/core", "core.test"), "vibe")) === true);
 test(lists(site("/urls/admin", "admin.test"), "admin") === false);
 test(lists(site("/urls/core", "core.test") + ',"/scopes":"a1[\\"vibe\\"]","/scopes/0":"svibe"', "core") === false);
-// Only the owner's own issuer turns bearer checks on.
-test(ask("identity.settings", '{"/env/SSO_CLIENT_ID":"sapp"}').includes('"bearer":false') === true);
+// A client ID or an issuer turns bearer checks on. The public broker is the issuer unless the owner names one.
+test(ask("identity.settings", "{}").includes('"bearer":false') === true);
+test(ask("identity.settings", '{"/env/SSO_CLIENT_ID":"sapp"}').includes('"issuer":"https://auth.blasto.dev"') === true);
+test(ask("identity.settings", '{"/env/SSO_CLIENT_ID":"sapp"}').includes('"bearer":true') === true);
 test(ask("identity.settings", '{"/env/SSO_ISSUER_URL":"shttps://id.test"}').includes('"bearer":true') === true);
 test((refused("identity.other", "{}") && refused("other", "{}")) === true);
 test(decide("access.can", "x") === '{"fail":400}');

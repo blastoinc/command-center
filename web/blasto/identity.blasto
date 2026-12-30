@@ -25,7 +25,7 @@ export function withoutSlashes(value: string): string {
 export function issuerFor(f: Facts): string {
     const core = withoutSlashes(text(f, "/env/CORE_SSO_URL"));
     if (core !== "") return core;
-    return text(f, "/env/SSO_ISSUER_URL");
+    return defined(f, "/env/SSO_ISSUER_URL") ? text(f, "/env/SSO_ISSUER_URL") : "https://auth.blasto.dev";
 }
 export function clientFor(f: Facts): string {
     if (truthy(f, "/env/CORE_SSO_CLIENT_ID")) return text(f, "/env/CORE_SSO_CLIENT_ID");
@@ -39,7 +39,7 @@ export function identitySettings(f: Facts): string {
     const issuer = issuerFor(f);
     return done(object([textPair("issuer", issuer), textPair("base", issuer.stripSuffix("/")), textPair("client", clientFor(f)),
         pair("core", flag(core)), pair("browser", flag(isTrue(f, "/env/secret") && (core || truthy(f, "/env/SSO_ISSUER_URL")))),
-        pair("bearer", flag(core || truthy(f, "/env/SSO_ISSUER_URL")))]));
+        pair("bearer", flag(core || defined(f, "/env/SSO_CLIENT_ID") || defined(f, "/env/SSO_ISSUER_URL")))]));
 }
 
 // The signature checks run on the host. Everything the token claims is judged here.

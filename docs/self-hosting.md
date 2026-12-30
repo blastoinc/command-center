@@ -4,7 +4,7 @@ This page is for operators and installer developers. If you only want to use Com
 
 The [stack installer](https://github.com/blastoinc/stack-installer) is intended to handle the steps on this page. It has not been released yet, so operators must complete them manually. [Blasto Node](https://github.com/blastoinc/node-desktop) sets up compute and the AI worker separately.
 
-Command Center is free. It needs no license key, no plan and no account at Blasto, and it sends nothing to a host that Blasto runs. A model provider, Cloudflare or a MySQL host can still charge you for its own service.
+Command Center is free. It needs no license key, no plan and no account at Blasto, and it does not track you. By default it contacts no host that Blasto runs. The one exception is bearer sign-in with SSO_CLIENT_ID and neither CORE_SSO_URL nor SSO_ISSUER_URL. It reads the public keys of `https://auth.blasto.dev`. A model provider, Cloudflare or a MySQL host can still charge you for its own service.
 
 ## Start with Docker
 
@@ -25,13 +25,11 @@ Nobody can sign in until you connect Blasto Core. Put the settings below in a pr
 
 ## Settings
 
-Copy [.env.example](../.env.example) to a private .env file. Set CORE_SSO_URL and CORE_SSO_CLIENT_SECRET, as described in [Browser sign-in](#browser-sign-in). Bearer tokens that Core issues to the desktop and mobile apps (`command-center-desktop` and `command-center-mobile`) are accepted without further settings. For one more bearer client with its own client ID, also set SSO_CLIENT_ID. Without CORE_SSO_URL, bearer tokens also need SSO_ISSUER_URL, because there is no default issuer. An existing deployment without Core sign-in can keep IDENTITY_URL, an HTTPS origin serving GET /session using the browser cookie or Authorization header. See the [authentication and model settings](../README.md) for required claims, surface binding, ASTRA_URL and ADAPTERS_URL.
+Copy [.env.example](../.env.example) to a private .env file. Set CORE_SSO_URL and CORE_SSO_CLIENT_SECRET, as described in [Browser sign-in](#browser-sign-in). Bearer tokens that Core issues to the desktop and mobile apps (`command-center-desktop` and `command-center-mobile`) are accepted without further settings. For one more bearer client with its own client ID, also set SSO_CLIENT_ID. An existing deployment without Core sign-in can keep IDENTITY_URL, an HTTPS origin serving GET /session using the browser cookie or Authorization header. See the [authentication and model settings](../README.md) for required claims, surface binding, ASTRA_URL and ADAPTERS_URL.
 
 ### Upgrade from a version that needed a license
 
 Back up storage, then deploy the new version. You can remove BLASTO_LICENSE_KEY, LICENSE_TENANT_ID, LICENSE_ED25519_PUBLIC_KEY, LICENSE_OFFLINE_GRACE_HOURS, ADMIN_PUBLIC_URL and the ADMIN service binding. If they stay, Command Center ignores them. It also leaves the old license and cc_license tables as they are and no longer reads or writes them.
-
-If you set SSO_CLIENT_ID without CORE_SSO_URL or SSO_ISSUER_URL, set SSO_ISSUER_URL to your issuer before you upgrade. Earlier versions used https://auth.blasto.dev there.
 
 ## Browser sign-in
 

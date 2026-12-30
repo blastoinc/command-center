@@ -24,7 +24,7 @@ ASTRA_MODEL_ID = "astra-6.3-ultra"
 # TURNSTILE_REQUIRED = "true"
 # Bearer JWTs for command-center-desktop and command-center-mobile are always accepted.
 # Set SSO_CLIENT_ID to verify bearer JWTs for another registered client. Without CORE_SSO_URL,
-# set SSO_ISSUER_URL to the exact iss of your issuer. There is no default issuer.
+# SSO_ISSUER_URL defaults to https://auth.blasto.dev and must match iss exactly.
 # Without each service binding, set ASTRA_URL or ADAPTERS_URL to an HTTPS base
 # URL. The Worker appends /turn or /dispatch. Configure optional ASTRA_TOKEN
 # and ADAPTERS_TOKEN as Worker secrets, never as plaintext vars.
