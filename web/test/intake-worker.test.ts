@@ -23,7 +23,7 @@ async function setup(){
 }
 afterEach(()=>vi.unstubAllGlobals())
 
-it('routes both submissions and manual actions through the licensed tenant with the exact Core credential',async()=>{
+it('routes both submissions and manual actions through the tenant with the exact Core credential',async()=>{
   const {send,sign,calls}=await setup()
   const token=await sign({surface:'mobile',permissions:['command_center:operate']})
   const image=Buffer.alloc(512*1024)
@@ -62,7 +62,7 @@ it('refuses wrong routes, cross-origin writes, unsafe file data, tenant, model a
   expect(calls).toHaveLength(0)
 })
 
-it('requires Core verification, valid license, surface, account scope and the specific grant',async()=>{
+it('requires Core verification, surface, account scope and the specific grant',async()=>{
   const {send,sign,env,manifest,calls}=await setup()
   expect((await send('GET','settings',undefined,'')).status).toBe(401)
   for(const claims of [{permissions:['command_center:read']},{store_ids:['1']},{team_ids:['2']},
@@ -72,8 +72,6 @@ it('requires Core verification, valid license, surface, account scope and the sp
   expect((await send('POST','feature-requests/id/build-pr',{},await sign({permissions:['intake:read']}))).status).toBe(403)
   env.IDENTITY={fetch:async()=>Response.json({identity:{tenant_id:'a',user_id:'x',role:'owner'},surface:'web',manifest,credential:'cookie'})}
   expect((await send('GET','keys',undefined,'',{cookie:'other=1'})).status).toBe(403)
-  delete env.BLASTO_LICENSE_KEY
-  expect((await send('POST','bugs',bug)).status).toBe(402)
   expect(calls).toHaveLength(0)
 })
 
@@ -95,7 +93,7 @@ it('validates queue envelopes, rejects foreign tenants and fails closed on outag
   expect((await send('GET','bugs')).status).toBe(503)
 })
 
-it('returns license status only, refuses settings writes, and keeps intake keys masked',async()=>{
+it('returns the intake status only, refuses settings writes, and keeps intake keys masked',async()=>{
   const {send,respond,calls}=await setup()
   const secret=crypto.randomUUID()
   expect((await send('PUT','settings',{})).status).toBe(404)

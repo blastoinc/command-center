@@ -10,13 +10,13 @@ import {AccountMenu,MenuButton,NavSheet,TopBar} from '../src/shell'
 const read=(file:string)=>readFileSync(resolve(process.cwd(),file),'utf8')
 const es=JSON.parse(read('../shared/locales/es.json')) as Record<string,string>
 const t=(key:string)=>es[key]
-const ids=['command-center','core','vibe','pulse','bots','admin']
-const names=['Command Center','Blasto Core','Blasto Vibe','Blasto Pulse','Blasto Bots','Blasto Admin']
+const ids=['command-center','core','vibe','pulse','bots']
+const names=['Command Center','Blasto Core','Blasto Vibe','Blasto Pulse','Blasto Bots']
 const descriptions={
   en:['Manage everything in one place','Settings and connections','Build software with AI',
-    'Find problems worth solving','Create bots that help your team','Manage licenses and billing'],
+    'Find problems worth solving','Create bots that help your team'],
   es:['Administre todo en un solo lugar','Configuración y conexiones','Cree software con IA',
-    'Encuentre problemas por resolver','Cree bots que ayuden a su equipo','Administre licencias y facturación']
+    'Encuentre problemas por resolver','Cree bots que ayuden a su equipo']
 }
 const apps:Destination[]=ids.map((id,i)=>({id,name:names[i],icon_key:id,web_url:'https://'+id+'.test',uri_scheme:null,sso_handoff:true}))
 const state={current_app:'command-center',revision:1,entitled_apps:apps} as const
@@ -59,7 +59,7 @@ afterEach(()=>{
   vi.unstubAllGlobals()
 })
 
-it.each(['en','es'] as const)('lists six described apps in the shared order on desktop and phone in %s',lang=>{
+it.each(['en','es'] as const)('lists five described apps in the shared order on desktop and phone in %s',lang=>{
   document.documentElement.lang=lang
   act(()=>root.render(<Page/>))
   for(const list of both){
@@ -73,19 +73,22 @@ it.each(['en','es'] as const)('lists six described apps in the shared order on d
   }
 })
 
-it('uses public addresses for this environment unless an entitled URL replaces them',()=>{
+it('shows the sibling apps on blasto.dev and only known addresses anywhere else',()=>{
   const urls=(place:{hostname:string,origin:string},entitled?:Destination[])=>menuApps(entitled,place).map(app=>app.web_url)
-  const hosts=['command','core','vibe','pulse','bots','admin']
+  const hosts=['command','core','vibe','pulse','bots']
   const at=(hostname:string)=>({hostname,origin:'https://'+hostname})
   const live=hosts.map(host=>'https://'+host+'.blasto.dev')
   for(const none of [undefined,[]]){
     expect(urls(dev,none)).toEqual(hosts.map(host=>'https://'+host+'.dev.blasto.dev'))
     expect(urls(at('command.blasto.dev'),none)).toEqual(live)
-    expect(urls(at('preview.example'),none)).toEqual(live)
-    expect(urls({hostname:'localhost',origin:'http://localhost:5173'},none)).toEqual(['http://localhost:5173',...live.slice(1)])
+    for(const host of ['preview.example','blasto.dev.example','notblasto.dev']) expect(urls(at(host),none)).toEqual(['https://'+host])
+    expect(urls({hostname:'localhost',origin:'http://localhost:5173'},none)).toEqual(['http://localhost:5173'])
   }
   expect(urls(dev,apps)).toEqual(apps.map(app=>app.web_url))
-  // One entitled app never shortens the list.
+  // An older Worker can still name Admin. The menu has no such app.
+  expect(menuApps([{...apps[1],id:'admin'}],at('preview.example')).map(app=>app.id)).toEqual(['command-center'])
+  expect(urls(at('preview.example'),[apps[2]])).toEqual(['https://preview.example',apps[2].web_url])
+  // One entitled app never shortens the list on blasto.dev.
   expect(urls(dev,[{...apps[2],web_url:'https://tenant.test'}])).toEqual(
     hosts.map(host=>host==='vibe'?'https://tenant.test':'https://'+host+'.dev.blasto.dev'))
 })
@@ -146,7 +149,7 @@ it('opens the 9-dot menu, wraps focus and returns it to the button',()=>{
   expect([menu.hidden,trigger().getAttribute('aria-expanded'),menu.getAttribute('role')]).toEqual([false,'true','menu'])
   expect(focused()).toBe('command-center')
   key('ArrowUp')
-  expect(focused()).toBe('admin')
+  expect(focused()).toBe('bots')
   key('ArrowDown')
   key('ArrowDown')
   expect(focused()).toBe('core')
@@ -181,9 +184,9 @@ it('filters locally in Spanish, traps focus and opens only the selected result',
   key('Enter',{ctrlKey:true})
   expect(open).not.toHaveBeenCalled()
   type('BLASTO')
-  expect(document.querySelectorAll('[role=option]')).toHaveLength(5)
+  expect(document.querySelectorAll('[role=option]')).toHaveLength(4)
   key('ArrowUp')
-  expect(input.getAttribute('aria-activedescendant')).toBe('switch-admin')
+  expect(input.getAttribute('aria-activedescendant')).toBe('switch-bots')
   key('ArrowDown')
   key('ArrowDown')
   expect(input.getAttribute('aria-activedescendant')).toBe('switch-vibe')

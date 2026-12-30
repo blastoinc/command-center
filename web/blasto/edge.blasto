@@ -1,4 +1,4 @@
-import { Facts, allow, among, copyPair, defined, done, fact, fail, flag, isNumber, isObject, isSpace, isTrue, object, pair, present, quote, raw, reply, text, textPair, truthy, whole } from "./facts.blasto";
+import { Facts, allow, among, copyPair, defined, done, fact, fail, flag, isObject, isSpace, isTrue, object, pair, present, quote, raw, reply, text, textPair, truthy, whole } from "./facts.blasto";
 import { holds, inScope, isId } from "./access.blasto";
 import { knownSurface } from "./plane.blasto";
 import { modelId } from "./gateway.blasto";
@@ -113,9 +113,7 @@ export function serviceUrl(f: Facts): string {
 }
 
 export function tenantOpen(f: Facts): string {
-    const newer = !isNumber(f, "/known") || whole(f, "/revision", 0) > whole(f, "/known", 0);
-    return done(object([pair("force", flag(text(f, "/method") !== "GET" || newer)),
-        pair("navigation", flag(among("/entitlements /entitlements/sync", text(f, "/path"))))]));
+    return done(object([pair("navigation", flag(among("/entitlements /entitlements/sync", text(f, "/path"))))]));
 }
 // Accept newer signed manifests and record membership changes independently of memory writes.
 export function tenantState(f: Facts): string {
@@ -147,8 +145,7 @@ export function exportHeaders(f: Facts): string {
 }
 // How long to wait before the next delivery, in milliseconds.
 export function alarmDelay(f: Facts): string {
-    const event = text(f, "/event");
-    return done(event === "suspended" ? "60000" : event === "failed" ? "30000" : "100");
+    return done(text(f, "/event") === "failed" ? "30000" : "100");
 }
 
 export function storageError(message: string): string { return done(object([textPair("error", message)])); }

@@ -44,7 +44,7 @@ pre{margin:8px 0;padding:12px;white-space:pre-wrap;overflow:auto;max-height:18re
 .btn{text-align:center}
 
 .overview{display:grid;justify-items:start;gap:10px;padding:var(--blasto-card-pad);border-radius:var(--blasto-radius-card)}
-.overview .page-title,.billing .page-title{margin:0}
+.overview .page-title{margin:0}
 .overview .status-strip{width:100%;margin:4px 0 0}
 .chief{margin:16px 0}
 .chief label{margin-top:0}
@@ -61,7 +61,6 @@ main:has(>.signin){padding:0}
 .signin-error[role=alert] strong{display:block;font-size:18px;font-weight:700;line-height:1.3}
 .signin-error[role=alert] p{margin:6px 0 0;font-size:16px;font-weight:700;line-height:1.4}
 .signin-error-icon{flex:none;display:grid;place-items:center;width:34px;height:34px;border-radius:50%;background:var(--blasto-on-danger);color:var(--blasto-danger-solid);font-size:20px;font-weight:800;line-height:1}
-.billing{margin:6vh 0 32px}
 
 /* Drawers. On a phone they fill the page below the top bar. */
 aside{

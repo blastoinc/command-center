@@ -3,7 +3,6 @@ import './blasto-ui/blasto-ui.css'
 import './blasto-ui/blasto-ui.js'
 import {AppSwitcher,type SwitcherState} from './switcher'
 import {Intake,type Kind} from './intake'
-import {Billing} from './billing'
 import {Memory} from './memory'
 import {useEffect,useRef,useState} from 'react'
 import {createRoot} from 'react-dom/client'
@@ -49,21 +48,11 @@ async function request(method:string,path:string,body?:unknown){
   if(!(body instanceof FormData))headers['Content-Type']='application/json'
   const result=await fetch('/api'+path,{method,headers,
     body:method==='GET'?undefined:body instanceof FormData?body:JSON.stringify(body)})
-  if(result.status===402){
-    const lock=await result.json().catch(()=>({}))
-    if(lock.code==="LICENSE_SUSPENDED"&&new URL(lock.renewUrl).protocol==="https:")
-      root.render(<Billing url={lock.renewUrl} lang={lang} t={t} check={licensed}/>)
-    throw lock
-  }
   if(!result.ok) throw Object.assign(await result.json().catch(()=>({})),{status:result.status})
   if(/^text\/(csv|markdown)\b/.test(result.headers.get('content-type')??''))return result.blob()
   return result.json()
 }
 const fieldText=(form:HTMLFormElement)=>String(new FormData(form).get('prompt')??'')
-async function licensed(){
-  const {status}=await fetch('/api/home',{headers:{'Accept-Language':language()}})
-  return status!==402
-}
 const theme=themeSync(request,t)
 async function loadSwitcher():Promise<SwitcherState|null>{
   const {api_version,switcher}=await request('GET','/entitlements')
@@ -73,7 +62,7 @@ async function loadSwitcher():Promise<SwitcherState|null>{
 }
 function App(){
   const [home,setHome]=useState<Home|null>(null)
-  const [failed,setFailed]=useState<boolean|'license_unavailable'>(false)
+  const [failed,setFailed]=useState(false)
   const [auth,setAuth]=useState<Auth|null>(null)
   const [signInError,setSignInError]=useState(()=>takeSignInError(location.search,url=>history.replaceState(null,'',url)))
   const [silentChecked]=useState(()=>takeSilentCheck(location.search,url=>history.replaceState(null,'',url)))
@@ -135,10 +124,6 @@ function App(){
       if(id!==sequence.current)return latest.current
       const signedOut=me?.authenticated===false&&me.sso_enabled
       setAuth(signedOut?me:null)
-      if((e as {error?:string}|undefined)?.error==='license_unavailable'){
-        setFailed('license_unavailable')
-        return false
-      }
       setFailed(!signedOut)
       if(signedOut) setSignInError(currentError=>
         currentError==='network'||currentError==='identity_unavailable'?'':currentError)
@@ -268,8 +253,7 @@ function App(){
     {leaving&&<StatusStrip kind="info" label={t('signingOut')} lang={lang} progress/>}
     {!home&&!auth&&!failed&&!leaving&&<StatusStrip kind="info" label={t('loading')} lang={lang} progress/>}
     {failed&&<SignInCard>
-      {failed==='license_unavailable'?<p role="alert">{t(failed)}</p>:
-        <SignInErrorBanner error={signInError||'network'} t={t}/>}
+      <SignInErrorBanner error={signInError||'network'} t={t}/>
       <ActionButton action={check} pending={t('checking')}>{t('retry')}</ActionButton>
     </SignInCard>}
     {auth&&!home&&!leaving&&<SignIn auth={auth} t={t} error={signInError}/>}
@@ -316,5 +300,4 @@ function App(){
 }
 document.documentElement.lang=lang
 kit().setStrings(Object.fromEntries(Object.entries(catalog).filter(([key])=>key.startsWith('ui_')).map(([key,text])=>[key.slice(3),text])))
-const root=createRoot(document.getElementById('root')!)
-root.render(<App/>)
+createRoot(document.getElementById('root')!).render(<App/>)

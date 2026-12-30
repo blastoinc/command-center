@@ -13,8 +13,7 @@ import {smtp} from '../worker/adapters/smtp'
 import {connect} from '../generated/blasto/services/node.mjs'
 import {useConnect} from '../generated/blasto/services/host.mjs'
 import {cookie,local} from '../worker/local'
-import {check,verify} from '../worker/license'
-import {rule,signed,licenseKey as key,testLicense} from './core-fixture'
+import {oldSettings,rule} from './core-fixture'
 
 afterEach(()=>{vi.unstubAllGlobals();vi.useRealTimers()})
 it('limits insecure cookies to explicit local HTTP',()=>{
@@ -136,157 +135,41 @@ it('sends SMTP mail, rejects header injection and keeps a password from an unenc
     await expect(smtp({EMAIL_FROM:'a@example.test'})('b@example.test','Hello','')).rejects.toThrow('Missing SMTP_HOST')
   }finally{server.close()}
 })
-it('rejects tampered, unentitled or cross-tenant grants',async()=>{
-  const env={LICENSE_ED25519_PUBLIC_KEY:key}
-  const grant=signed()
-  const evaluate=await verify(env,'a',grant.signed)
-  expect(evaluate(Date.now())).toBe('active')
-  const due=Date.parse(grant.nextCheckInAt)
-  expect(evaluate(due)).toBe('grace')
-  expect(evaluate(due+72*3600000)).toBe('suspended_unpaid')
-  await expect(verify(env,'b',grant.signed)).rejects.toThrow()
-  const [payload,sig]=grant.signed.split('.')
-  await expect(verify(env,'a',payload+'.'+(sig[0]==='A'?'B':'A')+sig.slice(1))).rejects.toThrow()
-  await expect(verify(env,'a',signed({entitlements:{products:['core']}}).signed)).rejects.toThrow()
-  const now=Date.now()
-  for(const fields of [{expires_at:new Date(now).toISOString()},{access:'suspended_unpaid'},
-    {state:'revoked'},{issuedAt:new Date(now+300001).toISOString()}]){
-    const check=await verify(env,'a',signed({issuedAt:new Date(now).toISOString(),...fields}).signed)
-    expect(check(now)).toBe('suspended_unpaid')
-  }
-  for(const offset of [1,60000,300000]){
-    const evaluate=await verify(env,'a',signed({issuedAt:new Date(now+offset).toISOString()}).signed)
-    expect(evaluate(now)).toBe('active')
-  }
-  const wildcard=await verify(env,'a',signed({entitlements:{products:['*']},state:'grace'}).signed)
-  expect(wildcard(Date.now())).toBe('active')
-})
-it('exposes the same verified switcher grant online, cached and offline, then clears it on denial',async()=>{
-  const env={BLASTO_LICENSE_KEY:testLicense,LICENSE_ED25519_PUBLIC_KEY:key}
-  let saved:string|undefined
-  const cache={get:()=>saved,set:(value?:string)=>{saved=value}}
-  const products=['command-center','core']
-  const instance_urls={core:'https://core.test'}
-  const accepted=vi.fn()
-  const fetchLicense=vi.fn()
-    .mockResolvedValueOnce(Response.json(signed({entitlements:{products},instance_urls})))
-    .mockResolvedValueOnce(new Response(null,{status:503}))
-    .mockResolvedValueOnce(Response.json(signed({state:'revoked'})))
-  vi.stubGlobal('fetch',fetchLicense)
-  for(const force of [true,false,true]){
-    accepted.mockClear()
-    expect(await check(env,cache,'a',force,accepted)).toBeUndefined()
-    expect(accepted.mock.calls).toEqual([[{products,instance_urls}]])
-  }
-  expect(fetchLicense).toHaveBeenCalledTimes(2)
-  accepted.mockClear()
-  expect((await check(env,cache,'a',true,accepted))?.status).toBe(402)
-  expect(accepted).not.toHaveBeenCalled()
-  expect(saved).toBeUndefined()
-})
-it('uses the Admin binding and preserves offline grace until an authoritative denial',async()=>{
-  vi.useFakeTimers({toFake:['Date']})
-  const globalFetch=vi.fn()
-  vi.stubGlobal('fetch',globalFetch)
-  const grant=signed()
-  const binding=vi.fn().mockResolvedValueOnce(Response.json(grant))
-  const env={BLASTO_LICENSE_KEY:testLicense,LICENSE_ED25519_PUBLIC_KEY:key,ADMIN:{fetch:binding}}
-  let saved:string|undefined
-  const cache={get:()=>saved,set:(value?:string)=>{saved=value}}
-  expect(await check(env,cache,'a')).toBeUndefined()
-  expect(binding).toHaveBeenCalledWith('https://admin.blasto.dev/api/v1/licenses/checkin',
-    expect.objectContaining({redirect:'manual',method:'POST'}))
-  const original=saved
-  expect(original).toBeDefined()
-  binding.mockResolvedValueOnce(new Response(null,{status:503}))
-  expect((await check({...env,ADMIN_PUBLIC_URL:'https://other.test'},cache,'a'))?.status).toBe(503)
-  expect(saved).toBe(original)
-  vi.setSystemTime(Date.parse(grant.nextCheckInAt)+1)
-  for(const status of [302,408,429,503]){
-    binding.mockResolvedValueOnce(new Response(null,{status}))
-    expect(await check(env,cache,'a')).toBeUndefined()
-    expect(saved).toBe(original)
-  }
-  binding.mockResolvedValueOnce(Response.json(signed({state:'revoked'}),{status:402}))
-  const denied=await check(env,cache,'a')
-  expect(denied?.status).toBe(402)
-  expect(await denied?.json()).toMatchObject({code:'LICENSE_SUSPENDED'})
-  expect(saved).toBeUndefined()
-  binding.mockResolvedValueOnce(new Response(null,{status:429}))
-  const unavailable=await check(env,cache,'a')
-  expect(unavailable?.status).toBe(503)
-  expect(await unavailable?.json()).toEqual({error:'license_unavailable'})
-  expect(globalFetch).not.toHaveBeenCalled()
-})
-it('licenses LICENSE_TENANT_ID instead of the identity tenant when it is set',async()=>{
-  const checkin=vi.fn(async(_url:string,_init:RequestInit)=>Response.json(signed({tenant_id:'licensed'})))
-  vi.stubGlobal('fetch',checkin)
-  const attempt=async(LICENSE_TENANT_ID?:string)=>{
-    let saved:string|undefined
-    const env={BLASTO_LICENSE_KEY:testLicense,LICENSE_ED25519_PUBLIC_KEY:key,LICENSE_TENANT_ID}
-    const cache={get:()=>saved,set:(value?:string)=>{saved=value}}
-    const denied=await check(env,cache,'default',true)
-    expect(JSON.parse(String(checkin.mock.lastCall![1].body)).tenant_id).toBe(LICENSE_TENANT_ID?.trim()||'default')
-    if(!denied){
-      // The cached grant is verified against the same tenant.
-      const count=checkin.mock.calls.length
-      expect(await check(env,cache,'default')).toBeUndefined()
-      expect(checkin).toHaveBeenCalledTimes(count)
-    }
-    return denied?.status
-  }
-  expect(await attempt(' licensed ')).toBeUndefined()
-  expect(await attempt()).toBe(402)
-  expect(await attempt(' ')).toBe(402)
-  expect(await attempt('other')).toBe(402)
-})
 const [major,minor]=process.versions.node.split('.').map(Number)
-it.skipIf(major<22||(major===22&&minor<5))('locks local SQLite across restart and restores saved state on renewal',async()=>{
+it.skipIf(major<22||(major===22&&minor<5))('keeps SQLite state across restarts, without a license or any outbound request',async()=>{
   vi.useFakeTimers({toFake:['Date']})
+  const {DatabaseSync}=await import('node:sqlite')
   const root=await mkdtemp(join(tmpdir(),'tenant-'))
-  let status='active'
-  const checkin=vi.fn(async(_url:string,init:RequestInit)=>{
-    if(status==='offline') throw Error()
-    const blocked=status!=='active'
-    const data=signed({state:status,access:blocked?'suspended_unpaid':'active',
-      expires_at:new Date(Date.now()+(status==='expired'?-1:96*3600000)).toISOString()})
-    return blocked?Response.json({...data,code:'LICENSE_SUSPENDED'},{status:402}):Response.json(data)
-  })
-  vi.stubGlobal('fetch',checkin)
+  const file=join(root,'61.sqlite')
+  // An installation from before still holds this table.
+  const older=new DatabaseSync(file)
+  older.exec("CREATE TABLE license(id INTEGER PRIMARY KEY, value TEXT); INSERT INTO license VALUES (0,'kept')")
+  older.close()
+  const network=vi.fn(async()=>{throw Error('Unexpected request')})
+  vi.stubGlobal('fetch',network)
   const settings={SQLITE_PATH:root}
   let state=await nativeState(settings)
   const session={identity:{tenant_id:'a',user_id:'u',role:'owner',store_ids:['4']},surface:'web',
     manifest:{tenant_id:'a',products:['pulse'],bots:['qa'],standards:['pulse'],policy:'fair_use_pause',
       package_tier:'base',monthly_allowance:20,rpm:10,tpm:20000,revision:1}}
-  const bind=()=>state.bind({ASTRA_MODEL_ID:'astra-6.3-ultra',BLASTO_LOCAL_MODE:'true',
-    BLASTO_LICENSE_KEY:testLicense,LICENSE_ED25519_PUBLIC_KEY:key,IDENTITY:{fetch:async()=>Response.json(session)}})
+  const bind=(extra={})=>state.bind({ASTRA_MODEL_ID:'astra-6.3-ultra',BLASTO_LOCAL_MODE:'true',...extra,
+    IDENTITY:{fetch:async()=>Response.json(session)}})
   let env=bind()
   const request=(write=false)=>worker.fetch(new Request('http://localhost/api/standards',write?
     {method:'POST',body:JSON.stringify(rule),headers:{'content-type':'application/json','origin':'http://app.localhost'}}:{}),env)
   try{
     expect((await request(true)).status).toBe(200)
-    const [url,init]=checkin.mock.calls[0]
-    expect(url).toBe('https://admin.blasto.dev/api/v1/licenses/checkin')
-    expect(init.method).toBe('POST')
-    expect(JSON.parse(String(init.body))).toEqual({license_key:testLicense,tenant_id:'a'})
     await state.close()
     state=await nativeState(settings)
-    env=bind()
-    status='offline'
-    vi.setSystemTime(Date.now()+3600000)
-    expect((await request()).status).toBe(200)
-    vi.setSystemTime(Date.now()+72*3600000)
-    expect((await request(true)).status).toBe(503)
-    for(status of ['suspended_unpaid','revoked','expired']){
-      const locked=await request(true)
-      expect(locked.status).toBe(402)
-      expect(await locked.json()).toEqual({code:'LICENSE_SUSPENDED',error:'suspended_unpaid',renewUrl:'https://admin.blasto.dev/billing'})
-    }
-    status='active'
+    env=bind(oldSettings)
+    vi.setSystemTime(Date.now()+400*86400000)
     expect(await (await request()).text()).toContain(rule.name)
-    status='suspended_unpaid'
-    expect((await request(true)).status).toBe(402)
-    status='offline'
-    expect((await request()).status).toBe(503)
-  }finally{await state.close();await rm(root,{recursive:true})}
+    expect((await request(true)).status).toBe(200)
+    expect(network).not.toHaveBeenCalled()
+  }finally{await state.close()}
+  try{
+    const saved=new DatabaseSync(file)
+    expect(saved.prepare('SELECT value FROM license').all()).toEqual([{value:'kept'}])
+    saved.close()
+  }finally{await rm(root,{recursive:true})}
 })

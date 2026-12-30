@@ -1,6 +1,6 @@
 import { execute as myExecute, query as myQuery, queryOne as myRow, transaction as myTransaction } from "blasto:mysql";
 import { execute as d1Execute, query as d1Query, queryOne as d1Row, transaction as d1Transaction } from "blasto:sql";
-import { Facts, copyPair, done, isTrue, object, pair, quote, raw, text, textPair, truthy } from "./facts.blasto";
+import { Facts, done, isTrue, object, pair, raw, textPair, truthy } from "./facts.blasto";
 
 // Tenants in MySQL or Cloudflare D1. /mysql names the database and /key the tenant, in hex.
 // Every function returns its result, or "!" and a reason that never holds an address, SQL or a value.
@@ -44,7 +44,6 @@ export function makeTables(f: Facts): string {
         "cc_tenant(tenant VARCHAR(200) NOT NULL, revision BIGINT NOT NULL, PRIMARY KEY(tenant))",
         "cc_snapshot(tenant VARCHAR(200) NOT NULL, part INT NOT NULL, value MEDIUMTEXT NOT NULL, PRIMARY KEY(tenant,part))",
         "cc_audit(tenant VARCHAR(200) NOT NULL, seq INT NOT NULL, part INT NOT NULL, value MEDIUMTEXT NOT NULL, PRIMARY KEY(tenant,seq,part))",
-        "cc_license(tenant VARCHAR(200) NOT NULL, value MEDIUMTEXT NOT NULL, PRIMARY KEY(tenant))",
     ]) {
         const made = change(f, "CREATE TABLE IF NOT EXISTS " + table + options, "[]");
         if (failed(made)) return problem(made);
@@ -63,7 +62,7 @@ export function openTenant(f: Facts): string {
         const made = change(f, "INSERT " + (isTrue(f, "/mysql") ? "IGNORE" : "OR IGNORE") + " INTO cc_tenant VALUES (?,0)", "[" + key(f) + "]");
         if (failed(made)) return problem(made);
     }
-    const row = one(f, "SELECT revision, (SELECT value FROM cc_license WHERE tenant = ?) AS license" + fresh(f) + " FROM cc_tenant WHERE tenant = ?", "[" + key(f) + "," + key(f) + "]");
+    const row = one(f, "SELECT revision" + fresh(f) + " FROM cc_tenant WHERE tenant = ?", "[" + key(f) + "]");
     return failed(row) ? problem(row) : done(row);
 }
 
@@ -138,17 +137,11 @@ export function stageList(f: Facts, rows: Rows): string {
     return "[" + all.join(",") + "]";
 }
 
-export function saveLicense(f: Facts): string {
-    if (raw(f, "/license") === "") return settled(change(f, "DELETE FROM cc_license WHERE tenant = ?", "[" + key(f) + "]"));
-    return settled(change(f, "REPLACE INTO cc_license VALUES (?,?)", "[" + key(f) + "," + raw(f, "/license") + "]"));
-}
-
 export function tenantStore(op: string, f: Facts, data: string): string {
     if (op === "store.prepare") return makeTables(f);
     if (op === "store.tenants") return tenantKeys(f);
     if (op === "store.open") return openTenant(f);
     if (op === "store.page") return pageOf(f);
-    if (op === "store.license") return saveLicense(f);
     if (const rows: Rows = JSON.parse(data)) {
         if (op === "store.stage") return settled(together(f, stageList(f, rows)));
         if (op === "store.save") return settled(together(f, saveList(f, rows)));

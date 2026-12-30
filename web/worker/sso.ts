@@ -99,7 +99,7 @@ export async function verifyToken(token:string,config:SsoConfig,type?:string,nat
 export const personFacts=({tenant_id,sub,role,store_ids,team_ids,product_scopes,permissions,manifest,surface,cc_surface,
   adapter,username,preferred_username,email}:Claims)=>({tenant_id,user_id:sub,role,store_ids,team_ids,product_scopes,permissions,
   manifest,surface,cc_surface,adapter,username,preferred_username,email})
-export type CoreSession={identity:Claims,manifest:Claims,adminOperator:boolean,surface?:unknown,adapter:boolean}
+export type CoreSession={identity:Claims,manifest:Claims,surface?:unknown,adapter:boolean}
 /** The Command Center session in claims that Core signed or returned from introspection. */
 export const project=(claims:Claims)=>decide<CoreSession>('identity.project',{claims:personFacts(claims)})
 

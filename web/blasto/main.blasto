@@ -14,9 +14,8 @@ import { attentionOrder, boardRows, consume, deskPin, homeExtras, notifies, open
 import { openTurn, planReply, turnBriefs, turnContext } from "./chief.blasto";
 import { admitAttempt, admits, laneAnswer, ledger, modelId, pinModel, planTurn, settle } from "./gateway.blasto";
 import { approvalNeeded, discovered, gateCommitted, gateDecision, gatePlan, isCsv, openTrust, previewCurrent, sendTrust, trustCatalog, trustRefusal, trustReply } from "./trust.blasto";
-import { adminOperator, switcher } from "./navigation.blasto";
+import { switcher } from "./navigation.blasto";
 import { admitted, authorizeUrl, backchannel, browserFailure, callbackPlan, challengeResult, cookieRule, coreRefusal, identityCatalog, identitySettings, issuerReady, landed, loginFields, loginPlan, loginReply, logoutReply, projectSession, sessionLives, sessionReply, signInOutcome, signingKey, silentReturn, tokenClaims, tokenHeader, trustedKeys } from "./identity.blasto";
-import { licenseAnswer, licenseFresh, licenseOutage, licensePlan, licenseState, licenseTerms, suspended } from "./billing.blasto";
 import { bucketReady, databaseUrl, fileReply, hyperdriveBinding, identityEndpoint, mailServer, nativeRoute, objectBackend, objectKey, openNative, tenantKey } from "./adapters.blasto";
 import { alarmDelay, coreHeaders, coreTurnPlan, exportHeaders, failureReply, forwardPlan, localAnswer, mailReady, nativeStorage, openRequest, routeStep, serviceUrl, sessionStep, surfaceStep, tenantOpen, tenantState, tenantStep, workerStorage } from "./edge.blasto";
 
@@ -154,7 +153,6 @@ function accessDecision(op: string, f: Facts): string {
     if (op === "access.core") return fromCore(f);
     if (op === "access.can") return canDo(f);
     if (op === "access.context") return contextAnswer(f);
-    if (op === "access.admin") return done(flag(adminOperator(f, "/names")));
     if (op === "access.switcher") return switcher(f);
     return op === "access.rule" ? ruleVerdict(f) : fail(500);
 }
@@ -186,15 +184,6 @@ function identityDecision(op: string, f: Facts): string {
     return op === "identity.backchannel" ? backchannel(f) : fail(500);
 }
 
-function licenseDecision(op: string, f: Facts): string {
-    if (op === "license.plan") return licensePlan(f);
-    if (op === "license.terms") return licenseTerms(f);
-    if (op === "license.state") return licenseState(f);
-    if (op === "license.fresh") return licenseFresh(f);
-    if (op === "license.outage") return licenseOutage(f);
-    if (op === "license.answer") return licenseAnswer(f);
-    return op === "license.suspended" ? suspended(f) : fail(500);
-}
 
 function edgeDecision(op: string, f: Facts): string {
     if (op === "edge.local") return localAnswer(f);
@@ -256,7 +245,6 @@ function decide(op: string, input: string): string {
         if (op.startsWith("trust.")) return trustDecision(op, f);
         if (op.startsWith("access.")) return accessDecision(op, f);
         if (op.startsWith("identity.")) return identityDecision(op, f);
-        if (op.startsWith("license.")) return licenseDecision(op, f);
         if (op.startsWith("edge.") || op.startsWith("tenant.")) return edgeDecision(op, f);
         return op.startsWith("adapter.") ? adapterDecision(op, f) : fail(500);
     } else {
@@ -319,34 +307,6 @@ test(ask("identity.session", '{"/enabled":"b0"}').includes('"sso_silent_check":f
 test(ask("identity.session", '{"/enabled":"b1","/claims":"o"}').includes('"sso_silent_check":false') === true);
 test(refused("identity.discovery", '{"/env/CORE_SSO_URL":"shttps://core.test","/discovery/issuer":"shttps://core.test","/discovery/jwks_uri":"shttps://evil.test/keys"}') === true);
 
-// Licenses. Suspend at the deadline and trust a signature only for its own tenant.
-function license(now: string, tenant: string): string {
-    return '{"/tenant":"s' + tenant + '","/m/tenant_id":"sa","/m/access":"sactive","/m/state":"sactive","/m/offlineGraceHours":"n1","/grace":"n72",' +
-        '"/times/issuedAt":"n0","/times/nextCheckInAt":"n1000","/m/expires_at":"z","/m/issuedAt":"st","/m/nextCheckInAt":"st",' +
-        '"/m/entitlements/products":"a1[\\"command-center\\"]","/now":"n' + now + '"}';
-}
-test(ask("license.state", license("999", "a")) === '{"ok":"active"}');
-test(ask("license.state", license("1000", "a")) === '{"ok":"grace"}');
-test(ask("license.state", license("3601000", "a")) === '{"ok":"suspended_unpaid"}');
-test(refused("license.terms", license("1", "b")) === true);
-test(ask("license.state", license("-1", "a")) === '{"ok":"active"}');
-test(ask("license.state", license("-60000", "a")) === '{"ok":"active"}');
-test(ask("license.state", license("-300000", "a")) === '{"ok":"active"}');
-test(ask("license.state", license("-300001", "a")) === '{"ok":"suspended_unpaid"}');
-test(ask("license.fresh", '{"/state":"sactive","/now":"n60000","/checked":"n360000"}') === '{"ok":true}');
-test(ask("license.fresh", '{"/state":"sactive","/now":"n60000","/checked":"n360001"}') === '{"ok":false}');
-test(ask("license.fresh", '{"/state":"sactive","/now":"n60000","/checked":"n0"}') === '{"ok":false}');
-test(ask("license.outage", '{"/status":"n300","/state":"sgrace"}') === '{"ok":"previous"}');
-test(ask("license.outage", '{"/status":"n399","/state":"sgrace"}') === '{"ok":"previous"}');
-test(ask("license.outage", '{"/status":"n408","/state":"sgrace"}') === '{"ok":"previous"}');
-test(ask("license.outage", '{"/status":"n429","/state":"sgrace"}') === '{"ok":"previous"}');
-test(ask("license.outage", '{"/status":"n503","/state":"sgrace"}') === '{"ok":"previous"}');
-test(ask("license.outage", '{"/state":"sgrace"}') === '{"ok":"previous"}');
-test(ask("license.outage", "{}") === '{"ok":{"status":503,"body":{"error":"license_unavailable"}}}');
-test(ask("license.outage", '{"/status":"n402","/state":"sactive"}') === '{"ok":"read"}');
-test(ask("license.answer", '{"/status":"n403","/state":"sactive"}') === '{"ok":{"grant":false}}');
-test(refused("license.plan", '{"/configured":"shttp://admin.test","/admin/protocol":"shttp:","/admin/open":"b1"}') === true);
-
 // Requests. Another site cannot send writes, and HTTPS pages always get Secure cookies.
 test(ask("edge.open", '{"/method":"sPOST","/type":"sapplication/json","/source":"shttps://evil.test","/url/origin":"shttps://a.test"}') === '{"ok":{"mode":"POST-json-cross","preview":false,"preflight":false}}');
 test(ask("edge.open", '{"/method":"sGET"}') === '{"ok":{"mode":"GET-public","preview":false,"preflight":false}}');
@@ -360,7 +320,10 @@ test(ask("edge.forward", '{"/route":"stenant","/method":"sGET","/path":"s/chief-
 test(ask("edge.turn", '{"/sso":"b1","/session":"b1"}') === '{"ok":{"method":"POST","path":"/api/v1/ai/route","redirect":"error","authorization":"Basic","session_header":"X-Blasto-Session","content_type":"application/json","api_version":"1","task":"command_center.turn"}}');
 test(refused("edge.turn", '{"/sso":"b0","/session":"b1"}') === true);
 test(refused("edge.turn", '{"/sso":"b1","/session":"b0"}') === true);
-test(ask("tenant.alarm", '{"/event":"ssuspended"}') === '{"ok":60000}');
+test(ask("tenant.alarm", '{"/event":"sfailed"}') === '{"ok":30000}');
+test(ask("tenant.alarm", '{"/event":"ssent"}') === '{"ok":100}');
+test(ask("tenant.open", '{"/path":"s/entitlements"}') === '{"ok":{"navigation":true}}');
+test(ask("tenant.open", '{"/path":"s/home"}') === '{"ok":{"navigation":false}}');
 
 // Adapters.
 test(ask("adapter.database", '{"/kind":"smysql","/protocol":"smysql:"}') === '{"ok":{"sslmode":"verify-full","verify":true}}');
@@ -402,7 +365,17 @@ test(coreGrant("command_center:admin") === "rbac:manage intake:settings");
 test((!canBe("viewer", "standards:publish") && canBe("owner", "rbac:manage")) === true);
 function canBe(role: string, permission: string): boolean { return among(roleGrants(role), permission); }
 test(refused("gateway.pin", '{"/models":"a1[\\"other\\"]","/models/0":"sother"}') === true);
-test(ask("access.admin", '{"/names":"a1[\\"command_center:admin\\"]","/names/0":"scommand_center:admin"}') === '{"ok":false}');
+// The switcher shows each app with a safe address. Core can narrow it for one person.
+function site(at: string, host: string): string {
+    return '"' + at + '/value":"shttps://' + host + '","' + at + '/origin":"shttps://' + host + '","' + at + '/hostname":"s' + host + '","' + at + '/protocol":"shttps:"';
+}
+function lists(entries: string, id: string): boolean { return ask("access.switcher", "{" + entries + "}").includes('"id":"' + id + '"'); }
+test((lists(site("/urls/core", "core.test"), "core") && !lists(site("/urls/core", "core.test"), "vibe")) === true);
+test(lists(site("/urls/admin", "admin.test"), "admin") === false);
+test(lists(site("/urls/core", "core.test") + ',"/scopes":"a1[\\"vibe\\"]","/scopes/0":"svibe"', "core") === false);
+// Only the owner's own issuer turns bearer checks on.
+test(ask("identity.settings", '{"/env/SSO_CLIENT_ID":"sapp"}').includes('"bearer":false') === true);
+test(ask("identity.settings", '{"/env/SSO_ISSUER_URL":"shttps://id.test"}').includes('"bearer":true') === true);
 test((refused("identity.other", "{}") && refused("other", "{}")) === true);
 test(decide("access.can", "x") === '{"fail":400}');
 

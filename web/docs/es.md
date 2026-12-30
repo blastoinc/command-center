@@ -44,4 +44,8 @@ Abra Cola de errores para filtrar los informes por estado, repositorio u origen.
 
 ## Gestionar las claves de recepción
 
-En Claves de recepción, compruebe si la recepción está activa y guarde la nueva clave en un lugar seguro al crearla o rotarla. Solo se mostrará una vez. Blasto Core gestiona la IA y usa límites fijos.
+En Claves de recepción, cree una clave para cada aplicación que envíe informes. Guarde la nueva clave en un lugar seguro al crearla o rotarla. Solo se mostrará una vez. Blasto Core gestiona la IA y usa límites fijos.
+
+## Obtener versiones nuevas o proponer una mejora
+
+Command Center es gratis. Consulte las novedades en las [versiones publicadas](https://github.com/blastoinc/command-center/releases). La persona que administra su instalación decide cuándo actualizarla. Para informar de un problema de Command Center o solicitar una función, visite [blastoinc/bugs](https://github.com/blastoinc/bugs).

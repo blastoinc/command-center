@@ -1,5 +1,5 @@
 import {afterEach,expect,it,vi} from 'vitest'
-import {coreFixture,client,rule,signed} from './core-fixture'
+import {coreFixture,client,oldSettings,rule} from './core-fixture'
 
 afterEach(()=>{vi.unstubAllGlobals()})
 async function setup(alg?:string,issuer?:string){
@@ -17,8 +17,8 @@ it('verifies a Core ID token and projects only the signed identity and entitleme
   expect(await response.json()).toMatchObject({
     me:{user_id:'x',tenant_id:'a',role:'store_manager',store_ids:['4'],team_ids:['red'],product_scopes:['pulse']},
     modules:{products:['pulse'],standards:['pulse']}})
-  expect(calls.map(r=>r.url)).toEqual(['https://auth.blasto.dev/.well-known/openid-configuration',
-    'https://auth.blasto.dev/.well-known/jwks.json'])
+  expect(calls.map(r=>r.url)).toEqual(['https://id.test/.well-known/openid-configuration',
+    'https://id.test/.well-known/jwks.json'])
   expect(calls.every(r=>!r.headers.has('authorization'))).toBe(true)
 })
 
@@ -45,13 +45,16 @@ it('rejects invalid bearers before tenant lookup without falling back to IDENTIT
     expect((await request(await sign(invalid))).status).toBe(401)
   discovery.jwks_uri='https://other.test/keys'
   expect((await request(token)).status).toBe(401)
-  expect(calls.every(r=>new URL(r.url).hostname==='auth.blasto.dev')).toBe(true)
+  expect(calls.every(r=>new URL(r.url).hostname==='id.test')).toBe(true)
   expect(fallback).not.toHaveBeenCalled()
   expect(tenants.size).toBe(0)
   delete env.IDENTITY
   expect((await request('')).status).toBe(401)
-  delete env.SSO_CLIENT_ID
+  // There is no default issuer, so a client ID alone turns no bearer checks on.
+  delete env.SSO_ISSUER_URL
+  const before=calls.length
   expect((await request(token)).status).toBe(401)
+  expect(calls).toHaveLength(before)
 })
 
 it('enforces the permissions Core signs over the role',async()=>{
@@ -183,11 +186,6 @@ it('sends separate service credentials to HTTPS turn and dispatch endpoints',asy
   const review:any=await (await request(token,path,{})).json()
   expect((await request(token,'confirm',{id:review.confirmation.id})).status).toBe(200)
   expect(alarms.length).toBeGreaterThan(0)
-  const trustedKey=env.LICENSE_ED25519_PUBLIC_KEY
-  delete env.LICENSE_ED25519_PUBLIC_KEY
-  await tenants.get("a")!.alarm()
-  expect(calls.some(req=>req.url==="https://adapters.test/dispatch")).toBe(false)
-  env.LICENSE_ED25519_PUBLIC_KEY=trustedKey
   await tenants.get('a')!.alarm()
   const [turn,dispatch]=calls.filter(req=>req.method==='POST')
   expect(turn.url).toBe('https://astra.test/v1/turn')
@@ -213,32 +211,23 @@ it('rejects insecure HTTP configuration and prefers the service binding when pre
   expect(calls.every(r=>r.method==='GET')).toBe(true)
 })
 
-it('uses only signed license products and Core Admin grants on the entitlement routes',async()=>{
-  const {request,sign,env,mockFetch}=await setup()
-  env.COMMAND_CENTER_URL='https://cc.test'
-  env.VIBE_URL='https://vibe.test'
-  env.PULSE_URL='https://pulse.test'
-  const instance_urls={admin:'https://operators.test',core:'https://tenant.test'}
-  const entitlements={products:['command-center','admin','core','vibe']}
-  let license=signed({entitlements,instance_urls})
-  vi.stubGlobal('fetch',async(input:RequestInfo|URL,init?:RequestInit)=>{
-    const req=new Request(input,init)
-    return new URL(req.url).pathname==='/api/v1/licenses/checkin'?Response.json(license):mockFetch(req)
-  })
+it('lists every app with an address and lets only Core narrow the list',async()=>{
+  const {request,sign,env,manifest,calls}=await setup()
+  Object.assign(env,oldSettings,{COMMAND_CENTER_URL:'https://cc.test',CORE_URL:'https://core.test',PULSE_URL:'https://pulse.test'})
+  Object.assign(manifest,{instance_urls:{core:'https://tenant.test',admin:'https://admin.test'}})
   const path='entitlements'
   expect((await request('',path)).status).toBe(401)
-  const token=await sign({permissions:['command_center:read','command_center:admin'],product_scopes:['core','pulse']})
-  const core={id:'core',icon_key:'core',name:'Blasto Core',web_url:'https://tenant.test',uri_scheme:null,sso_handoff:true}
-  for(const response of [await request(token,path),await request(token,path+'/sync',{operator:true,products:['pulse']})]){
+  const everyone=await sign({permissions:['command_center:read','command_center:admin','admin:operate']})
+  const app=(id:string,name:string,web_url:string,uri_scheme:string|null)=>({id,icon_key:id,name,web_url,uri_scheme,sso_handoff:true})
+  const core=app('core','Blasto Core','https://tenant.test',null)
+  const pulse=app('pulse','Blasto Pulse','https://pulse.test','blasto-pulse://')
+  // Blasto Vibe and Blasto Bots have no address here.
+  for(const response of [await request(everyone,path),await request(everyone,path+'/sync',{products:['vibe']})]){
     expect(response.status).toBe(200)
-    expect(await response.json()).toMatchObject({api_version:'1',products:['pulse'],
-      switcher:{current_app:'command-center',revision:expect.any(Number),entitled_apps:[core]}})
+    expect(await response.json()).toMatchObject({api_version:'1',products:['pulse'],switcher:{current_app:'command-center',
+      revision:expect.any(Number),entitled_apps:[app('command-center','Command Center','https://cc.test','blasto-command-center://'),core,pulse]}})
   }
-  const operator=await sign({permissions:['command_center:read','admin:operate'],product_scopes:['core']})
-  expect(await (await request(operator,path)).json()).toMatchObject({switcher:{entitled_apps:[core,
-    {id:'admin',name:'Blasto Admin',icon_key:'admin',uri_scheme:null,web_url:'https://operators.test',sso_handoff:true}]}})
-  license=signed({entitlements,instance_urls,access:'suspended_unpaid',state:'suspended_unpaid'})
-  const suspended=await request(operator,path)
-  expect(suspended.status).toBe(402)
-  expect(await suspended.json()).toEqual({error:'suspended_unpaid',code:'LICENSE_SUSPENDED',renewUrl:license.renewUrl})
+  const narrowed=await sign({product_scopes:['core']})
+  expect(await (await request(narrowed,path)).json()).toMatchObject({switcher:{entitled_apps:[core]}})
+  expect(calls.every(req=>new URL(req.url).hostname==='id.test')).toBe(true)
 })

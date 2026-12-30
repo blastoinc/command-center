@@ -40,9 +40,6 @@ test('never reads an unexpected answer as permission',()=>{
   refuses('{"ok":{}}\n','tenant.open');
   refuses('{"ok":{}}\n','plane.consume');
   refuses('{"ok":"true"}\n','identity.lives');
-  refuses('{"ok":"yes"}\n','license.fresh');
-  refuses('{"ok":"valid"}\n','license.state');
-  refuses('{"ok":{"status":200,"body":{}}}\n','license.suspended');
   refuses('{"ok":{"local":false}}\n','edge.local');
   refuses('{"ok":{"name":"cc_session","attributes":"; Path=/"}}\n','identity.cookie');
   refuses('{"ok":{"sslmode":"verify-full"}}\n','adapter.database');

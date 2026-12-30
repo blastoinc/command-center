@@ -18,7 +18,6 @@ const feature={id:'f1',title:'Export',description:'Export CSV',scope:'CSV',targe
   scores:{completeness:32,product_fit:30,blastospec_alignment:25},score:87,demand_count:105,duplicate_count:9,
   missing:'More detail',screenshots:['javascript:alert(1)','https://images.r2.dev/a.png','https://evil.test/a.png',
     'https://images.r2.dev.evil.test/a.png','https://a.r2.dev@evil.test/a.png','http://a.r2.dev/b.png'],pr_url:''}
-const settings={license:{intake:true,auto_pr:false}}
 let root:Root
 const find=<T extends HTMLElement=HTMLElement>(selector:string)=>document.querySelector<T>(selector)!
 const all=(selector:string)=>Array.from(document.querySelectorAll<HTMLElement>(selector))
@@ -150,23 +149,22 @@ it('hides tenant-wide controls for scoped users and prevents actions for readers
   expect(find('nav')).toBeNull()
 })
 
-it('shows license status and intake keys without writing settings',async()=>{
-  request.mockImplementation(async(_method,path)=>path.endsWith('settings')?settings:{keys:[]})
+it('shows intake keys without reading or writing settings',async()=>{
+  request.mockResolvedValue({keys:[]})
   await render(<IntakeSettings {...props}/>)
-  expect(document.body.textContent).toContain(en.intake_license_auto_pr+' · '+en.intake_disabled)
   expect(document.body.textContent).toContain(en.intake_defaults)
   expect(all('input[type=number]')).toHaveLength(0)
   expect(document.querySelector('select')).toBeNull()
   expect(find('input[type=password]')).toBeNull()
   expect(button('Save settings')).toBeUndefined()
-  expect(request.mock.calls.some(([method])=>method==='PUT')).toBe(false)
+  expect(request.mock.calls).toEqual([['GET','/intake/keys']])
   expect(localStorage.length+sessionStorage.length).toBe(0)
 })
 
 it('shows only masked intake keys, rotates and reveals once, then revokes',async()=>{
   const secret=crypto.randomUUID()
   request.mockImplementation(async(method,path)=>method==='POST'?{secret}:
-    path.endsWith('settings')?settings:{keys:[{id:'id',label:'App',last4:'4567'}]})
+    {keys:[{id:'id',label:'App',last4:'4567'}]})
   await render(<IntakeSettings {...props}/>)
   expect(document.body.textContent).toContain('••••4567')
   change(find('[name=label]'),'SDK')

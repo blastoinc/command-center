@@ -49,6 +49,7 @@ export async function nativeState(config:NodeJS.ProcessEnv){
     const schemas={
       snapshot:'part INTEGER PRIMARY KEY, value TEXT',
       audit:'seq INTEGER, part INTEGER, value TEXT, PRIMARY KEY(seq,part)',
+      // Older versions wrote this table. Nothing reads it, but the checkpoint must keep its rows.
       license:'id INTEGER PRIMARY KEY, value TEXT',
       timer:'id INTEGER PRIMARY KEY, at INTEGER'
     }
@@ -105,7 +106,6 @@ export async function nativeState(config:NodeJS.ProcessEnv){
           const stmt=db.prepare(sql)
           if(sql.startsWith('SELECT')) return stmt.all(...values as SQLInputValue[])
           stmt.run(...values as SQLInputValue[])
-          if(/^(INSERT|DELETE).*license/.test(sql)) flush()
           return []
         }},
         transactionSync(fn){

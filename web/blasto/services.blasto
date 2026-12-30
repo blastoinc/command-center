@@ -1,6 +1,5 @@
 import { Facts, fail } from "./facts.blasto";
 import { fileCode, fileProblem, fileReply, linkFile, removeFile } from "./files.blasto";
-import { licenseCheckin, licenseOpen } from "./licenses.blasto";
 import { sendMail } from "./mail.blasto";
 import { coreDocument, coreRevoke, peerSend, themeRead, themeSave, turnstileCheck } from "./signin.blasto";
 import { Rows, saveList, stageList, tenantStore } from "./tenants.blasto";
@@ -9,8 +8,6 @@ import { Rows, saveList, stageList, tenantStore } from "./tenants.blasto";
 // password and key, and adds one only while it opens the connection.
 function decide(op: string, f: Facts, file: string): string {
     if (op === "mail.send") return sendMail(f);
-    if (op === "admin.checkin") return licenseCheckin(f);
-    if (op === "license.open") return licenseOpen(f);
     if (op === "core.discovery") return coreDocument(f, "/.well-known/openid-configuration");
     if (op === "core.keys") return coreDocument(f, "/.well-known/jwks.json");
     if (op === "core.revoke") return coreRevoke(f);
@@ -60,14 +57,6 @@ test(ask("object.reply", '"/key":"sa"') === '{"ok":{"error":"Object storage: the
 test(fileCode("<Error><Code>Access Denied for key</Code></Error>") === "");
 test(ask("object.delete", stored()) === offline("Object storage"));
 test(fileProblem("no object is saved under this key") === '{"ok":{"state":"missing"}}');
-
-test(ask("admin.checkin", '"/checkin":"shttps://admin.test/a","/tenant":"sa","/bound":"b0"') === offline("License"));
-test(ask("admin.checkin", '"/checkin":"shttps://admin.test/a","/tenant":"s","/bound":"b1"') === offline("License"));
-test(ask("admin.checkin", '"/checkin":"shttp://admin.test/a","/tenant":"sa","/bound":"b0"') === '{"ok":{"error":"License: use https:// when a request carries a secret"}}');
-// web/test/native.test.ts checks real signatures and replies, because blasto test has no cryptography.
-function unsigned(license: string): string { return ask("license.open", '"/public_key":"s","/signed":"s' + license + '"'); }
-function broken(): string { return '{"ok":{"error":"License: the license is not valid"}}'; }
-test((unsigned("") === broken() && unsigned("e30") === broken() && unsigned("e30.e30") === broken() && unsigned("e30.e30.e30") === broken()) === true);
 
 function core(bound: string): string { return '"/base":"shttps://core.test","/client":"scommand-center","/bound":"' + bound + '"'; }
 function tries(op: string): boolean { return ask(op, core("b0")) === offline("Core") && ask(op, core("b1")) === offline("Core"); }

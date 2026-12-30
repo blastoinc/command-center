@@ -1,4 +1,4 @@
-import { Facts, among, done, isList, isText, isTrue, listHas, object, pair, present, quote, text, textPair } from "./facts.blasto";
+import { Facts, among, done, isText, listHas, object, pair, present, quote, text, textPair } from "./facts.blasto";
 import { joined } from "./rules.blasto";
 
 export function appName(id: string): string {
@@ -6,13 +6,10 @@ export function appName(id: string): string {
     if (id === "core") return "Blasto Core";
     if (id === "vibe") return "Blasto Vibe";
     if (id === "pulse") return "Blasto Pulse";
-    return id === "bots" ? "Blasto Bots" : "Blasto Admin";
+    return "Blasto Bots";
 }
 export function appScheme(id: string): string {
-    return id === "core" || id === "admin" ? "null" : quote("blasto-" + id + "://");
-}
-export function adminOperator(f: Facts, path: string): boolean {
-    return isList(f, path) && (listHas(f, path, "admin:read") || listHas(f, path, "admin:operate") || listHas(f, path, "admin:admin"));
+    return id === "core" ? "null" : quote("blasto-" + id + "://");
 }
 export function onlyLetters(value: string, letters: string): boolean {
     for (let i = 0; i < value.length; i++) {
@@ -93,16 +90,11 @@ export function marker(state: string): string {
     }
     return hash.toString();
 }
-// Only the license verifier supplies products. Tenant roles never confer Admin access.
+// Every app with an address. Core can narrow the list for one person with /scopes.
 export function switcher(f: Facts): string {
     let apps = "";
-    for (const id of ["command-center", "core", "vibe", "pulse", "bots", "admin"]) {
-        if (id === "admin") {
-            if (!isTrue(f, "/operator")) continue;
-        } else if ((!listHas(f, "/products", "*") && !listHas(f, "/products", id)) ||
-            (present(f, "/scopes") && !listHas(f, "/scopes", id))) {
-            continue;
-        }
+    for (const id of ["command-center", "core", "vibe", "pulse", "bots"]) {
+        if (present(f, "/scopes") && !listHas(f, "/scopes", id)) continue;
         const url = safeOrigin(f, (present(f, "/instances/" + id) ? "/instances/" : "/urls/") + id);
         if (url === "") continue;
         apps = joined(apps, object([textPair("id", id), textPair("name", appName(id)), textPair("icon_key", id),

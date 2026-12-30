@@ -16,7 +16,7 @@ export function NavSheet({t,children}:{t:Translate,children:ReactNode}){
   const sheet=useRef<HTMLDivElement>(null)
   useEffect(()=>{
     kit().initNavSheet(sheet.current!)
-    // A suspended license replaces the page, which must not leave scrolling locked.
+    // Removing the page must not leave scrolling locked.
     return ()=>kit().closeNavSheet()
   },[])
   return <>

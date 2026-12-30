@@ -44,4 +44,8 @@ Open Bug Queue to filter reports by status, repository or source. Check the repr
 
 ## Manage intake keys
 
-Under Intake keys, check whether intake is on and store a newly created or rotated intake key securely before closing the one-time display. Blasto Core manages AI and uses fixed limits.
+Under Intake keys, create a key for each app that sends reports. Store a newly created or rotated intake key securely before closing the one-time display. Blasto Core manages AI and uses fixed limits.
+
+## Get new versions or suggest an improvement
+
+Command Center is free. See what is new in the [releases](https://github.com/blastoinc/command-center/releases). The person who runs your installation chooses when to update it. To report a problem with Command Center itself or ask for a feature, go to [blastoinc/bugs](https://github.com/blastoinc/bugs).

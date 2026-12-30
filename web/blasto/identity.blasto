@@ -1,7 +1,6 @@
 import { Facts, allow, among, blank, copyPair, count, defined, done, fact, fail, flag, isList, isNumber, isObject, isText, isTrue, item, listHas, object, pair, present, raw, reply, text, textPair, tidy, truthy, whole, wordList } from "./facts.blasto";
 import { principalJson, resolveCore } from "./access.blasto";
 import { manifestOk } from "./entitlements.blasto";
-import { adminOperator } from "./navigation.blasto";
 import { encodeForm, encodeSegment } from "./trust.blasto";
 
 // Public client IDs of the desktop and mobile apps in Core. Only bearer checks accept them.
@@ -26,7 +25,7 @@ export function withoutSlashes(value: string): string {
 export function issuerFor(f: Facts): string {
     const core = withoutSlashes(text(f, "/env/CORE_SSO_URL"));
     if (core !== "") return core;
-    return defined(f, "/env/SSO_ISSUER_URL") ? text(f, "/env/SSO_ISSUER_URL") : "https://auth.blasto.dev";
+    return text(f, "/env/SSO_ISSUER_URL");
 }
 export function clientFor(f: Facts): string {
     if (truthy(f, "/env/CORE_SSO_CLIENT_ID")) return text(f, "/env/CORE_SSO_CLIENT_ID");
@@ -40,7 +39,7 @@ export function identitySettings(f: Facts): string {
     const issuer = issuerFor(f);
     return done(object([textPair("issuer", issuer), textPair("base", issuer.stripSuffix("/")), textPair("client", clientFor(f)),
         pair("core", flag(core)), pair("browser", flag(isTrue(f, "/env/secret") && (core || truthy(f, "/env/SSO_ISSUER_URL")))),
-        pair("bearer", flag(core || defined(f, "/env/SSO_CLIENT_ID") || defined(f, "/env/SSO_ISSUER_URL")))]));
+        pair("bearer", flag(core || truthy(f, "/env/SSO_ISSUER_URL")))]));
 }
 
 // The signature checks run on the host. Everything the token claims is judged here.
@@ -122,7 +121,7 @@ export function sessionJson(f: Facts): string {
         pair("identity", object([copyPair(f, "tenant_id", c + "/tenant_id"), copyPair(f, "user_id", c + "/user_id"),
             copyPair(f, "role", c + "/role"), copyPair(f, "store_ids", c + "/store_ids"), copyPair(f, "team_ids", c + "/team_ids"),
             copyPair(f, "product_scopes", c + "/product_scopes"), personal ? pair("permissions", wordList(grants)) : ""])),
-        copyPair(f, "manifest", c + "/manifest"), pair("adminOperator", flag(adminOperator(f, c + "/permissions"))),
+        copyPair(f, "manifest", c + "/manifest"),
         copyPair(f, "surface", defined(f, c + "/surface") ? c + "/surface" : c + "/cc_surface"),
         pair("adapter", flag(isTrue(f, c + "/adapter")))]);
 }

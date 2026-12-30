@@ -62,7 +62,9 @@ it('locks a busy button, shows a localized error beside it and retries only on r
 
 it('never shows raw server text',()=>{
   expect(explain({message:'<b>stack</b>',status:500},t).message).toBe(en.invalid)
-  expect(explain({error:'license_unavailable',status:503},t).message).toBe(en.license_unavailable)
+  // An older Worker can still answer with a license error. It is an ordinary failure here.
+  expect(explain({error:'license_unavailable',status:503},t).message).toBe(en.invalid)
+  expect(explain({code:'LICENSE_SUSPENDED',error:'suspended_unpaid',renewUrl:'https://admin.test',status:402},t).message).toBe(en.invalid)
   expect(explain(new TypeError('Failed to fetch'),t).message).toBe(en.signInErrorNetwork)
   expect(explain({code:'cap_exceeded',metric:'tokens',frozen:true},t).message).toBe([en.trust_cap_exceeded,en.tokens,en.frozen].join(' · '))
 })
@@ -176,7 +178,8 @@ it('pauses work from the emergency stop and reports the result in the drawer',as
   }
   act(()=>root.render(<Guardrails flags={{kill_switch:true}} owner lang="en" t={t} request={request as any} screen={{tab:'kill_switch'}} open={()=>{}}/>))
   await settle()
-  expect(document.body.textContent).toContain(en.trustCore)
+  // No Core address is known here, so there is no link.
+  expect(document.body.textContent).not.toContain(en.trustCore)
   expect(document.querySelector('[name=scope]')).toBeNull()
   act(()=>{find('form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))})
   await settle()

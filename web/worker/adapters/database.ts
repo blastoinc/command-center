@@ -84,12 +84,11 @@ const day=(ago=0)=>'stage-'+new Date(Date.now()-ago*86400000).toISOString().slic
 
 /** One tenant. web/blasto/tenants.blasto holds the SQL and makes the calls. */
 export class TenantStore {
-  license?:string
   private key=''
   private revision=0
   constructor(private db:Database){}
   private open(create=false){
-    return run<{revision:number,license:string|null}>(this.db,'open',{key:this.key,create})
+    return run<{revision:number}>(this.db,'open',{key:this.key,create})
   }
   private async pages(audit:boolean){
     const rows:Row[]=[]
@@ -111,7 +110,6 @@ export class TenantStore {
       const end=await this.open()
       if(end.revision===start.revision){
         this.revision=end.revision
-        this.license=end.license??undefined
         return saved
       }
       start=end
@@ -131,9 +129,5 @@ export class TenantStore {
     }
     await run(this.db,'save',{key:this.key,next,stage},calls[0]??{snapshot:[],audit:[]})
     this.revision=next
-  }
-  async setLicense(license?:string){
-    await run(this.db,'license',{key:this.key,license})
-    this.license=license
   }
 }

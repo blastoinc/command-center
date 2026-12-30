@@ -24,7 +24,7 @@ async function setup(){
 }
 afterEach(()=>vi.unstubAllGlobals())
 
-it('lists and creates GitHub repositories through the licensed tenant with the exact Core credential',async()=>{
+it('lists and creates GitHub repositories through the tenant with the exact Core credential',async()=>{
   const {send,calls,respond,token}=await setup()
   expect(await (await send('GET','/api/github/repos')).json()).toEqual(listed)
   expect(calls[0].headers.get('authorization')==='Bearer '+token).toBe(true)

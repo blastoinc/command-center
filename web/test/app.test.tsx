@@ -54,15 +54,29 @@ describe.each([['command.blasto.dev','blasto.dev'],['command.dev.blasto.dev','de
     ['an empty entitlement list',{...signedIn,'/entitlements':switcher([])},true],
     ['a refused entitlement request',{...signedIn,'/entitlements':401},true],
     ['a failed entitlement request',signedIn,true]
-  ])('shows all six apps in the 9-dot menu and the phone menu with %s',async(_name,api,inside)=>{
+  ])('shows all five apps in the 9-dot menu and the phone menu with %s',async(_name,api,inside)=>{
     await start(api,hostname)
-    const all=['command','core','vibe','pulse','bots','admin'].map(app=>'https://'+app+'.'+domain)
+    const all=['command','core','vibe','pulse','bots'].map(app=>'https://'+app+'.'+domain)
     expect(links('.blasto-app-menu')).toEqual(all)
     expect(links('.blasto-nav-sheet')).toEqual(all)
     expect(find('.blasto-topbar-menu')).toBeTruthy()
     expect(find('.overview')!==null).toBe(inside)
     expect(assign).not.toHaveBeenCalled()
   })
+})
+
+it('shows only known addresses on another domain and never Blasto Admin',async()=>{
+  const entitled=['core','admin'].map(id=>({id,name:id,icon_key:id,web_url:'https://'+id+'.example.test',uri_scheme:null}))
+  await start({...signedIn,'/entitlements':switcher(entitled)},'command.example.test')
+  expect(links('.blasto-app-menu')).toEqual(['https://command.example.test','https://core.example.test'])
+  expect(document.body.innerHTML).not.toContain('admin.')
+})
+
+it('treats a license refusal from an older Worker as an ordinary failure',async()=>{
+  await start({...signedIn,'/home':402})
+  expect(find('.overview')).toBeNull()
+  expect(find('[role=alert]')).toBeTruthy()
+  expect([...document.querySelectorAll('main button')].some(b=>b.textContent==='Try again'||b.textContent==='Retry')).toBe(true)
 })
 
 describe('silent sign-in',()=>{

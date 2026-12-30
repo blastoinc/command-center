@@ -108,7 +108,7 @@
     },
     {
       "id": "worker_router.source",
-      "rule": "Source: web/blasto/main.blasto, web/blasto/access.blasto, web/blasto/adapters.blasto, web/blasto/auth.blasto, web/blasto/billing.blasto, web/blasto/bots.blasto, web/blasto/chief.blasto, web/blasto/edge.blasto, web/blasto/entitlements.blasto, web/blasto/facts.blasto, web/blasto/files.blasto, web/blasto/gateway.blasto, web/blasto/github.blasto, web/blasto/identity.blasto, web/blasto/import-formats.blasto, web/blasto/import.blasto, web/blasto/intake.blasto, web/blasto/licenses.blasto, web/blasto/mail.blasto, web/blasto/memory.blasto, web/blasto/navigation.blasto, web/blasto/plane.blasto, web/blasto/rules.blasto, web/blasto/services.blasto, web/blasto/signin.blasto, web/blasto/standards.blasto, web/blasto/system-context.blasto, web/blasto/tenants.blasto, web/blasto/trust.blasto.",
+      "rule": "Source: web/blasto/main.blasto, web/blasto/access.blasto, web/blasto/adapters.blasto, web/blasto/auth.blasto, web/blasto/bots.blasto, web/blasto/chief.blasto, web/blasto/edge.blasto, web/blasto/entitlements.blasto, web/blasto/facts.blasto, web/blasto/files.blasto, web/blasto/gateway.blasto, web/blasto/github.blasto, web/blasto/identity.blasto, web/blasto/import-formats.blasto, web/blasto/import.blasto, web/blasto/intake.blasto, web/blasto/mail.blasto, web/blasto/memory.blasto, web/blasto/navigation.blasto, web/blasto/plane.blasto, web/blasto/rules.blasto, web/blasto/services.blasto, web/blasto/signin.blasto, web/blasto/standards.blasto, web/blasto/system-context.blasto, web/blasto/tenants.blasto, web/blasto/trust.blasto.",
       "severity": "must"
     },
     {
@@ -128,7 +128,7 @@
     },
     {
       "id": "worker_router.services.calls",
-      "rule": "Calls: admin.checkin posts to Blasto Admin, through the ADMIN binding if there is one, within 5 seconds and without following a redirect. The compiled host adds license_key to the body. license.open returns the text of a license only if its Ed25519 signature is valid. core.discovery and core.keys read the issuer and its public keys, through the CORE binding if there is one. core.revoke ends one session. theme.read and theme.save use the Core profile of the caller. turnstile.check asks Cloudflare about one sign-in. peer.send shares memory with a connected app. These six wait up to 10 seconds, follow no redirect and accept a reply of up to 1 MiB with a status from 200 to 299. The compiled host adds the session ID, app token, Turnstile response and secrets. The host verifies token signatures and keeps the /token and /introspect calls, because their tokens and session IDs must not reach the program. mail.send writes one plain-text message and sends it through the SMTP server that adapter.smtp chose. A sign-in, and a server on port 587, get nothing before a TLS connection. object.link signs a link to save or read one file in the S3 bucket for 60 seconds, after adapter.bucket and adapter.key accept the settings and the name. The host sends or reads the file with it, never logs it and never shows it in an error. Sending and reading each stop after 60 seconds plus 1 second for every 100 KB. object.reply decides what the answer means and object.delete removes a file. A missing file is not an error. The store calls keep each tenant in MySQL, through HYPERDRIVE or DATABASE_URL, or in D1 through DB. A save changes everything or nothing and fails if another process moved the revision. A save too large for one call waits under a stage- key and is moved in the same transaction. A load that spans another save reads again. With DATABASE_URL the compiled host keeps up to ten connections for the next calls, clears all open work and settings and selects the database again between two calls and never sends a statement twice. Hyperdrive keeps the connections for a Worker. A failure never names an address, SQL or a value. The compiled host reads every address, user name, password and key from its env and signs each S3 request. It never passes them to the program. A trap or any other answer than the shape in shared/answers.js fails with 503.",
+      "rule": "Calls: core.discovery and core.keys read the issuer and its public keys, through the CORE binding if there is one. core.revoke ends one session. theme.read and theme.save use the Core profile of the caller. turnstile.check asks Cloudflare about one sign-in. peer.send shares memory with a connected app. These six wait up to 10 seconds, follow no redirect and accept a reply of up to 1 MiB with a status from 200 to 299. The compiled host adds the session ID, app token, Turnstile response and secrets. The host verifies token signatures and keeps the /token and /introspect calls, because their tokens and session IDs must not reach the program. mail.send writes one plain-text message and sends it through the SMTP server that adapter.smtp chose. A sign-in, and a server on port 587, get nothing before a TLS connection. object.link signs a link to save or read one file in the S3 bucket for 60 seconds, after adapter.bucket and adapter.key accept the settings and the name. The host sends or reads the file with it, never logs it and never shows it in an error. Sending and reading each stop after 60 seconds plus 1 second for every 100 KB. object.reply decides what the answer means and object.delete removes a file. A missing file is not an error. The store calls keep each tenant in MySQL, through HYPERDRIVE or DATABASE_URL, or in D1 through DB. A save changes everything or nothing and fails if another process moved the revision. A save too large for one call waits under a stage- key and is moved in the same transaction. A load that spans another save reads again. With DATABASE_URL the compiled host keeps up to ten connections for the next calls, clears all open work and settings and selects the database again between two calls and never sends a statement twice. Hyperdrive keeps the connections for a Worker. A failure never names an address, SQL or a value. The compiled host reads every address, user name, password and key from its env and signs each S3 request. It never passes them to the program. A trap or any other answer than the shape in shared/answers.js fails with 503.",
       "severity": "must"
     },
     {
@@ -153,7 +153,7 @@
     },
     {
       "id": "worker_router.decisions",
-      "rule": "Decisions: Decide model pinning, token claims, sessions, cookies, licensing, entitlements, authorization, standards, trust, remediation gates, replies and headers in web/blasto. Pass a password, token, session ID or secret only as a presence or kind fact. Refuse unknown decisions.",
+      "rule": "Decisions: Decide model pinning, token claims, sessions, cookies, entitlements, authorization, standards, trust, remediation gates, replies and headers in web/blasto. Pass a password, token, session ID or secret only as a presence or kind fact. Refuse unknown decisions.",
       "severity": "must"
     },
     {
@@ -173,7 +173,7 @@
     },
     {
       "id": "app_switcher.response.switcher",
-      "rule": "Switcher: current_app: command-center; revision: Non-negative unsigned 32-bit FNV-1a hash of JSON [current_app, entitled_apps]; entitled_apps: Unique ordered array of up to six entitled_app objects.",
+      "rule": "Switcher: current_app: command-center; revision: Non-negative unsigned 32-bit FNV-1a hash of JSON [current_app, entitled_apps]; entitled_apps: Unique ordered array of up to five entitled_app objects.",
       "severity": "must"
     },
     {"id": "app_switcher.response", "rule": "API version: 1.", "severity": "must"},
@@ -184,37 +184,32 @@
     },
     {
       "id": "app_switcher.authorization",
-      "rule": "Authorization: Require entitlements:read. Match the verified Ed25519 license products including wildcard against product_scopes. Deny suspension with LICENSE_SUSPENDED (402).",
-      "severity": "must"
-    },
-    {
-      "id": "app_switcher.admin",
-      "rule": "Admin: Require an explicit Core permission of admin:read, admin:operate or admin:admin independently of tenant products and Command Center roles.",
+      "rule": "Authorization: Require entitlements:read. Every app counts as available. Only product_scopes from Core narrow the list for one person.",
       "severity": "must"
     },
     {
       "id": "app_switcher.origins",
-      "rule": "Origins: Use signed instance_urls or tenant manifest instance_urls, then configured origins. HTTPS only except localhost or 127.0.0.1 HTTP with BLASTO_LOCAL_MODE=true. Omit invalid and placeholder URLs.",
+      "rule": "Origins: Use instance_urls from the tenant manifest of Core, then configured origins. HTTPS only except localhost or 127.0.0.1 HTTP with BLASTO_LOCAL_MODE=true. Omit an app without an address and invalid or placeholder URLs. No default address exists.",
       "severity": "must"
     },
     {
       "id": "app_switcher.env",
-      "rule": "Env: COMMAND_CENTER_URL, CORE_URL, CORE_SSO_URL, VIBE_URL, PULSE_URL, BOTS_URL, ADMIN_PUBLIC_URL, BLASTO_LOCAL_MODE.",
+      "rule": "Env: COMMAND_CENTER_URL, CORE_URL, CORE_SSO_URL, VIBE_URL, PULSE_URL, BOTS_URL, BLASTO_LOCAL_MODE.",
       "severity": "must"
     },
     {
       "id": "app_switcher.backend",
-      "rule": "Backend: web/blasto/navigation.blasto, shared/app-switcher.js, shared/control-plane.js, web/worker/index.ts, web/worker/license.ts, web/worker/sso.ts.",
+      "rule": "Backend: web/blasto/navigation.blasto, shared/app-switcher.js, shared/control-plane.js, web/worker/index.ts, web/worker/sso.ts.",
       "severity": "must"
     },
     {
       "id": "app_switcher.web",
-      "rule": "Web: web/index.html, web/src/main.tsx, web/src/styles.css, web/src/switcher.tsx, web/src/switcher.css, web/src/shell.tsx, web/src/billing.tsx, web/public/repo-icons/*.svg.",
+      "rule": "Web: web/index.html, web/src/main.tsx, web/src/styles.css, web/src/switcher.tsx, web/src/switcher.css, web/src/shell.tsx, web/public/repo-icons/*.svg.",
       "severity": "must"
     },
     {
       "id": "app_switcher.header",
-      "rule": "Header: The shared 56px .blasto-topbar plus the safe-area inset on every Command Center web page. From 768px: 9-dot app switcher, Command Center logo and name, page title, spacer, page actions, then account and Sign out on the far right. Below 768px the menu button replaces the switcher on the far left. The billing page has no menu, so its switcher stays.",
+      "rule": "Header: The shared 56px .blasto-topbar plus the safe-area inset on every Command Center web page. From 768px: 9-dot app switcher, Command Center logo and name, page title, spacer, page actions, then account and Sign out on the far right. Below 768px the menu button replaces the switcher on the far left.",
       "severity": "must"
     },
     {
@@ -224,17 +219,17 @@
     },
     {
       "id": "app_switcher.web_list",
-      "rule": "Web list: Always show all six apps in the order above, signed in or out. Use a web_url from GET /api/entitlements when there is one. Fill every other app from BlastoUI.getDefaultApps: *.dev.blasto.dev on development hosts and *.blasto.dev everywhere else. On localhost Command Center keeps its own origin. A missing session, 401, network error or empty list shows the full public list. The list grants no access, because each app checks its own session.",
+      "rule": "Web list: Show the apps with an address in the order above. Use a web_url from GET /api/entitlements when there is one. Command Center otherwise keeps its own origin. Only on blasto.dev hosts fill every other app from BlastoUI.getDefaultApps with includeAdmin false: *.dev.blasto.dev on development hosts and *.blasto.dev on the others. Elsewhere hide an app without an address. A missing session, 401, network error or empty list never removes Command Center. The list grants no access, because each app checks its own session.",
       "severity": "must"
     },
     {
       "id": "app_switcher.tests",
-      "rule": "Tests: shared/test/app-switcher.test.js, web/test/switcher.test.tsx, web/test/app.test.tsx, web/test/billing.test.tsx, web/test/sso.test.ts, web/test/native.test.ts.",
+      "rule": "Tests: shared/test/app-switcher.test.js, web/test/switcher.test.tsx, web/test/app.test.tsx, web/test/sso.test.ts.",
       "severity": "must"
     },
     {
       "id": "app_switcher",
-      "rule": "Endpoint: GET /api/entitlements. Sync: POST /api/entitlements/sync. Contract: contracts/api-v1.json#/$defs/Switcher. additionalProperties: switcher: no; entitled_app: no. Order: command-center, core, vibe, pulse, bots, admin.",
+      "rule": "Endpoint: GET /api/entitlements. Sync: POST /api/entitlements/sync. Contract: contracts/api-v1.json#/$defs/Switcher. additionalProperties: switcher: no; entitled_app: no. Order: command-center, core, vibe, pulse, bots.",
       "severity": "must"
     },
     {
@@ -312,7 +307,7 @@
     },
     {
       "id": "ui.files",
-      "rule": "Files: web/index.html, web/src/ui.tsx, web/src/theme.ts, web/src/main.tsx, web/src/panels.js, web/src/markdown-render.js, web/src/markdown-render.d.ts, web/src/markdown.tsx, web/src/trust.tsx, web/src/billing.tsx, web/src/signin.tsx, web/src/styles.css, web/src/memory.tsx, web/src/memory.css.",
+      "rule": "Files: web/index.html, web/src/ui.tsx, web/src/theme.ts, web/src/main.tsx, web/src/panels.js, web/src/markdown-render.js, web/src/markdown-render.d.ts, web/src/markdown.tsx, web/src/trust.tsx, web/src/signin.tsx, web/src/styles.css, web/src/memory.tsx, web/src/memory.css.",
       "severity": "must"
     },
     {
@@ -352,7 +347,7 @@
     },
     {
       "id": "ui.theme",
-      "rule": "Setting: theme_preference. Values: system, light, dark. Default: system. Light: 06 Iridescent Horizon. Dark: 03 Dusk Atelier. Profile: GET /api/profile/theme, PUT /api/profile/theme. License: Not required. The route reads no tenant data.",
+      "rule": "Setting: theme_preference. Values: system, light, dark. Default: system. Light: 06 Iridescent Horizon. Dark: 03 Dusk Atelier. Profile: GET /api/profile/theme, PUT /api/profile/theme. The route reads no tenant data.",
       "severity": "must"
     },
     {
@@ -387,7 +382,7 @@
     },
     {
       "id": "ui.mobile.nav",
-      "rule": "Nav: Bottom sheet below 480px and left drawer above. Lists all six apps first, signed in or out. Locks scrolling, closes with Escape, the backdrop, Close or a selection, and returns focus to the menu button.",
+      "rule": "Nav: Bottom sheet below 480px and left drawer above. Lists the apps of the switcher first, signed in or out. Locks scrolling, closes with Escape, the backdrop, Close or a selection, and returns focus to the menu button.",
       "severity": "must"
     },
     {
@@ -442,7 +437,7 @@
     {"id": "storage", "rule": "Env: STORAGE_BACKEND. Setup: scripts/setup.mjs.", "severity": "must"},
     {
       "id": "native_server.liveness",
-      "rule": "Liveness: GET /healthz returns 200 with the text ok. It reports process liveness only and needs no session or license.",
+      "rule": "Liveness: GET /healthz returns 200 with the text ok. It reports process liveness only and needs no session.",
       "severity": "must"
     },
     {
@@ -451,18 +446,28 @@
       "severity": "must"
     },
     {
-      "id": "licensing.checkin",
-      "rule": "Checkin: request: POST /api/v1/licenses/checkin; service: Blasto Admin; origin_env: ADMIN_PUBLIC_URL; default_origin: https://admin.blasto.dev.",
+      "id": "free.access",
+      "rule": "Access: Command Center is free. Every feature works without a license, plan, trial or check-in, on every runtime and for queued work. Limits come only from Core, the tenant manifest and rate limits.",
       "severity": "must"
     },
     {
-      "id": "licensing.outage",
-      "rule": "Outage: Network failure, 3xx, 408, 429 or 5xx preserves the cache. Return 503 license_unavailable without a usable grant.",
+      "id": "free.old_settings",
+      "rule": "Old settings: Ignore BLASTO_LICENSE_KEY, LICENSE_TENANT_ID, LICENSE_ED25519_PUBLIC_KEY, LICENSE_OFFLINE_GRACE_HOURS, BLASTO_ADMIN_URL, ADMIN_PUBLIC_URL and an ADMIN binding. They never cause an error. Leave the license and cc_license tables of older versions in place. Never read, change or drop them.",
       "severity": "must"
     },
     {
-      "id": "licensing",
-      "rule": "Algorithm: Ed25519. Tenant: env: LICENSE_TENANT_ID; default: session tenant_id. offlineGraceHours: 72. maxFutureSkewMs: 300000. cacheScope: checkin, license_key. Suspended: suspended_unpaid. httpStatus: 402. Contract: contracts/api-v1.json#/$defs/LicenseSuspended.",
+      "id": "free.outbound",
+      "rule": "Outbound: Never contact a host that Blasto runs, and have no default address for one. Send requests only to the configured Core, issuer, ASTRA, ADAPTERS, IDENTITY, connected apps, database, mail server and file storage, and to Cloudflare Turnstile when it is configured.",
+      "severity": "must"
+    },
+    {
+      "id": "free.image",
+      "rule": "Image: ghcr.io/blastoinc/command-center. Tags: the version and latest. Workflow: .github/workflows/release-image.yml, started by hand and never for a pull request. The image starts without a license, an account or a settings file.",
+      "severity": "must"
+    },
+    {
+      "id": "free.tests",
+      "rule": "Tests: web/test/native.test.ts, web/test/storage.test.ts, web/test/sso.test.ts, web/test/runtime.test.ts, web/test/app.test.tsx.",
       "severity": "must"
     },
     {"id": "ai.model_id", "rule": "Model ID: astra-6.3-ultra.", "severity": "must"},
@@ -501,7 +506,7 @@
     },
     {
       "id": "authentication.browser_errors",
-      "rule": "Browser errors: Failed browser GET /api/auth/sso/login and GET /api/auth/sso/callback requests redirect to /?signin_error= with a public error code. The sign-in card shows that failure in a high-contrast alert. Sign-in, a failed start and an unavailable license use the shared left-aligned Blasto UI card: heading, error, then the button. The top bar names the app, so the card does not repeat it.",
+      "rule": "Browser errors: Failed browser GET /api/auth/sso/login and GET /api/auth/sso/callback requests redirect to /?signin_error= with a public error code. The sign-in card shows that failure in a high-contrast alert. Sign-in and a failed start use the shared left-aligned Blasto UI card: heading, error, then the button. The top bar names the app, so the card does not repeat it.",
       "severity": "must"
     },
     {
@@ -778,7 +783,7 @@
     {"id": "context", "rule": "Contract: contracts/api-v1.json.", "severity": "must"},
     {
       "id": "intake.authorization",
-      "rule": "Authorization: After session, manifest and license verification use only the verified Core bearer or cc_session and the bound surface. Deny adapters, custom IDENTITY and CarPlay. Core verifies the same principal and tenant, repository access, eligibility and caps. Reject query parameters, tenant overrides and mismatched response tenants. Fail closed without Core.",
+      "rule": "Authorization: After session and manifest verification use only the verified Core bearer or cc_session and the bound surface. Deny adapters, custom IDENTITY and CarPlay. Core verifies the same principal and tenant, repository access, eligibility and caps. Reject query parameters, tenant overrides and mismatched response tenants. Fail closed without Core.",
       "severity": "must"
     },
     {
@@ -808,7 +813,7 @@
     },
     {
       "id": "intake.ui_defaults",
-      "rule": "UI defaults: The settings screen shows license status and intake keys only. Command Center uses Core-managed AI and fixed limits.",
+      "rule": "UI defaults: The settings screen shows intake keys only. Command Center uses Core-managed AI and fixed limits.",
       "severity": "must"
     },
     {
@@ -843,7 +848,7 @@
     },
     {
       "id": "github.authorization",
-      "rule": "Authorization: After session, manifest and license verification use only the verified Core bearer or cc_session and the bound surface. Require intake:submit or intake:manage. Deny adapters, custom IDENTITY and CarPlay. Reject query parameters. Fail closed without Core.",
+      "rule": "Authorization: After session and manifest verification use only the verified Core bearer or cc_session and the bound surface. Require intake:submit or intake:manage. Deny adapters, custom IDENTITY and CarPlay. Reject query parameters. Fail closed without Core.",
       "severity": "must"
     },
     {
@@ -870,7 +875,7 @@
     },
     {
       "id": "trust_guardrails.availability",
-      "rule": "Availability: Optional. Publish only supported v1 capabilities for the authenticated principal. Missing flags disable individual features. Command Center Web shows Approvals and Emergency stop, and links to Trust in Blasto Core. The link uses the Core URL from entitlements when present, then the public Core host.",
+      "rule": "Availability: Optional. Publish only supported v1 capabilities for the authenticated principal. Missing flags disable individual features. Command Center Web shows Approvals and Emergency stop, and links to Trust in Blasto Core. The link uses the Core URL from entitlements when present. Only on blasto.dev hosts does it fall back to the sibling Core host. Otherwise hide it.",
       "severity": "must"
     },
     {
@@ -1112,14 +1117,6 @@
       "required_capabilities": [],
       "required_endpoints": [{"method": "GET", "path": "/api/capabilities"}],
       "fallback_behavior": "Missing flags disable individual features."
-    },
-    {
-      "service": "admin",
-      "interface": "admin.licenses",
-      "api_version": "v1",
-      "required_capabilities": [],
-      "required_endpoints": [{"method": "POST", "path": "/api/v1/licenses/checkin"}],
-      "fallback_behavior": "Use the saved license for up to 72 hours, then return 503 license_unavailable. A suspended license returns 402."
     }
   ]
 }

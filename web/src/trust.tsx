@@ -43,9 +43,9 @@ function safeCore(url:unknown){
   }catch{}
 }
 function coreHref(){
-  if(typeof location==='undefined') return 'https://core.blasto.dev'
-  const domain=/(^|\.)dev\.blasto\.dev$/.test(location.hostname)?'dev.blasto.dev':'blasto.dev'
-  return 'https://core.'+domain
+  // Only the blasto.dev domains know their siblings.
+  const domain=/(?:^|\.)((?:dev\.)?blasto\.dev)$/.exec(globalThis.location?.hostname??'')
+  return domain?'https://core.'+domain[1]:undefined
 }
 
 function ErrorNotice({error,retry}:{error:Failure,retry?:()=>void}){
@@ -122,7 +122,7 @@ function Drawer(props:Props&{screen:Screen,tab?:Tab}){
       <button type="button" className="btn btn-ghost" autoFocus onClick={()=>go(null)}>{t('close')}</button>
       <h2>{t('trust')}</h2>
       {flags.secret_redaction&&<span className="pill pill-success">{t('redaction')}</span>}
-      <p><a href={coreUrl} target="_blank" rel="noopener noreferrer">{t('trustCore')}</a></p>
+      {coreUrl&&<p><a href={coreUrl} target="_blank" rel="noopener noreferrer">{t('trustCore')}</a></p>}
       {!screen.approval&&visible.length>0&&<nav aria-label={t('trust')}>{visible.map(key=>
         <button type="button" key={key} className={'btn '+(key==='kill_switch'?'btn-danger':'btn-secondary')} aria-pressed={tab===key}
           onClick={()=>go({tab:key})}>{t(key)}</button>)}</nav>}

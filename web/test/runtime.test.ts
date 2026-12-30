@@ -3,7 +3,7 @@ import {mkdtemp,readdir,readFile,rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {convertV4MiniflareOptions,Miniflare,Response as WorkerResponse} from 'miniflare'
-import {admin,coreFixture,licenseKey,rule,testLicense} from './core-fixture'
+import {coreFixture,oldSettings,rule} from './core-fixture'
 
 // CI bundles each option with Wrangler. These tests run those bundles in the Workers runtime.
 const bundles=process.env.WORKER_BUNDLES
@@ -23,8 +23,8 @@ async function start(backend:Backend,tenant:string,root:string,name='command-cen
       ...wasm.map(name=>({type:'CompiledWasm' as const,path:join(bundles!,backend,name)}))],modulesRoot:join(bundles!,backend),
     compatibilityDate:'2026-01-01',compatibilityFlags:['fetch_redirect_error',...(backend==='hyperdrive'?['nodejs_compat']:[])],
     durableObjects:{TENANTS:{className:'Tenant',useSQLite:true}},
-    bindings:{STORAGE_BACKEND:backend,ASTRA_MODEL_ID:'astra-6.3-ultra',BLASTO_LICENSE_KEY:testLicense,
-      LICENSE_ED25519_PUBLIC_KEY:licenseKey,...(core?{CORE_SSO_URL:core.url,CORE_SSO_CLIENT_SECRET:core.secret}:{})},
+    bindings:{STORAGE_BACKEND:backend,ASTRA_MODEL_ID:'astra-6.3-ultra',...oldSettings,
+      ...(core?{CORE_SSO_URL:core.url,CORE_SSO_CLIENT_SECRET:core.secret}:{})},
     ...(backend==='d1'?{d1Databases:{DB:'command-center'}}:{}),
     ...(backend==='hyperdrive'?{hyperdrives:{HYPERDRIVE:mysql!}}:{}),
     serviceBindings:{IDENTITY:()=>WorkerResponse.json({surface:'web',manifest,
@@ -34,10 +34,8 @@ async function start(backend:Backend,tenant:string,root:string,name='command-cen
           body:await request.text()||undefined}))
         return new WorkerResponse(await reply.text(),{status:reply.status,headers:{'content-type':'application/json'}})
       }}:{})},
-    outboundService:async(request:{url:string,method:string,text():Promise<string>})=>{
-      const reply=await admin(new Request(request.url,{method:request.method,body:await request.text()}))
-      return new WorkerResponse(await reply.text(),{status:reply.status,headers:{'content-type':'application/json'}})
-    }
+    // Nothing here may reach another host.
+    outboundService:(request:{url:string})=>{throw Error('Unexpected request to '+new URL(request.url).host)}
   }))
   const request=(body?:unknown)=>runtime.dispatchFetch('https://example.test/api/standards',{
     method:body?'POST':'GET',headers:{'content-type':'application/json'},body:body?JSON.stringify(body):undefined})

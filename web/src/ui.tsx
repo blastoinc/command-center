@@ -22,7 +22,7 @@ type Kit={
   confirmDialog(message:string,opts?:{title?:string,confirmLabel?:string,cancelLabel?:string,danger?:boolean}):Promise<boolean>
   initNavSheet(sheet:HTMLElement):void
   closeNavSheet():void
-  getDefaultApps(opts?:{hostname?:string}):SwitcherApp[]
+  getDefaultApps(opts?:{hostname?:string,includeAdmin?:boolean}):SwitcherApp[]
   initAppSwitcher(opts:{trigger:HTMLElement,currentApp:string,apps:SwitcherApp[]}):SwitcherControl
   setPreference(pref:Theme,opts?:{notify:boolean}):Theme
   initTheme(opts:{onChange:(pref:Theme)=>void}):Theme
@@ -32,15 +32,14 @@ type Kit={
 declare global{interface Window{BlastoUI?:Kit}}
 export const kit=()=>window.BlastoUI!
 
-type Failure={error?:string,code?:string,mfa?:unknown,metric?:string,frozen?:boolean,status?:number}
+type Failure={code?:string,mfa?:unknown,metric?:string,frozen?:boolean,status?:number}
 class Explained extends Error{
   status?:number
 }
 /** A localized error for any failed request. Never shows raw server text. */
 export function explain(error:unknown,t:Translate):Error{
   if(error instanceof Explained)return error
-  const {error:reason,code,mfa,metric,frozen,status}=(error??{}) as Failure
-  if(reason==='license_unavailable')return Object.assign(new Explained(t(reason)),{status})
+  const {code,mfa,metric,frozen,status}=(error??{}) as Failure
   const key='trust_'+code
   const text=mfa?t('trustMfa'):t(key)!==key?t(key):error instanceof TypeError?t('signInErrorNetwork'):t('invalid')
   return Object.assign(new Explained([text,metric&&t(metric),frozen&&t('frozen')].filter(Boolean).join(' · ')),{status})

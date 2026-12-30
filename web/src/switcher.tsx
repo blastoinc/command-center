@@ -19,14 +19,15 @@ function navigate(app:Destination,event:Modifier){
   if(event.ctrlKey||event.metaKey||event.button===1)window.open(app.web_url,'_blank','noopener,noreferrer')
   else window.location.assign(app.web_url)
 }
-const isLocal=(hostname:string)=>hostname==='localhost'||hostname==='127.0.0.1'
 
-/** Always all six apps in the shared order. Entitled URLs win over the public ones for this environment.
- * The list only links to pages that check access themselves, so it grants nothing. */
+/** Command Center and every other app with an address, in the shared order. Only the blasto.dev domains know their
+ * siblings. The list only links to pages that check access themselves, so it grants nothing. */
 export function menuApps(entitled?:Destination[],{hostname,origin}:{hostname:string,origin:string}=location):SwitcherApp[]{
   const urls=new Map(entitled?.map(app=>[app.id,app.web_url]))
-  if(!urls.get(CURRENT_APP)&&isLocal(hostname))urls.set(CURRENT_APP,origin)
-  return kit().getDefaultApps({hostname}).map(app=>({...app,web_url:urls.get(app.id)||app.web_url}))
+  if(!urls.get(CURRENT_APP))urls.set(CURRENT_APP,origin)
+  const siblings=/(^|\.)blasto\.dev$/.test(hostname)
+  return kit().getDefaultApps({hostname,includeAdmin:false})
+    .map(app=>({...app,web_url:urls.get(app.id)||(siblings?app.web_url:'')})).filter(app=>app.web_url)
 }
 
 /** The kit fills the 9-dot menu and every [data-blasto-app-list], so the phone menu shows the same apps. */

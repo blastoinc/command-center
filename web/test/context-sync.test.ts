@@ -294,18 +294,6 @@ it('tracks incoming watermarks and will not revive old entries after an offline 
   expect((await owner()).entries).toHaveLength(2)
 })
 
-it('checks a suspended license on peer traffic without erasing state',async()=>{
-  const {owner,connect,send,tokens,env}=await setup()
-  await connect()
-  await owner('/learn',{content:'Saved personal entry'})
-  const key=env.BLASTO_LICENSE_KEY
-  delete env.BLASTO_LICENSE_KEY
-  await send(tokens.core_token)('/sync',{source_service:'core',org_id:'a',user_ref:'alice',entries:[own]},402)
-  await owner('',undefined,402)
-  env.BLASTO_LICENSE_KEY=key
-  expect((await owner()).entries).toMatchObject([{content:'Saved personal entry'}])
-})
-
 it('refuses an oversized store atomically and leaves the previous snapshot usable',async()=>{
   const {owner}=await setup()
   await owner('/learn',{content:'Keep this'})
