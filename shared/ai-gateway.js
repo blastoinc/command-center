@@ -1,5 +1,5 @@
 'use strict';
-// Model pinning, lanes, budgets and billing live in web/blasto/gateway.blasto.
+// Model pinning, lanes, budgets and allowances live in web/blasto/gateway.blasto.
 // This file keeps the queue, timers, counters and provider call.
 const {decide,catalog,errors}=require('./blasto');
 class AstraModelViolationError extends Error {

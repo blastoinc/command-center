@@ -13,8 +13,6 @@ run_worker_first = ["/api/*"]
 # hyperdrive (Hyperdrive with MySQL, recommended) or d1. cloudflare keeps existing
 # installations on Durable Object storage.
 STORAGE_BACKEND = "cloudflare"
-# Configure BLASTO_LICENSE_KEY as a secret and set LICENSE_ED25519_PUBLIC_KEY before deployment. See docs/self-hosting.md.
-# Set LICENSE_TENANT_ID if the license names another tenant than the sessions of a single-tenant installation.
 # Required model pin. The Worker rejects any other ASTRA_MODEL_ID.
 ASTRA_MODEL_ID = "astra-6.3-ultra"
 # Browser sign-in uses Blasto Core. Set CORE_SSO_URL to the public origin of Core and store

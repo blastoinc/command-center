@@ -242,18 +242,6 @@ function Queue(props:QueueProps&{kind:Kind}){
 export const BugQueue=(props:QueueProps)=><Queue {...props} kind="bugs"/>
 export const FeatureRequestQueue=(props:QueueProps)=><Queue {...props} kind="feature-requests"/>
 
-type Configuration={license:{intake:boolean,auto_pr:boolean}}
-
-function Preferences({t,config}:Props&{config:Configuration}){
-  const {license}=config
-  return <div className="intake-controls">
-    {(['intake','auto_pr'] as const).map(name=><strong key={name} className={license[name]?'intake-score':'intake-warning'}>
-      {t('intake_license_'+name)} · {t(license[name]?'intake_enabled':'intake_disabled')}
-    </strong>)}
-    <p>{t('intake_defaults')}</p>
-  </div>
-}
-
 function IntakeKeys(props:Props){
   const {request,t}=props
   const {data,reload,loading}=useResource<{keys:{id:string,label:string,last4:string}[]}>(props,'keys')
@@ -300,14 +288,11 @@ function IntakeKeys(props:Props){
   </>
 }
 
-export function IntakeSettings(props:Props){
-  const {data,loading}=useResource<Configuration>(props,'settings')
-  return <>
-    <h2>{props.t('intake_settingsTitle')}</h2>
-    {data?<Preferences {...props} config={data}/>:loading}
-    {data&&<IntakeKeys {...props}/>}
-  </>
-}
+export const IntakeSettings=(props:Props)=><>
+  <h2>{props.t('intake_settingsTitle')}</h2>
+  <p>{props.t('intake_defaults')}</p>
+  <IntakeKeys {...props}/>
+</>
 
 function screenshot(file:File){
   return new Promise<string>((resolve,reject)=>{

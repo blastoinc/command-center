@@ -109,7 +109,6 @@ const answers={
   'access.core':x=>list(filled)(x)&&x.length>0,
   'access.can':flag,
   'access.context':filled,
-  'access.admin':flag,
   'access.switcher':shape({current_app:filled,revision:count,
     entitled_apps:list(shape({id:filled,name:filled,web_url:filled,uri_scheme:either(none,filled)}))}),
   'access.rule':step({match:shape({patterns}),verdict:shape({ok:flag,fields:list(object)})}),
@@ -172,7 +171,7 @@ const answers={
   'identity.discovery':yes,
   'identity.key':count,
   'identity.claims':yes,
-  'identity.project':shape({identity:object,manifest:object,adminOperator:flag,adapter:flag}),
+  'identity.project':shape({identity:object,manifest:object,adapter:flag}),
   'identity.lives':flag,
   'identity.session':shape({status:word(200),body:shape({authenticated:flag,sso_enabled:flag,sso_silent_check:flag,user:either(none,object)})}),
   'identity.outcome':refusal,
@@ -191,14 +190,6 @@ const answers={
   'identity.logout':reply,
   'identity.backchannel':reply,
 
-  'license.plan':shape({checkin:filled,renewUrl:filled,tenant:text,offline:flag}),
-  'license.terms':shape({products:list(any)}),
-  'license.state':word('active','grace','suspended_unpaid'),
-  'license.fresh':flag,
-  'license.outage':either(word('read','previous'),shape({status:word(503),body:shape({error:word('license_unavailable')})})),
-  'license.answer':shape({grant:flag},{renewUrl:text}),
-  'license.suspended':shape({status:word(402),body:object}),
-
   'edge.local':shape({local:flag,secure:flag}),
   'edge.open':shape({mode:filled,preview:flag,preflight:flag},{headers:record(text)}),
   'edge.route':either(reply,word('auth','theme','session')),
@@ -213,7 +204,7 @@ const answers={
   'edge.storage':setting({use:word('bound','d1','local')}),
   'edge.native':setting({use:word('sqlite','postgres','mysql')}),
   'edge.mail':yes,
-  'tenant.open':shape({force:flag,navigation:flag}),
+  'tenant.open':shape({navigation:flag}),
   'tenant.state':either(refusal,shape({dirty:flag,provision:flag,audience:text})),
   'tenant.step':either(refusal,word('stream','entitlements','telemetry','call')),
   'tenant.export':either(none,record(text)),
@@ -233,13 +224,11 @@ const answers={
 
   // web/blasto/services.blasto answers these. It contacts another service itself.
   'mail.send':setting(),
-  'admin.checkin':either(shape({status:count},{signed:filled}),shape({error:filled})),
-  'license.open':either(shape({manifest:filled}),shape({error:filled})),
   'core.discovery':fetched(object),'core.keys':fetched(object),'core.revoke':fetched(none),'theme.read':fetched(any),'theme.save':fetched(any),
   'turnstile.check':fetched(any),'peer.send':fetched(any),
   'object.link':setting({link:filled}),'object.reply':setting({state:word('done','missing')}),'object.delete':setting(),
-  'store.prepare':setting(),'store.stage':setting(),'store.save':setting(),'store.license':setting(),
-  'store.open':either(shape({revision:count,license:either(none,text)}),shape({error:filled})),
+  'store.prepare':setting(),'store.stage':setting(),'store.save':setting(),
+  'store.open':either(shape({revision:count}),shape({error:filled})),
   'store.tenants':either(list(shape({tenant:filled})),shape({error:filled})),
   'store.page':either(list(shape({part:count,value:text},{seq:count})),shape({error:filled}))
 };

@@ -42,7 +42,6 @@
     }
   },
   "errors": {
-    "402": {"$ref":"#/$defs/LicenseSuspended"},
     "400": {"oneOf": [{"$ref": "#/$defs/RequestFailed"}, {"$ref": "#/$defs/TrustFailure"}, {"$ref": "#/$defs/ContextFailure"}], "description": "Invalid JSON or invalid request."},
     "401": {"oneOf": [{"$ref": "#/$defs/Empty"}, {"$ref": "#/$defs/TrustFailure"}, {"$ref": "#/$defs/ContextFailure"}], "description": "Session or peer rejected."},
     "403": {"oneOf": [{"$ref": "#/$defs/Empty"}, {"$ref": "#/$defs/RequestFailed"}, {"$ref": "#/$defs/SurfaceRequired"}, {"$ref": "#/$defs/TrustFailure"}, {"$ref": "#/$defs/ContextFailure"}], "description": "Missing session surface or failed origin, media type, identity, scope, permission or consent check."},
@@ -50,12 +49,12 @@
     "409": {"oneOf": [{"$ref": "#/$defs/Empty"}, {"$ref": "#/$defs/RequestFailed"}, {"$ref": "#/$defs/TrustFailure"}], "description": "Stale manifest, revision conflict or invalid resource state. Refresh before retrying."},
     "413": {"anyOf": [{"$ref": "#/$defs/Empty"}, {"$ref": "#/$defs/ContextFailure"}], "description": "Request body, archive, preview or resulting System Context store exceeds its limit."},
     "429": {"$ref": "#/$defs/TrustFailure"},
-    "503": {"oneOf": [{"type": "object", "required": ["error"], "properties": {"error": {"enum": ["model_unavailable", "storage_unavailable", "license_unavailable"]}}}, {"$ref": "#/$defs/TrustFailure"}], "description": "license_unavailable means Admin could not confirm access and no cached grant was usable. storage_unavailable means that the tenant database could not confirm the request. Refresh before retrying a write."}
+    "503": {"oneOf": [{"type": "object", "required": ["error"], "properties": {"error": {"enum": ["model_unavailable", "storage_unavailable"]}}}, {"$ref": "#/$defs/TrustFailure"}], "description": "storage_unavailable means that the tenant database could not confirm the request. Refresh before retrying a write."}
   },
   "routes": [
     {
       "method": "GET", "path": "/api/auth/session", "public": true,
-      "description": "State of the browser cookie or bearer token. The /api/auth routes work before a session or license check. sso_enabled is false until the Core URL and client secret are set.",
+      "description": "State of the browser cookie or bearer token. The /api/auth routes work without a session. sso_enabled is false until the Core URL and client secret are set.",
       "request": null, "response": {"$ref": "#/$defs/AuthState"}
     },
     {
@@ -86,7 +85,7 @@
     },
     {
       "method": "GET", "path": "/api/profile/theme",
-      "description": "The theme_preference saved on the caller's Core profile. Works without a license check because it reads no tenant data. synced is false and theme_preference is null when Core sign-in is off, or when Core is older, refuses or cannot be reached. Clients then keep their local value.",
+      "description": "The theme_preference saved on the caller's Core profile. Reads no tenant data. synced is false and theme_preference is null when Core sign-in is off, or when Core is older, refuses or cannot be reached. Clients then keep their local value.",
       "request": null, "response": {"$ref": "#/$defs/ProfileTheme"}
     },
     {
@@ -352,7 +351,7 @@
     },
     {
       "method": "GET", "path": "/api/intake/settings", "permission": "intake:settings",
-      "description": "Read the tenant intake license without credentials.",
+      "description": "Read which intake features Blasto Core has turned on, without credentials.",
       "request": null, "response": {"$ref": "#/$defs/IntakePreferences"}
     },
     {
@@ -512,14 +511,6 @@
       "properties": {"error": {"enum": ["invalid_request", "invalid_credentials", "invalid_state", "sign_in_failed",
         "access_denied", "mfa_required", "identity_unavailable", "sso_not_configured", "turnstile_failed"]}}
     },
-    "LicenseSuspended": {
-      "type":"object", "required":["error","code","renewUrl"],
-      "properties":{
-        "error":{"const":"suspended_unpaid"},
-        "code":{"const":"LICENSE_SUSPENDED"},
-        "renewUrl":{"type":"string","format":"uri","pattern":"^https://"}
-      }
-    },
     "GithubRepo": {
       "type": "object", "required": ["full_name", "private", "html_url"], "additionalProperties": false,
       "properties": {
@@ -650,6 +641,7 @@
       }
     },
     "IntakeLicense": {
+      "description": "The intake features that Blasto Core has turned on. The name stays for clients of version 1.",
       "type": "object", "required": ["intake", "auto_pr"], "additionalProperties": false,
       "properties": {
         "intake": {"type": "boolean"},
@@ -1353,11 +1345,11 @@
         "core",
         "vibe",
         "pulse",
-        "bots",
-        "admin"
+        "bots"
       ]
     },
     "Switcher": {
+      "description": "Every Blasto app with an address. Product scopes from Blasto Core can narrow the list for one person. Keep it in memory for the signed-in account. Clear on logout or surface change.",
       "type": "object",
       "required": [
         "current_app",
@@ -1374,7 +1366,7 @@
         },
         "entitled_apps": {
           "type": "array",
-          "maxItems": 6,
+          "maxItems": 5,
           "uniqueItems": true,
           "items": {
             "type": "object",
@@ -1491,22 +1483,6 @@
                   },
                   "uri_scheme": {
                     "const": "blasto-bots://"
-                  }
-                }
-              },
-              {
-                "properties": {
-                  "id": {
-                    "const": "admin"
-                  },
-                  "name": {
-                    "const": "Blasto Admin"
-                  },
-                  "icon_key": {
-                    "const": "admin"
-                  },
-                  "uri_scheme": {
-                    "const": null
                   }
                 }
               }

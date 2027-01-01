@@ -1,8 +1,10 @@
 services:
   command-center:
-    image: ${COMMAND_CENTER_IMAGE:-blastoinc/command-center:latest}
+    image: ${COMMAND_CENTER_IMAGE:-ghcr.io/blastoinc/command-center:latest}
     build: .
-    env_file: .env
+    env_file:
+      - path: .env
+        required: false
     environment:
       HOST: 0.0.0.0
     ports:

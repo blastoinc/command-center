@@ -1,4 +1,4 @@
-import {expect,it} from 'vitest'
+import {afterEach,beforeEach,expect,it,vi} from 'vitest'
 import {renderToStaticMarkup} from 'react-dom/server'
 import {discoverTrust,Guardrails,type Flags,type Screen} from '../src/trust'
 import {readFileSync} from 'node:fs'
@@ -10,6 +10,20 @@ function render(flags:Flags,screen:Screen={},owner=true,lang='en'){
   return renderToStaticMarkup(<Guardrails flags={flags} owner={owner} lang={lang} t={t}
     request={async()=>{throw Error()}} screen={screen} open={()=>{}}/>)
 }
+
+beforeEach(()=>{vi.stubGlobal('location',{hostname:'command.dev.blasto.dev'})})
+afterEach(()=>{vi.unstubAllGlobals()})
+
+it('links to a Core sibling only on blasto.dev',()=>{
+  const flags={approvals:true}
+  expect(render(flags)).toContain('https://core.dev.blasto.dev')
+  vi.stubGlobal('location',{hostname:'command.blasto.dev'})
+  expect(render(flags)).toContain('https://core.blasto.dev')
+  for(const hostname of ['command.example.test','blasto.dev.example.test','localhost']){
+    vi.stubGlobal('location',{hostname})
+    expect(render(flags)).not.toContain(en.trustCore)
+  }
+})
 
 it('honors individual flags and ignores unknown versions and non-boolean features',()=>{
   const block={base:'/api/trust',api_version:'v1',kill_switch:true,approvals:'true',unknown:true}

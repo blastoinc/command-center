@@ -5,7 +5,7 @@ import {renderToStaticMarkup} from 'react-dom/server'
 import worker from '../worker'
 import {nativeClients} from '../worker/sso'
 import {SignIn,SignInErrorBanner,shouldAutoSignIn,silentLoginUrl,takeSignInError,takeSilentCheck} from '../src/signin'
-import {admin,coreFixture} from './core-fixture'
+import {coreFixture,offline} from './core-fixture'
 
 const core='https://core.example.test'
 const origin='https://example.test'
@@ -59,7 +59,7 @@ async function setup(){
       if(!turnstile.ok) return Response.json({},{status:503})
       return Response.json({success:turnstile.success,hostname:turnstile.hostname,action:turnstile.action})
     }
-    return request.url.startsWith(core)?answer(request):admin(request)
+    return request.url.startsWith(core)?answer(request):offline()
   })
   vi.stubGlobal('fetch',network)
   const send=(path:string,body?:unknown,headers:Record<string,string>={})=>

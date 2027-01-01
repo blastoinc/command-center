@@ -1,15 +1,15 @@
 import {afterEach,describe,it,expect,vi} from 'vitest'
 import worker,{Tenant} from '../worker'
-import {rule,admin,licenseKey,testLicense} from './core-fixture'
+import {offline,oldSettings,rule} from './core-fixture'
 const model='astra-6.3-ultra'
 afterEach(()=>{vi.unstubAllGlobals()})
 function fixture(){
-  vi.stubGlobal("fetch",(input:RequestInfo|URL,init?:RequestInit)=>admin(new Request(input,init)))
+  vi.stubGlobal('fetch',offline)
   const manifest={tenant_id:'a',products:['pulse'],bots:['qa'],standards:['pulse'],policy:'fair_use_pause',
     package_tier:'base',monthly_allowance:20,rpm:10,tpm:20000,revision:1}
   const session={identity:{tenant_id:'a',user_id:'u',role:'owner',store_ids:[] as string[]},manifest,adapter:true,surface:'web'}
   const ctx:any={storage:{sql:{exec:()=>[]},transactionSync:(f:()=>void)=>f(),setAlarm:async()=>{}}}
-  const env:any={BLASTO_LICENSE_KEY:testLicense,LICENSE_ED25519_PUBLIC_KEY:licenseKey,ASTRA_MODEL_ID:model,IDENTITY:{fetch:async()=>Response.json(session)},
+  const env:any={...oldSettings,ASTRA_MODEL_ID:model,IDENTITY:{fetch:async()=>Response.json(session)},
     ASTRA:{fetch:async(req:Request)=>Response.json({model_id:(await req.json() as any).model_id,text:'OK'})}}
   const tenant=new Tenant(ctx,env)
   env.TENANTS={get:()=>tenant,idFromName:(id:string)=>id}
@@ -133,15 +133,14 @@ it('uses the trusted IDENTITY surface for cookie sessions even when Core SSO is 
   expect(await response.json()).toMatchObject({confirmation:{tier:1,spoken:true}})
 })
 
-it('keeps local CORS and cookie changes on loopback even during suspension',async()=>{
+it('keeps local CORS and cookie changes on loopback even when a request is refused',async()=>{
   const {env,session}=fixture()
   env.BLASTO_LOCAL_MODE='true'
-  delete env.LICENSE_ED25519_PUBLIC_KEY
   env.IDENTITY.fetch=async()=>Response.json(session,{headers:{'set-cookie':'sid=test; HttpOnly; Secure'}})
   const origin='http://app.localhost:8080'
-  const read=(host:string)=>worker.fetch(new Request('http://'+host+'/api/home',{headers:{origin}}),env)
+  const read=(host:string)=>worker.fetch(new Request('http://'+host+'/api/standards/none',{headers:{origin}}),env)
   const local=await read('localhost')
-  expect(local.status).toBe(402)
+  expect(local.status).toBe(404)
   expect(local.headers.get('access-control-allow-origin')).toBe(origin)
   expect(local.headers.get('set-cookie')).toBe('sid=test; HttpOnly')
   const remote=await read('example.test')

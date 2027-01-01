@@ -1,4 +1,5 @@
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest'
+import type {DatabaseSync} from 'node:sqlite'
 import {Tenant,type Env,type StorageContext} from '../worker'
 import {Tenant as HyperdriveTenant} from '../worker/hyperdrive'
 import {d1,tenantKeys,TenantStore,type Database,type Row} from '../worker/adapters/database'
@@ -7,7 +8,7 @@ import {nativeState} from '../worker/adapters/state'
 import worker from '../worker'
 import {connect} from '../generated/blasto/services/node.mjs'
 import {useConnect} from '../generated/blasto/services/host.mjs'
-import {admin,licenseKey,rule,testLicense} from './core-fixture'
+import {offline,rule} from './core-fixture'
 
 let opened=0
 useConnect((...to:Parameters<typeof connect>)=>{
@@ -18,14 +19,13 @@ const url=process.env.TEST_MYSQL_URL
 const direct=url+'?sslmode=disable'
 const model='astra-6.3-ultra'
 beforeEach(()=>{
-  vi.stubGlobal('fetch',(input:RequestInfo|URL,init?:RequestInit)=>admin(new Request(input,init)))
+  vi.stubGlobal('fetch',offline)
   vi.spyOn(console,'error').mockImplementation(()=>{})
 })
 afterEach(()=>{vi.unstubAllGlobals();vi.restoreAllMocks()})
 
-async function sqlite():Promise<Database>{
-  const {DatabaseSync}=await import('node:sqlite')
-  const db=new DatabaseSync(':memory:')
+async function sqlite(earlier?:DatabaseSync):Promise<Database>{
+  const db=earlier??new (await import('node:sqlite')).DatabaseSync(':memory:')
   const run=(sql:string,values:any[])=>{
     if(values.length>100) throw Error('D1 parameter limit')
     const before=changes()
@@ -62,8 +62,7 @@ function context(tenant:string,rows:Record<string,Row[]>={}){
 }
 function open(database:Database,tenant:string,rows?:Record<string,Row[]>,extra:Partial<Env>={}){
   const {ctx,alarms}=context(tenant,rows)
-  const env={ASTRA_MODEL_ID:model,BLASTO_LICENSE_KEY:testLicense,LICENSE_ED25519_PUBLIC_KEY:licenseKey,
-    DATABASE:database,...extra} as Env
+  const env={ASTRA_MODEL_ID:model,DATABASE:database,...extra} as Env
   const actor=new Tenant(ctx,env)
   const send=(method:string,path:string,body:unknown={})=>actor.fetch(new Request('https://tenant/dispatch',{
     method:'POST',body:JSON.stringify({session:session(tenant),method,path,locale:'en',body})}))
@@ -82,13 +81,10 @@ describe.each<{name:string,skip:boolean,connect:()=>Promise<Database>}>([
     await upper.load('A'+tenant)
     await lower.load('a'+tenant)
     await upper.save([text,'b'],0,[[text],['x','y']])
-    await upper.setLicense(text)
     const again=new TenantStore(db)
     const saved=await again.load('A'+tenant)
     expect(saved.snapshot.map(r=>r.value)).toEqual([text,'b'])
     expect(saved.audit.map(r=>[Number(r.seq),r.value])).toEqual([[0,text],[1,'x'],[1,'y']])
-    expect(again.license).toBe(text)
-    await again.setLicense()
     const other=await new TenantStore(db).load('a'+tenant)
     expect(other).toEqual({snapshot:[],audit:[]})
   })
@@ -182,6 +178,16 @@ it('explains incomplete database settings',async()=>{
   await expect(nativeState({STORAGE_BACKEND:'mysql'})).rejects.toThrow('Missing DATABASE_URL')
   await expect(nativeState({STORAGE_BACKEND:'mysql',DATABASE_URL:'postgres://db/a'})).rejects.toThrow('Invalid DATABASE_URL')
 })
+it('leaves the license rows of an earlier version alone',async()=>{
+  const {DatabaseSync}=await import('node:sqlite')
+  const db=new DatabaseSync(':memory:')
+  db.exec("CREATE TABLE cc_license(tenant TEXT PRIMARY KEY, value TEXT); INSERT INTO cc_license VALUES ('61','kept')")
+  const database=await sqlite(db)
+  await new TenantStore(database).load('a')
+  const {send}=open(database,'a')
+  expect((await send('POST','/standards',rule)).status).toBe(200)
+  expect(db.prepare('SELECT tenant, value FROM cc_license').all()).toEqual([{tenant:'61',value:'kept'}])
+})
 it.skipIf(!url)('verifies the MySQL server certificate unless TLS is disabled',async()=>{
   await expect(nativeState({STORAGE_BACKEND:'mysql',DATABASE_URL:url})).rejects.toThrow('Storage unavailable')
 })
@@ -202,7 +208,6 @@ it.skipIf(!url)('resumes pending work from MySQL when the Node server restarts',
   const delivered:string[]=[]
   let accept=false
   const bind=(state:Awaited<ReturnType<typeof nativeState>>)=>state.bind({ASTRA_MODEL_ID:model,
-    BLASTO_LICENSE_KEY:testLicense,LICENSE_ED25519_PUBLIC_KEY:licenseKey,
     IDENTITY:{fetch:async()=>Response.json({...session(tenant),adapter:true})},
     ADAPTERS:{fetch:async req=>{
       const {entry}=await req.json() as {entry:{id:string}}

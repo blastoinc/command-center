@@ -507,6 +507,176 @@ async function host_sign(sign, env) {
   return host_rest({ ...request, path, defaultBase: base, baseEnv: '', extra: [...request.extra, ...added] }, env)
 }
 
+// Send one message through a mail server. The program already checked and wrote
+// the message. Reasons never repeat an address, a password or a server's text.
+async function host_smtp(request, env) {
+  let open
+  let timer
+  let sent = false
+  const late = new Promise((_, reject) => {
+    timer = setTimeout(() => reject('the mail server took too long to answer. The message may still have been sent'), 30000)
+  })
+  // A string is a fixed reason. Anything else could hold private details.
+  try {
+    const work = smtpRun(request, env, socket => { open = socket }, () => { sent = true })
+    return '=' + await Promise.race([work, late])
+  } catch (error) {
+    if (typeof error === 'string') return '!' + error
+    return sent
+      ? '!the mail server did not confirm the message. It may still have been sent'
+      : '!could not connect to the mail server'
+  } finally {
+    clearTimeout(timer)
+    try { open?.close()?.catch(() => {}) } catch {}
+  }
+}
+
+async function smtpRun(request, env, opened, sending) {
+  const { sign, relay, startTls } = request
+  // A connected account brings its own token and address.
+  const byToken = Boolean(sign.token || request.token)
+  const [url, user, password] = [
+    [sign.url, request.url], [sign.user, request.user], [sign.token, request.token || request.password],
+  ].map(([given, name]) => {
+    if (given) return given
+    // Nobody signs in to a relay.
+    if (relay && name !== request.url) return ''
+    const value = env?.[name]
+    if (typeof value !== 'string' || !value) throw `missing environment variable ${name}`
+    return value
+  })
+  const from = request.from || user
+  if (!/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9.-]+$/i.test(from) || from.length > 254) {
+    throw 'add from to the message, since the user name is not an address'
+  }
+  const { hostname, port, secure } = smtpPlace(url, request.url)
+  const local = ['127.0.0.1', '::1', 'localhost'].includes(hostname)
+  if (port === 25 && !local && !blastoOwnConnect()) throw 'a Worker cannot use port 25. Use port 465 or 587'
+
+  const connect = await blastoConnect()
+  let socket = connect({ hostname, port }, { secureTransport: secure ? 'on' : 'starttls', allowHalfOpen: false })
+  opened(socket)
+  let line = smtpLine(socket)
+  if ((await line.read()).code !== 220) throw 'the mail server is not ready'
+  let offers = await line.hello()
+  // Send to a relay as the address says. A private server often has a
+  // certificate that nobody can check. startTls asks for one that Blasto can.
+  if (!secure && (!relay || startTls)) {
+    if (offers.includes('STARTTLS')) {
+      // Anything sent before the safe connection could be forged.
+      if ((await line.ask('STARTTLS\r\n')).code !== 220 || line.held()) {
+        throw 'could not make a safe connection to the mail server'
+      }
+      line.release()
+      socket = socket.startTls()
+      opened(socket)
+      line = smtpLine(socket)
+      offers = await line.hello()
+    } else if (!local || startTls) {
+      throw 'the mail server does not offer a safe connection, so nothing was sent'
+    }
+  }
+
+  const ways = offers.find(offer => offer.startsWith('AUTH '))?.split(' ') ?? []
+  let code = 235
+  if (relay) {
+    // The server trusts this computer.
+  } else if (byToken) {
+    if (!ways.includes('XOAUTH2')) throw 'the mail server does not accept an access token'
+    const proof = smtpBase64(`user=${user}\x01auth=Bearer ${password}\x01\x01`);
+    ({ code } = await line.ask(`AUTH XOAUTH2 ${proof}\r\n`))
+    // The server explains a refusal and wants an empty answer.
+    if (code === 334) ({ code } = await line.ask('\r\n'))
+  } else if (ways.includes('PLAIN')) {
+    ({ code } = await line.ask(`AUTH PLAIN ${smtpBase64(`\0${user}\0${password}`)}\r\n`))
+  } else if (ways.includes('LOGIN')) {
+    ({ code } = await line.ask('AUTH LOGIN\r\n'))
+    for (const text of [user, password]) {
+      if (code === 334) ({ code } = await line.ask(smtpBase64(text) + '\r\n'))
+    }
+  } else if (!local) {
+    throw 'the mail server does not accept a user name and password'
+  }
+  if (code !== 235) throw `the mail server refused the user name or ${byToken ? 'access token' : 'password'}`
+
+  const step = async (text, what, ...right) => {
+    const { code } = await line.ask(text)
+    if (!right.includes(code)) throw `the mail server refused ${what} with code ${code}`
+  }
+  await step(`MAIL FROM:<${from}>\r\n`, 'the sender', 250)
+  // Send to everyone or to nobody.
+  for (const to of request.to) await step(`RCPT TO:<${to}>\r\n`, 'a recipient', 250, 251)
+  await step('DATA\r\n', 'the message', 354)
+  sending()
+  const date = new Date().toUTCString().replace('GMT', '+0000')
+  const id = `${crypto.randomUUID()}@${from.split('@')[1]}`
+  const sender = request.from ? '' : `From: ${from}\r\n`
+  await step(`Date: ${date}\r\nMessage-ID: <${id}>\r\n${sender}${request.mail}.\r\n`, 'the message', 250)
+  await line.write('QUIT\r\n').catch(() => {})
+  return 'OK'
+}
+
+// Read smtps://host, smtp://host:587 or host:587. Port 465 is encrypted from
+// the start.
+function smtpPlace(url, name) {
+  const parts = /^(?:(smtps?):\/\/)?(?:\[([0-9a-f:.]+)\]|([a-z0-9.-]+))(?::(\d{1,5}))?\/*$/i.exec(url.trim())
+  const port = Number(parts?.[4] ?? (parts?.[1] === 'smtps' ? 465 : 587))
+  if (!parts || port < 1 || port > 65535) {
+    throw `write ${name} as smtps://mail.example.com or smtp://mail.example.com:587`
+  }
+  return { hostname: parts[2] ?? parts[3], port, secure: parts[1] === 'smtps' || port === 465 }
+}
+
+function smtpBase64(text) {
+  return btoa(String.fromCharCode(...new TextEncoder().encode(text)))
+}
+
+function smtpLine(socket) {
+  // A failed connection also rejects these. The read below reports it.
+  socket.opened?.catch(() => {})
+  socket.closed?.catch(() => {})
+  const reader = socket.readable.getReader()
+  const writer = socket.writable.getWriter()
+  reader.closed.catch(() => {})
+  writer.closed.catch(() => {})
+  const decoder = new TextDecoder()
+  let held = ''
+  const line = {
+    held: () => held,
+    write: text => writer.write(new TextEncoder().encode(text)),
+    async read() {
+      const lines = []
+      for (;;) {
+        for (let end; (end = held.indexOf('\n')) !== -1;) {
+          const text = held.slice(0, end).trimEnd()
+          held = held.slice(end + 1)
+          const parts = /^(\d{3})(?:([ -])(.*))?$/.exec(text)
+          if (!parts) throw 'the address did not answer like a mail server'
+          lines.push(parts[3] ?? '')
+          if (parts[2] !== '-') return { code: Number(parts[1]), lines }
+        }
+        const { value, done } = await reader.read()
+        if (done || held.length + lines.length > 65536) throw new Error('closed')
+        held += decoder.decode(value, { stream: true })
+      }
+    },
+    async ask(text) {
+      await line.write(text)
+      return line.read()
+    },
+    async hello() {
+      const { code, lines } = await line.ask('EHLO blasto.invalid\r\n')
+      if (code !== 250) throw 'the address did not answer like a mail server'
+      return lines.map(text => text.toUpperCase())
+    },
+    release() {
+      reader.releaseLock()
+      writer.releaseLock()
+    },
+  }
+  return line
+}
+
 // Send one checked request with Workers fetch. A reply starts with "=" for
 // text or "!" for a reason. Reasons never repeat an address or a secret.
 async function host_http(request, env, run) {
@@ -814,441 +984,6 @@ async function host_json({ action, json, pointer, reasons }) {
   } catch {
     return '!' + invalid
   }
-}
-
-// Answer one checked request with Web Crypto. A reply starts with "=" for text
-// or "!" for a reason. Reasons never repeat a key or a text. Results match the
-// native program, so either one can read what the other made.
-async function host_crypto(request, env) {
-  const { action, text, expected, count, keyEnv, issuer, audience } = request
-  const data = new TextEncoder().encode(text)
-  const unreadable = '!the encrypted text was changed or the key is different'
-
-  const toHex = buffer =>
-    Array.from(new Uint8Array(buffer), byte => byte.toString(16).padStart(2, '0')).join('')
-  const fromHex = value => {
-    if (value.length % 2 || /[^0-9a-f]/i.test(value)) return null
-    const digits = i => parseInt(value.slice(2 * i, 2 * i + 2), 16)
-    return Uint8Array.from({ length: value.length / 2 }, (_, i) => digits(i))
-  }
-  const toBase64 = bytes => {
-    let binary = ''
-    for (let i = 0; i < bytes.length; i += 8192) {
-      binary += String.fromCharCode(...bytes.subarray(i, i + 8192))
-    }
-    return btoa(binary)
-  }
-  const fromBase64 = value => {
-    try {
-      const binary = atob(value)
-      // atob allows spaces and missing padding. Native programs do not.
-      if (btoa(binary) !== value) return null
-      return Uint8Array.from(binary, char => char.charCodeAt(0))
-    } catch {
-      return null
-    }
-  }
-  // The web-safe alphabet has no padding. Accept exactly what toBase64Url makes.
-  const toBase64Url = bytes =>
-    toBase64(bytes).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '')
-  const fromBase64Url = value => {
-    if (/[^0-9a-z_-]/i.test(value)) return null
-    const standard = value.replaceAll('-', '+').replaceAll('_', '/')
-    return fromBase64(standard + '='.repeat((4 - (value.length % 4)) % 4))
-  }
-  const toText = bytes => {
-    try {
-      const decoded = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
-      if (!decoded.includes('\0')) return '=' + decoded
-    } catch {
-      // Bytes that are not text get the same reason as a NUL character.
-    }
-    return '!the decoded data is not UTF-8 text'
-  }
-
-  const secret = keyEnv ? env?.[keyEnv] : ''
-  if (keyEnv && (typeof secret !== 'string' || !secret)) {
-    return `!missing environment variable ${keyEnv}`
-  }
-  const macKey = (usage, hash = 'SHA-256') => {
-    const bytes = new TextEncoder().encode(secret)
-    return crypto.subtle.importKey('raw', bytes, { name: 'HMAC', hash }, false, [usage])
-  }
-  // Services send a code as hex digits or as base64. The length tells them apart.
-  const checkMac = async (hash, hexDigits) => {
-    const code = expected.length === hexDigits ? fromHex(expected) : fromBase64(expected)
-    if (!code) return '!the code is not valid base64'
-    // Web Crypto compares the codes without giving hints through timing.
-    return '=' + await crypto.subtle.verify('HMAC', await macKey('verify', hash), code, data)
-  }
-
-  // The size was checked, and only hex uses one of these lengths.
-  const unwrap = value => [64, 128].includes(value.length) || (value.length === 88 && !value.endsWith('='))
-    ? fromHex(value) : fromBase64Url(value.replace(/=+$/, '').replaceAll('+', '-').replaceAll('/', '_'))
-  const checkSignature = async () => {
-    const [signature, wrapped] = [expected, issuer].map(unwrap)
-    if (!signature || !wrapped) return '!the text is not valid base64'
-    // The fixed start of the wrapper names the kind of key.
-    if (wrapped.length !== 32 && toHex(wrapped.subarray(0, 12)) !== '302a300506032b6570032100') {
-      return '!use an Ed25519 public key, as hex or base64'
-    }
-    const key = await crypto.subtle.importKey('raw', wrapped.slice(-32), { name: 'Ed25519' }, false, ['verify'])
-    return '=' + await crypto.subtle.verify('Ed25519', key, signature, data)
-  }
-
-  // Each signing method for a token, with the kind of key it needs.
-  const methods = {
-    RS256: { kty: 'RSA', name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
-    ES256: { kty: 'EC', crv: 'P-256', name: 'ECDSA', namedCurve: 'P-256', hash: 'SHA-256' },
-    EdDSA: { kty: 'OKP', crv: 'Ed25519', name: 'Ed25519' },
-  }
-  const toJson = bytes => {
-    const decoded = bytes ? toText(bytes) : '!'
-    try {
-      const value = decoded[0] === '=' ? JSON.parse(decoded.slice(1)) : null
-      return value && typeof value === 'object' && !Array.isArray(value) ? value : null
-    } catch {
-      return null
-    }
-  }
-  // Copy only the public parts that this method needs, and check their size.
-  const publicKey = async (key, method) => {
-    const point = value => typeof value === 'string' && fromBase64Url(value)?.length === 32
-    const { kty, crv } = method
-    if (key.kty !== kty || (crv && key.crv !== crv)) return null
-    let parts
-    if (kty === 'RSA') {
-      const n = typeof key.n === 'string' ? fromBase64Url(key.n) : null
-      // Ask for 2,048 to 8,192 bits, counted from the first bit that is set.
-      if (!n || n.length < 256 || n.length > 1024 || n[0] < (n.length === 256 ? 128 : 1)) return null
-      parts = { kty, n: key.n, e: key.e }
-    } else {
-      if (!point(key.x) || (kty === 'EC' && !point(key.y))) return null
-      parts = kty === 'EC' ? { kty, crv, x: key.x, y: key.y } : { kty, crv, x: key.x }
-    }
-    try {
-      return await crypto.subtle.importKey('jwk', parts, method, false, ['verify'])
-    } catch {
-      return null
-    }
-  }
-  const openToken = async () => {
-    const damaged = '!the token is damaged'
-    const parts = text.split('.')
-    const [headerBytes, claimBytes, signature] = parts.map(fromBase64Url)
-    const header = toJson(headerBytes)
-    if (!header || !claimBytes || !signature) return damaged
-    // The token names its method, so only accept methods with a public key. A
-    // token marked "none" or signed with a shared secret stops here.
-    if (typeof header.alg !== 'string' || !Object.hasOwn(methods, header.alg)) {
-      return '!the token must be signed with RS256, ES256 or EdDSA'
-    }
-    // A header marked critical changes the rules in a way we do not know.
-    if ('crit' in header) return '!the token needs a feature that is not supported'
-    const method = methods[header.alg]
-    const list = toJson(new TextEncoder().encode(expected))?.keys
-    if (!Array.isArray(list)) return '!the key list must be JSON with a list named keys'
-    const keys = []
-    for (const key of list) {
-      if (!key || typeof key !== 'object') continue
-      if ('kid' in header && key.kid !== header.kid) continue
-      if ('use' in key && key.use !== 'sig') continue
-      if ('alg' in key && key.alg !== header.alg) continue
-      const ready = await publicKey(key, method)
-      if (ready) keys.push(ready)
-    }
-    if (!keys.length) return '!no key in the list matches the token'
-    const signed = new TextEncoder().encode(parts[0] + '.' + parts[1])
-    let trusted = false
-    for (const key of keys) {
-      trusted ||= await crypto.subtle.verify(method, key, signature, signed)
-    }
-    if (!trusted) return '!the token was changed or signed by someone else'
-    const claims = toJson(claimBytes)
-    if (!claims) return damaged
-    if (claims.iss !== issuer) return '!the token came from a different issuer'
-    if (claims.aud !== audience && !(Array.isArray(claims.aud) && claims.aud.includes(audience))) {
-      return '!the token is for a different audience'
-    }
-    // Two clocks can differ a little, so allow one minute.
-    const now = Math.floor(Date.now() / 1000)
-    if (!Number.isFinite(claims.exp)) return '!the token has no end time'
-    if (now >= claims.exp + 60) return '!the token has expired'
-    if ('nbf' in claims && !(Number.isFinite(claims.nbf) && claims.nbf <= now + 60)) {
-      return '!the token is not valid yet'
-    }
-    return toText(claimBytes)
-  }
-  const newToken = async () => {
-    if (!Number.isFinite(toJson(data)?.exp)) {
-      return '!write the claims as a JSON object with an exp number'
-    }
-    // A variable often holds the key on one line, with \n for each line break.
-    const pem = /^-----BEGIN PRIVATE KEY-----([^-]*)-----END PRIVATE KEY-----$/
-    const body = pem.exec(secret.replaceAll('\\n', '\n').trim())?.[1]
-    const der = body ? fromBase64(body.replace(/\s+/g, '')) : null
-    for (const [alg, method] of Object.entries(der ? methods : {})) {
-      let key
-      try {
-        key = await crypto.subtle.importKey('pkcs8', der, method, false, ['sign'])
-      } catch {
-        continue
-      }
-      if (method.kty === 'RSA' && key.algorithm.modulusLength < 2048) break
-      const header = { alg, typ: 'JWT', ...(expected && { kid: expected }) }
-      const start = toBase64Url(new TextEncoder().encode(JSON.stringify(header)))
-      const signed = start + '.' + toBase64Url(data)
-      const code = await crypto.subtle.sign(method, key, new TextEncoder().encode(signed))
-      return '=' + signed + '.' + toBase64Url(new Uint8Array(code))
-    }
-    return `!environment variable ${keyEnv} must hold a PKCS#8 private key in PEM`
-  }
-
-  try {
-    switch (action) {
-      case 'sha256Bytes':
-        return '=' + toHex(await crypto.subtle.digest('SHA-256', fromHex(text)))
-      case 'sha256':
-        return '=' + toHex(await crypto.subtle.digest('SHA-256', data))
-      case 'sha512':
-        return '=' + toHex(await crypto.subtle.digest('SHA-512', data))
-      case 'hmacSha256':
-        return '=' + toHex(await crypto.subtle.sign('HMAC', await macKey('sign'), data))
-      case 'verifyHmacSha256':
-        return await checkMac('SHA-256', 64)
-      case 'hmacSha1':
-        return '=' + toHex(await crypto.subtle.sign('HMAC', await macKey('sign', 'SHA-1'), data))
-      case 'verifyHmacSha1':
-        return await checkMac('SHA-1', 40)
-      case 'verifyEd25519':
-        return await checkSignature()
-      case 'signJwt':
-        return await newToken()
-      case 'verifyJwt':
-        return await openToken()
-      case 'encrypt':
-      case 'decrypt': {
-        const bytes = secret.length === 64 ? fromHex(secret) : fromBase64(secret)
-        if (bytes?.length !== 32) {
-          return `!environment variable ${keyEnv} must hold a 32-byte key in base64 or hex`
-        }
-        const key = await crypto.subtle.importKey('raw', bytes, 'AES-GCM', false, [action])
-        if (action === 'encrypt') {
-          const iv = crypto.getRandomValues(new Uint8Array(12))
-          const sealed = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, data)
-          const joined = new Uint8Array(iv.length + sealed.byteLength)
-          joined.set(iv)
-          joined.set(new Uint8Array(sealed), iv.length)
-          return '=' + toBase64(joined)
-        }
-        const joined = fromBase64(text)
-        if (!joined || joined.length < 12) return unreadable
-        const iv = joined.subarray(0, 12)
-        let opened
-        try {
-          opened = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, joined.subarray(12))
-        } catch {
-          return unreadable
-        }
-        return toText(opened)
-      }
-      case 'randomBytes':
-        return '=' + toHex(crypto.getRandomValues(new Uint8Array(count)))
-      case 'randomUuid':
-        return '=' + crypto.randomUUID()
-      case 'base64Encode':
-        return '=' + toBase64(data)
-      case 'base64Decode': {
-        const bytes = fromBase64(text)
-        return bytes ? toText(bytes) : '!the text is not valid base64'
-      }
-      case 'base64UrlEncode':
-        return '=' + toBase64Url(data)
-      case 'base64UrlDecode': {
-        const bytes = fromBase64Url(text)
-        return bytes ? toText(bytes) : '!the text is not valid base64url'
-      }
-      case 'hexEncode':
-        return '=' + toHex(data)
-      case 'hexDecode': {
-        const bytes = fromHex(text)
-        return bytes ? toText(bytes) : '!the text is not valid hex'
-      }
-    }
-  } catch {
-    // Fall through, since an error could describe the input.
-  }
-  return '!the crypto call failed'
-}
-
-// Send one message through a mail server. The program already checked and wrote
-// the message. Reasons never repeat an address, a password or a server's text.
-async function host_smtp(request, env) {
-  let open
-  let timer
-  let sent = false
-  const late = new Promise((_, reject) => {
-    timer = setTimeout(() => reject('the mail server took too long to answer. The message may still have been sent'), 30000)
-  })
-  // A string is a fixed reason. Anything else could hold private details.
-  try {
-    const work = smtpRun(request, env, socket => { open = socket }, () => { sent = true })
-    return '=' + await Promise.race([work, late])
-  } catch (error) {
-    if (typeof error === 'string') return '!' + error
-    return sent
-      ? '!the mail server did not confirm the message. It may still have been sent'
-      : '!could not connect to the mail server'
-  } finally {
-    clearTimeout(timer)
-    try { open?.close()?.catch(() => {}) } catch {}
-  }
-}
-
-async function smtpRun(request, env, opened, sending) {
-  const { sign, relay, startTls } = request
-  // A connected account brings its own token and address.
-  const byToken = Boolean(sign.token || request.token)
-  const [url, user, password] = [
-    [sign.url, request.url], [sign.user, request.user], [sign.token, request.token || request.password],
-  ].map(([given, name]) => {
-    if (given) return given
-    // Nobody signs in to a relay.
-    if (relay && name !== request.url) return ''
-    const value = env?.[name]
-    if (typeof value !== 'string' || !value) throw `missing environment variable ${name}`
-    return value
-  })
-  const from = request.from || user
-  if (!/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9.-]+$/i.test(from) || from.length > 254) {
-    throw 'add from to the message, since the user name is not an address'
-  }
-  const { hostname, port, secure } = smtpPlace(url, request.url)
-  const local = ['127.0.0.1', '::1', 'localhost'].includes(hostname)
-  if (port === 25 && !local && !blastoOwnConnect()) throw 'a Worker cannot use port 25. Use port 465 or 587'
-
-  const connect = await blastoConnect()
-  let socket = connect({ hostname, port }, { secureTransport: secure ? 'on' : 'starttls', allowHalfOpen: false })
-  opened(socket)
-  let line = smtpLine(socket)
-  if ((await line.read()).code !== 220) throw 'the mail server is not ready'
-  let offers = await line.hello()
-  // Send to a relay as the address says. A private server often has a
-  // certificate that nobody can check. startTls asks for one that Blasto can.
-  if (!secure && (!relay || startTls)) {
-    if (offers.includes('STARTTLS')) {
-      // Anything sent before the safe connection could be forged.
-      if ((await line.ask('STARTTLS\r\n')).code !== 220 || line.held()) {
-        throw 'could not make a safe connection to the mail server'
-      }
-      line.release()
-      socket = socket.startTls()
-      opened(socket)
-      line = smtpLine(socket)
-      offers = await line.hello()
-    } else if (!local || startTls) {
-      throw 'the mail server does not offer a safe connection, so nothing was sent'
-    }
-  }
-
-  const ways = offers.find(offer => offer.startsWith('AUTH '))?.split(' ') ?? []
-  let code = 235
-  if (relay) {
-    // The server trusts this computer.
-  } else if (byToken) {
-    if (!ways.includes('XOAUTH2')) throw 'the mail server does not accept an access token'
-    const proof = smtpBase64(`user=${user}\x01auth=Bearer ${password}\x01\x01`);
-    ({ code } = await line.ask(`AUTH XOAUTH2 ${proof}\r\n`))
-    // The server explains a refusal and wants an empty answer.
-    if (code === 334) ({ code } = await line.ask('\r\n'))
-  } else if (ways.includes('PLAIN')) {
-    ({ code } = await line.ask(`AUTH PLAIN ${smtpBase64(`\0${user}\0${password}`)}\r\n`))
-  } else if (ways.includes('LOGIN')) {
-    ({ code } = await line.ask('AUTH LOGIN\r\n'))
-    for (const text of [user, password]) {
-      if (code === 334) ({ code } = await line.ask(smtpBase64(text) + '\r\n'))
-    }
-  } else if (!local) {
-    throw 'the mail server does not accept a user name and password'
-  }
-  if (code !== 235) throw `the mail server refused the user name or ${byToken ? 'access token' : 'password'}`
-
-  const step = async (text, what, ...right) => {
-    const { code } = await line.ask(text)
-    if (!right.includes(code)) throw `the mail server refused ${what} with code ${code}`
-  }
-  await step(`MAIL FROM:<${from}>\r\n`, 'the sender', 250)
-  // Send to everyone or to nobody.
-  for (const to of request.to) await step(`RCPT TO:<${to}>\r\n`, 'a recipient', 250, 251)
-  await step('DATA\r\n', 'the message', 354)
-  sending()
-  const date = new Date().toUTCString().replace('GMT', '+0000')
-  const id = `${crypto.randomUUID()}@${from.split('@')[1]}`
-  const sender = request.from ? '' : `From: ${from}\r\n`
-  await step(`Date: ${date}\r\nMessage-ID: <${id}>\r\n${sender}${request.mail}.\r\n`, 'the message', 250)
-  await line.write('QUIT\r\n').catch(() => {})
-  return 'OK'
-}
-
-// Read smtps://host, smtp://host:587 or host:587. Port 465 is encrypted from
-// the start.
-function smtpPlace(url, name) {
-  const parts = /^(?:(smtps?):\/\/)?(?:\[([0-9a-f:.]+)\]|([a-z0-9.-]+))(?::(\d{1,5}))?\/*$/i.exec(url.trim())
-  const port = Number(parts?.[4] ?? (parts?.[1] === 'smtps' ? 465 : 587))
-  if (!parts || port < 1 || port > 65535) {
-    throw `write ${name} as smtps://mail.example.com or smtp://mail.example.com:587`
-  }
-  return { hostname: parts[2] ?? parts[3], port, secure: parts[1] === 'smtps' || port === 465 }
-}
-
-function smtpBase64(text) {
-  return btoa(String.fromCharCode(...new TextEncoder().encode(text)))
-}
-
-function smtpLine(socket) {
-  // A failed connection also rejects these. The read below reports it.
-  socket.opened?.catch(() => {})
-  socket.closed?.catch(() => {})
-  const reader = socket.readable.getReader()
-  const writer = socket.writable.getWriter()
-  reader.closed.catch(() => {})
-  writer.closed.catch(() => {})
-  const decoder = new TextDecoder()
-  let held = ''
-  const line = {
-    held: () => held,
-    write: text => writer.write(new TextEncoder().encode(text)),
-    async read() {
-      const lines = []
-      for (;;) {
-        for (let end; (end = held.indexOf('\n')) !== -1;) {
-          const text = held.slice(0, end).trimEnd()
-          held = held.slice(end + 1)
-          const parts = /^(\d{3})(?:([ -])(.*))?$/.exec(text)
-          if (!parts) throw 'the address did not answer like a mail server'
-          lines.push(parts[3] ?? '')
-          if (parts[2] !== '-') return { code: Number(parts[1]), lines }
-        }
-        const { value, done } = await reader.read()
-        if (done || held.length + lines.length > 65536) throw new Error('closed')
-        held += decoder.decode(value, { stream: true })
-      }
-    },
-    async ask(text) {
-      await line.write(text)
-      return line.read()
-    },
-    async hello() {
-      const { code, lines } = await line.ask('EHLO blasto.invalid\r\n')
-      if (code !== 250) throw 'the address did not answer like a mail server'
-      return lines.map(text => text.toUpperCase())
-    },
-    release() {
-      reader.releaseLock()
-      writer.releaseLock()
-    },
-  }
-  return line
 }
 
 // Talk to MySQL through a Hyperdrive binding, at its own address, or to a REST
@@ -1957,7 +1692,7 @@ async function blastoConnect() {
 export function useConnect(connect) {
   blastoOwn = connect
 }
-const hosts = { rest: host_rest, sign: host_sign, http: host_http, json: host_json, crypto: host_crypto, smtp: host_smtp, mysql: host_mysql, sql: host_sql }
+const hosts = { rest: host_rest, sign: host_sign, smtp: host_smtp, http: host_http, json: host_json, mysql: host_mysql, sql: host_sql }
 const maxCalls = 20
 const maxVisitCalls = 1000 // For one visitor who stays for a while.
 const maxParts = 10000 // Parts of open replies, which are not new calls.

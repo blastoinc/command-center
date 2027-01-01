@@ -1,5 +1,4 @@
 import {configure,decide,invoke,invokeProfile,isReply,json,send,type Reply} from './blasto-runtime'
-import {check,localCache,type LicenseCache,type LicenseEnv,type LicenseGrant} from './license'
 import {d1,StorageError,TenantStore,type D1Binding,type Database,type Saved} from './adapters/database'
 import {emptyMemory,openMemory,runMemory,expirePreviews} from './system-context'
 import {readImport} from './memory-import'
@@ -13,7 +12,7 @@ import {settings,verifyBearer,type Binding,type SsoConfig} from './sso.ts'
 import {browserSession,coreTurn,handleAuth,profileTheme,sessionHeader,sessionId,ssoEnabled} from './core-sso.ts'
 
 type Data = Record<string, any>
-export type Env = SsoConfig & LicenseEnv & {
+export type Env = SsoConfig & {
   OBJECTS?:import("./adapters/bindings").Objects
   SEND?:import("./adapters/bindings").Sender
   STORAGE_BACKEND?:string
@@ -139,7 +138,7 @@ async function authenticate(request:Request,env:Env,cookies:string[]):Promise<Da
       authorization,cookie:request.headers.get('cookie')||''
     }}))
     if(response.ok) cookies.push(...(response.headers.getSetCookie?.()??[]))
-    return response.ok?{...await response.json() as Data,adminOperator:false,credential:null}:null
+    return response.ok?{...await response.json() as Data,credential:null}:null
   } catch {
     return null
   }
@@ -242,18 +241,14 @@ export class Tenant {
   private env:Env
   private name?:string
   private remote?:TenantStore
-  private cache:LicenseCache
   constructor(ctx:StorageContext,env:Env) {
     this.env=env
     ai.assertModel(env.ASTRA_MODEL_ID)
     this.db=ctx.storage
     this.name=ctx.id?.name
     const external=database(env)
-    if(external){
-      const remote=this.remote=new TenantStore(external)
-      this.cache={get:()=>remote.license,set:value=>remote.setLicense(value)}
-    }else{
-      this.cache=localCache(this.db)
+    if(external) this.remote=new TenantStore(external)
+    else{
       const saved=this.local()
       if(saved.snapshot.length) this.restore(saved)
     }
@@ -313,7 +308,7 @@ export class Tenant {
     }
     if(this.canDispatch()) await this.wake('ready')
   }
-  private wake(event:'ready'|'sent'|'failed'|'suspended') {
+  private wake(event:'ready'|'sent'|'failed') {
     return this.db.setAlarm(Date.now()+decide<number>('tenant.alarm',{event}))
   }
   private async write(remote:TenantStore,plane:Plane) {
@@ -351,12 +346,6 @@ export class Tenant {
     })
     this.auditOffset+=appended.length
   }
-  private checking=Promise.resolve()
-  private license(id:string,force=true,accept?:(grant:LicenseGrant)=>void){
-    const result=this.checking.then(()=>check(this.env,this.cache,id,force,accept))
-    this.checking=result.then(()=>{},()=>{})
-    return result
-  }
   async alarm() {
     if(!this.remote) return this.dispatch()
     // Without a name the next request loads the tenant and schedules this again.
@@ -376,10 +365,6 @@ export class Tenant {
     if(expiry?.changed)await this.persist(plane)
     if(!this.canDispatch()){
       if(expiry?.at)await this.db.setAlarm(expiry.at)
-      return
-    }
-    if(await this.license(plane.manifest().tenant_id)){
-      await this.wake('suspended')
       return
     }
     // Never deliver work before its outbox entry and audit record are durable.
@@ -410,14 +395,9 @@ export class Tenant {
           tenant:peer,stored:this.plane?.manifest().tenant_id}
         const opened=openMemory(this.memory,call)
         if(opened instanceof Response)return opened
-        const locked=await this.license(peer)
-        if(locked)return locked
-        // License verification may yield while an admin rotates a credential.
-        const current=openMemory(this.memory,call)
-        if(current instanceof Response)return current
         const plane=active=this.plane!
         dirty=true
-        return await runMemory(this.memory,call,current,this.env,entries=>plane.appendAudit(entries),async()=>{await this.persist(plane)})
+        return await runMemory(this.memory,call,opened,this.env,entries=>plane.appendAudit(entries),async()=>{await this.persist(plane)})
       }
       const refused=decide<Reply|null>('edge.surface',{surface:session?.surface,cc_surface:session?.cc_surface})
       if(refused) return send(refused)
@@ -425,20 +405,13 @@ export class Tenant {
       const principal=access.principal(identity,custom)
       const loaded=this.load(identity.tenant_id)
       if(loaded) await loaded
-      const start=decide<{force:boolean,navigation:boolean}>('tenant.open',{method,path,revision:manifest.revision,
-        known:this.plane?.manifest().revision})
-      let navigation:object|undefined
-      const locked=await this.license(identity.tenant_id,start.force,grant=>{
-        if(!start.navigation) return
-        const env=this.env
-        navigation={
-          products:grant.products,operator:session.adminOperator===true,local:env.BLASTO_LOCAL_MODE,
-          instance_urls:{...manifest.instance_urls,...grant.instance_urls},
-          urls:{'command-center':env.COMMAND_CENTER_URL,core:env.CORE_URL||env.CORE_SSO_URL,
-            vibe:env.VIBE_URL,pulse:env.PULSE_URL,bots:env.BOTS_URL,admin:env.ADMIN_PUBLIC_URL}
-        }
-      })
-      if(locked) return locked
+      const env=this.env
+      // Addresses in the tenant manifest from Core win over the settings of this installation.
+      const navigation=decide<{navigation:boolean}>('tenant.open',{path}).navigation?{
+        local:env.BLASTO_LOCAL_MODE,instance_urls:manifest.instance_urls,
+        urls:{'command-center':env.COMMAND_CENTER_URL,core:env.CORE_URL||env.CORE_SSO_URL,
+          vibe:env.VIBE_URL,pulse:env.PULSE_URL,bots:env.BOTS_URL}
+      }:undefined
       dirty=!this.plane
       // Only a completed load can show that the tenant is new.
       if(!this.plane&&this.remote&&!this.empty) throw new StorageError()
